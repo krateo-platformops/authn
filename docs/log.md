@@ -14,6 +14,17 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-11-30 — the Service renders `annotations:` only when it has content
+
+`helm/authn/templates/service.yaml` rendered `annotations:` unconditionally, so the default
+`service.annotations: {}` produced `metadata.annotations: null`. A null map in the desired
+manifest makes Helm's three-way patch delete the live annotations; a cloud provider writes its
+own back (GKE: `cloud.google.com/neg`, `networking.gke.io/target-pool`), and under a controller
+that reconciles the release that is an endless upgrade loop (+62 revisions in 31 minutes on a
+GKE rehearsal). The key now sits inside the `with`, like `ingress.yaml` and `serviceaccount.yaml`;
+no other template renders an empty metadata key. Guarded by
+`TestChartServiceAnnotationsKeyOnlyWithContent`.
+
 ## 2026-11-30 — every OIDC login needs the PKCE verifier
 
 Diego decided that `/oidc/login` and `/oidc/stepup` require `X-Code-Verifier` on every
