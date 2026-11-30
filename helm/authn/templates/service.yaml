@@ -4,8 +4,8 @@ metadata:
   name: {{ include "authn.fullname" . }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
   annotations:
-    {{- with .Values.service.annotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
