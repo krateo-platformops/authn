@@ -199,8 +199,8 @@ const CauseGroupNotAllowed status.CauseType = "GroupNotAllowed"
 const (
 	// Refusals of the caller.
 	CauseOIDCConfigNotFound status.CauseType = "OIDCConfigNotFound" // 404
-	// CauseMissingCodeVerifier: the OIDCConfig is a public client (no
-	// clientSecret) and the X-Code-Verifier header is missing or empty (400).
+	// CauseMissingCodeVerifier: the X-Code-Verifier header is missing or
+	// empty (400). Every OIDC login needs it, public client or confidential.
 	CauseMissingCodeVerifier       status.CauseType = "MissingCodeVerifier"
 	CauseAuthorizationCodeRejected                  = codeexchange.CauseAuthorizationCodeRejected
 

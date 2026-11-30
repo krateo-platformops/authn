@@ -127,15 +127,14 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 
 // doLogin exchanges the authorization code for tokens and returns the
 // validated identity. codeVerifier is the PKCE verifier (RFC 7636) the client
-// generated for this authorization request; it is forwarded when present, so
-// an IdP that requires PKCE accepts the exchange. Empty means the request used
-// no PKCE, which a public client (cfg.Public) refuses before calling the IdP:
-// with no secret, the verifier is the only proof that the caller started the
-// sign-in.
+// generated for this authorization request, and every login must carry one,
+// public client or confidential: the verifier binds each authorization code to
+// the client that started the sign-in. An empty one is refused before the IdP
+// is called. A confidential client (!cfg.Public) also sends its client_secret.
 func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (idToken, error) {
-	if cfg.Public && codeVerifier == "" {
+	if codeVerifier == "" {
 		return idToken{}, status.BadRequest(CauseMissingCodeVerifier,
-			fmt.Errorf("this OIDCConfig is a public client: the %s header must carry the PKCE verifier", codeVerifierKey))
+			fmt.Errorf("the %s header must carry the PKCE verifier (RFC 7636)", codeVerifierKey))
 	}
 	data := url.Values{}
 	data.Set("client_id", cfg.ClientID)
@@ -143,9 +142,7 @@ func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (i
 		data.Set("client_secret", cfg.ClientSecret)
 	}
 	data.Set("code", code)
-	if codeVerifier != "" {
-		data.Set("code_verifier", codeVerifier)
-	}
+	data.Set("code_verifier", codeVerifier)
 	data.Set("redirect_uri", cfg.RedirectURI)
 	data.Set("grant_type", "authorization_code")
 

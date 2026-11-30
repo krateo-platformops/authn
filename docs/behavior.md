@@ -242,9 +242,10 @@ branches they drive, not every line authn can log.
   `error_description` or the body (`codeexchange.Refusal`). Every failure is a
   `Status` with a cause ([api](./api.md#oauthlogin-failures)).
 - **oidc** — `?name=<OIDCConfig>` + `X-Auth-Code` header (a missing one is `400`
-  `MissingAuthorizationCode` before any lookup), and optionally
-  `X-Code-Verifier`. Code is POSTed to the token endpoint, with the PKCE
-  `code_verifier` (RFC 7636) when the header is present. authn doesn't generate PKCE
+  `MissingAuthorizationCode` before any lookup), and
+  `X-Code-Verifier` (required: a missing or empty one is `400` `MissingCodeVerifier`
+  before the IdP is called). Code is POSTed to the token endpoint, with the PKCE
+  `code_verifier` (RFC 7636). authn doesn't generate PKCE
   itself: the client that builds the authorization request adds the
   `code_challenge`, keeps the verifier, and sends it back in `X-Code-Verifier`; ID-token claims (`preferred_username`, `name`, `picture`, `email`,
   `groups`) are read, and the UserInfo endpoint is called only for the claims the ID
@@ -262,8 +263,8 @@ branches they drive, not every line authn can log.
   `IssuerUnknown`, and authn logs a warning naming the config at startup. The signature
   is **not** checked: the token comes back-channel, directly from the configured token
   endpoint over TLS, which OIDC Core §3.1.3.7 accepts in place of it. A confidential
-  client authenticates that exchange with its secret; a public one binds it to the
-  sign-in with the PKCE verifier, which it must send. A non-`200` from the token endpoint is classified like oauth's
+  client authenticates that exchange with its secret; every login, public or
+  confidential, also binds it to the sign-in with the PKCE verifier, which it must send. A non-`200` from the token endpoint is classified like oauth's
   (`codeexchange.Refusal` on its JSON `error`), and `getConfig` (`oidc/support.go`)
   gives every config failure its cause: `404` `OIDCConfigNotFound`, `500`
   `OIDCConfigLookupFailed`, `OIDCDiscoveryFailed` (`resolvers.ErrDiscoveryFailed`),
@@ -409,8 +410,9 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   the Secret must hold a non-empty value under the key, or every login fails `500`
   `ClientSecretLookupFailed`, and the token exchange sends it as `client_secret`.
   Omitted, the client is public (`oidcConfig.Public`, `oidc/support.go`): no
-  `client_secret` is sent, and a login without `X-Code-Verifier` is refused `400`
-  `MissingCodeVerifier` before the IdP is called (`doLogin`), for `/oidc/stepup` too.
+  `client_secret` is sent. Public or confidential, a login without `X-Code-Verifier` is
+  refused `400` `MissingCodeVerifier` before the IdP is called (`doLogin`), for
+  `/oidc/stepup` too.
 - `spec.discoveryURL`, `spec.authorizationURL`, `spec.tokenURL`, `spec.userInfoURL`,
   `spec.additionalScopes`. With `discoveryURL` the document is read on every login
   (it supplies the issuer); its endpoints are applied only when some endpoint is unset.

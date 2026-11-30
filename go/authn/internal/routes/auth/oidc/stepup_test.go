@@ -437,3 +437,47 @@ func TestAllowedGroupsComeBeforeTheStepUpCheck(t *testing.T) {
 func (g *stepUpGenerator) GenerateDelegated(storage.Strategy, userinfo.Info, string, string, time.Duration, ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
 	return kubeconfig.Issued{}, errors.New("a login never issues a delegated credential")
 }
+
+// A confidential client is held to the PKCE rule on /oidc/stepup too: with no
+// X-Code-Verifier the step-up is refused 400 MissingCodeVerifier, and the
+// token endpoint is never called.
+func TestStepUpRequiresCodeVerifierFromAConfidentialClient(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	calls := 0
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.Error(w, "unexpected", http.StatusInternalServerError)
+	}))
+	t.Cleanup(idp.Close)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/namespaces/krateo-system/secrets/idp" {
+			_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"idp","namespace":"krateo-system"},
+				"data":{"secret":"` + base64.StdEncoding.EncodeToString([]byte("s3cret")) + `"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig",
+			"metadata":{"name":"kc","namespace":"krateo-system"},"spec":{"issuer":"` + testIssuer + `",
+			"authorizationURL":"https://idp.example/auth","tokenURL":"` + idp.URL + `","redirectURI":"https://portal.example/auth",
+			"clientID":"portal","clientSecret":{"name":"idp","namespace":"krateo-system","key":"secret"},
+			"stepUp":` + stepUpGold + `}}`))
+	}))
+	t.Cleanup(api.Close)
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	audit, records := auditlogtest.New(t)
+	gen := &stepUpGenerator{notAfter: time.Now().Add(15 * time.Minute), records: records}
+	route := StepUp(t.Context(), &rest.Config{Host: api.URL}, StepUpOptions{KubeconfigGenerator: gen, Audit: audit, JwtPrivateKey: key, JwtKeyID: "k"})
+
+	req := httptest.NewRequest(http.MethodPost, StepUpPath+"?name=kc", nil)
+	req.Header.Set("X-Auth-Code", "code")
+	rec := httptest.NewRecorder()
+	auditlog.Middleware(route.Handler()).ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "MissingCodeVerifier")
+	assert.Zero(t, calls, "the token endpoint was called without a verifier")
+	assert.Empty(t, gen.stepUps)
+	assert.Empty(t, gen.sessions)
+}
