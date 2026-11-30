@@ -14,6 +14,19 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-11-30 — every OIDC login needs the PKCE verifier
+
+Diego decided that `/oidc/login` and `/oidc/stepup` require `X-Code-Verifier` on every
+login, whether or not the OIDCConfig has a `clientSecret`. Until now only a public client
+had to send it; a confidential client's verifier was forwarded when present and a login
+without one was accepted. The verifier binds each authorization code to the client that
+started the sign-in. A missing or empty verifier is now refused `400` `MissingCodeVerifier`
+before the IdP is called; a confidential client still sends its `client_secret`.
+**Behaviour change:** a client that calls `/oidc/login` without a verifier for a confidential
+OIDCConfig is now refused. That includes a portal served over plain HTTP, which can't run
+WebCrypto and so sends no PKCE; the frontend always sends an S256 challenge for OIDC on
+HTTPS. `/oauth/login` is unchanged.
+
 ## 2026-11-28 — a gateway that fronts several targets
 
 Diego chose, for the Agentiko bridge and `krateo-agent-gateway`: the bridge exchanges the

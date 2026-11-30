@@ -156,7 +156,7 @@ func TestDoLogin(t *testing.T) {
 			}
 
 			// FuT
-			resultToken, err := doLogin(context.Background(), "test-code", "", cfg)
+			resultToken, err := doLogin(context.Background(), "test-code", testCodeVerifier, cfg)
 			if err != nil {
 				t.Fatalf("doLogin failed: %v", err)
 			}
@@ -294,10 +294,9 @@ func TestConfigUpdate(t *testing.T) {
 
 }
 
-// The PKCE verifier is forwarded on the code exchange when the client sent
-// one, and omitted otherwise, so IdPs that don't use PKCE see no change.
+// The PKCE verifier the client sent is forwarded on the code exchange.
 func TestDoLoginForwardsCodeVerifier(t *testing.T) {
-	for _, verifier := range []string{"", "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"} {
+	for _, verifier := range []string{"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"} {
 		t.Run("verifier="+verifier, func(t *testing.T) {
 			var got []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -320,11 +319,7 @@ func TestDoLoginForwardsCodeVerifier(t *testing.T) {
 			if err != nil {
 				t.Fatalf("doLogin: %v", err)
 			}
-			if verifier == "" {
-				if got != nil {
-					t.Errorf("code_verifier sent without PKCE: %q", got)
-				}
-			} else if len(got) != 1 || got[0] != verifier {
+			if len(got) != 1 || got[0] != verifier {
 				t.Errorf("code_verifier = %q, want %q", got, verifier)
 			}
 		})

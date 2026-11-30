@@ -16,9 +16,8 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// testCodeVerifier is the PKCE verifier the route tests send: their
-// OIDCConfigs name no clientSecret, so they are public clients, which refuse
-// a login without one.
+// testCodeVerifier is the PKCE verifier the route tests send: every OIDC
+// login needs one, public client or confidential.
 const testCodeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 
 // tokenEndpoint answers a valid ID token and records the form of each request.
@@ -53,6 +52,30 @@ func TestPublicClientRequiresCodeVerifier(t *testing.T) {
 	require.NotNil(t, st.Details)
 	assert.Equal(t, CauseMissingCodeVerifier, st.Details.Causes[0].Type)
 	assert.Empty(t, *forms, "the IdP was called without a verifier")
+}
+
+// A confidential client is held to the same rule: the verifier binds the code
+// to the client that started the sign-in, so a login without one is refused
+// before the IdP is called.
+func TestConfidentialClientRequiresCodeVerifier(t *testing.T) {
+	srv, forms := tokenEndpoint(t)
+	_, err := doLogin(context.Background(), "code", "", &oidcConfig{ClientSecret: "s3cret", Issuer: testIssuer, ClientID: "c", TokenURL: srv.URL})
+	require.Error(t, err)
+	st := status.FromError(err)
+	assert.Equal(t, http.StatusBadRequest, int(st.Code))
+	require.NotNil(t, st.Details)
+	assert.Equal(t, CauseMissingCodeVerifier, st.Details.Causes[0].Type)
+	assert.Empty(t, *forms, "the token endpoint was called without a verifier")
+}
+
+// A confidential client with a verifier sends both to the token endpoint.
+func TestConfidentialClientSendsVerifierAndSecret(t *testing.T) {
+	srv, forms := tokenEndpoint(t)
+	_, err := doLogin(context.Background(), "code", testCodeVerifier, &oidcConfig{ClientSecret: "s3cret", Issuer: testIssuer, ClientID: "c", TokenURL: srv.URL})
+	require.NoError(t, err)
+	require.Len(t, *forms, 1)
+	assert.Equal(t, []string{testCodeVerifier}, (*forms)[0]["code_verifier"])
+	assert.Equal(t, []string{"s3cret"}, (*forms)[0]["client_secret"])
 }
 
 // Only a confidential client sends client_secret; a public one sends none,
