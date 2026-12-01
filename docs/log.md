@@ -14,6 +14,14 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-01 — authn publishes an empty `retracted-versions.yaml`
+
+installer's CI refuses to pin a version its publisher has retracted, reading
+`retracted-versions.yaml` at each publisher repo's root. authn published none, so the gate could
+not tell "retracted nothing" from "no information". The root now carries `retracted: []` (charts
+`authn` and `authn-crds`); `TestRetractedVersionsFile` keeps it parseable and holds any future
+entry to the gate's shape. installer must add authn to its `.github/retraction-sources.yaml`.
+
 ## 2026-11-30 — the Service renders `annotations:` only when it has content
 
 `helm/authn/templates/service.yaml` rendered `annotations:` unconditionally, so the default

@@ -1,0 +1,19 @@
+# Published versions that must not be pinned.
+#
+# A tag cannot be withdrawn: it stays in the registry and looks like any other release. This list is
+# how a release is marked bad where a pinning session will see it. installer's CI reads it (from this
+# repo's root, see installer's .github/retraction-sources.yaml) and refuses a pin on a listed version,
+# so nothing depends on anyone having been told.
+#
+# The list is EMPTY on purpose: authn has retracted nothing. An empty list is a statement ("nothing
+# here is bad"); an absent file would be no information, and the gate could not tell the two apart.
+#
+# An entry is a claim this repo makes about its OWN release, so its reason must say what was measured
+# and what was inferred. A version that is merely SUPERSEDED by a better one (no worse than what it
+# replaces) does not belong here: listing it would claim it is worse than its neighbours.
+#
+# An entry has `version:` OR a non-empty `versions:` list (never both), `charts:`, `use:` and
+# `reason:`. `charts` names charts this repo publishes: authn and authn-crds (every helm/*/Chart.yaml,
+# which is what the shared release-oci workflow publishes; go/authn/retracted_versions_test.go
+# enforces it). `use` is the version to pin instead.
+retracted: []
