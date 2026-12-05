@@ -150,11 +150,16 @@ type Written struct {
 	// Verb is "create" or "update", the request that stored the Secret or
 	// failed to. An existing Secret is first answered 409 to its create; that
 	// is a step, not the write, so the verb is update. Empty when nothing was
-	// sent.
+	// sent. A delegated credential that outlives the new one is "kept": the
+	// Secret was read and nothing was written.
 	Verb string
 	// StatusCode is the apiserver's HTTP status for that request, 0 when no
 	// response arrived.
 	StatusCode int
+	// NotAfter is the expiry of the certificate the Secret holds after the
+	// write, set by a delegated credential's (authn#181): the new one's, or
+	// the existing one's when it was kept. Zero otherwise.
+	NotAfter time.Time
 }
 
 func Default(rc *rest.Config) AuthInfoStorage {

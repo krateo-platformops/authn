@@ -49,6 +49,8 @@ func newSecretsAPI(t *testing.T, existing ...corev1.Secret) (*secretsAPI, *rest.
 			require.NoError(t, json.Unmarshal(body, &sec))
 			name = sec.Name
 			a.written = append(a.written, sec)
+			// As the apiserver stores it: what was sent as StringData is Data.
+			sec = *asRead(sec)
 		}
 		a.requests = append(a.requests, r.Method+" "+name)
 		notFound := func() {

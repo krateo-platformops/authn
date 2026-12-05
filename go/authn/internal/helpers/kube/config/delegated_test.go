@@ -91,6 +91,35 @@ func TestGenerateDelegated(t *testing.T) {
 	}
 }
 
+// authn#181: an exchange never shortens the credential. A short-lived one
+// after a long one writes nothing and returns the stored certificate's
+// NotAfter, which bounds the token; a longer one replaces it.
+func TestGenerateDelegatedNeverShortens(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	api, rc := newStoreAPI(t, nil)
+	gen := legacyGenerator(t, rc)
+	issue := func(ttl time.Duration) Issued {
+		t.Helper()
+		issued, err := gen.GenerateDelegated(storage.StrategyOIDC, userAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", ttl)
+		require.NoError(t, err)
+		return issued
+	}
+	name := storage.DelegatedSecretName("alice", "dispatcher", []string{"devs"})
+
+	long := issue(30 * time.Minute)
+	assert.Equal(t, "create", long.Secret.Verb)
+	short := issue(MinCertDuration)
+	assert.Equal(t, "kept", short.Secret.Verb)
+	assert.Equal(t, name, short.Secret.Name)
+	assert.Equal(t, long.NotAfter, short.NotAfter, "the token is bounded by the certificate a reader will load")
+	assert.NotContains(t, api.written, "PUT "+name, "the short exchange wrote nothing")
+
+	longer := issue(time.Hour)
+	assert.Equal(t, "update", longer.Secret.Verb)
+	assert.True(t, longer.NotAfter.After(long.NotAfter))
+	assert.Contains(t, api.written, "PUT "+name)
+}
+
 // Nothing is minted for a delegated credential that couldn't be the token's:
 // a reserved group is refused, never dropped, and an actor is required.
 func TestGenerateDelegatedRefusesBeforeMinting(t *testing.T) {
