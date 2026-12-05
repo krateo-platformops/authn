@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -82,6 +83,22 @@ var (
 // authn tags are bare X.Y.Z with no leading v (0.61.0, 0.62.0); that is the shape a pin uses.
 var versionShape = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
+// shapeMessage explains a value that is not X.Y.Z. sigs.k8s.io/yaml turns an unquoted number or bool
+// into a string without error, so such a value gets the quoting hint; anything else (v0.1.0, 1.2.3-rc1)
+// is a plain tag-format mistake, and quoting would not help.
+func shapeMessage(i int, label, v string) string {
+	kind := ""
+	if _, err := strconv.ParseFloat(v, 64); err == nil {
+		kind = "number"
+	} else if v == "true" || v == "false" {
+		kind = "bool"
+	}
+	if kind != "" {
+		return fmt.Sprintf(`entry %d: %s %q is not a release version X.Y.Z; YAML read it as a %s, so write it quoted, e.g. "0.1.0"`, i, label, v, kind)
+	}
+	return fmt.Sprintf("entry %d: %s %q is not a release version X.Y.Z (bare, no leading v, no suffix)", i, label, v)
+}
+
 type retractedEntry struct {
 	Version  string   `json:"version"`
 	Versions []string `json:"versions"`
@@ -144,7 +161,7 @@ func validateRetracted(raw []byte, published map[string]bool) []string {
 			case strings.TrimSpace(r.value) == "":
 				add(ruleBlankVersion, "entry %d: %s is blank", i, r.label)
 			case !versionShape.MatchString(r.value):
-				add(ruleVersionShape, "entry %d: %s %q is not a bare X.Y.Z tag (no leading v; write it as a quoted string)", i, r.label, r.value)
+				add(ruleVersionShape, "%s", shapeMessage(i, r.label, r.value))
 			}
 		}
 		if len(e.Charts) == 0 {
@@ -159,7 +176,7 @@ func validateRetracted(raw []byte, published map[string]bool) []string {
 		case strings.TrimSpace(e.Use) == "":
 			add(ruleNoUse, "entry %d: no use", i)
 		case !versionShape.MatchString(e.Use):
-			add(ruleUseShape, "entry %d: use %q is not a bare X.Y.Z tag (no leading v; write it as a quoted string)", i, e.Use)
+			add(ruleUseShape, "%s", shapeMessage(i, "use", e.Use))
 		default:
 			for _, r := range refs {
 				if r.value == e.Use {
@@ -283,9 +300,11 @@ func retractCases() []retractCase {
 		{"key null", ruleAbsent, "retracted:\n", []string{"the retracted key is absent or null; an empty list must be written as `retracted: []`"}},
 		{"not a list", "", "retracted: {}\n", []string{"unparseable: error unmarshaling JSON: while decoding JSON: json: cannot unmarshal object into Go struct field .retracted of type []main.retractedEntry"}},
 		{"unknown field", "", r(retractGood, "reason: measured", "reason: measured\n    why: x", 1), []string{`unparseable: error unmarshaling JSON: while decoding JSON: json: unknown field "why"`}},
-		{"float version", ruleVersionShape, r(retractGood, "version: 0.1.0", "version: 0.1", 1), []string{`entry 0: version "0.1" is not a bare X.Y.Z tag (no leading v; write it as a quoted string)`}},
-		{"float use", ruleUseShape, r(retractGood, "use: 0.1.1", "use: 0.2", 1), []string{`entry 0: use "0.2" is not a bare X.Y.Z tag (no leading v; write it as a quoted string)`}},
-		{"bool version", ruleVersionShape, r(retractGood, "version: 0.1.0", "version: true", 1), []string{`entry 0: version "true" is not a bare X.Y.Z tag (no leading v; write it as a quoted string)`}},
+		{"float version", ruleVersionShape, r(retractGood, "version: 0.1.0", "version: 0.1", 1), []string{`entry 0: version "0.1" is not a release version X.Y.Z; YAML read it as a number, so write it quoted, e.g. "0.1.0"`}},
+		{"float use", ruleUseShape, r(retractGood, "use: 0.1.1", "use: 0.2", 1), []string{`entry 0: use "0.2" is not a release version X.Y.Z; YAML read it as a number, so write it quoted, e.g. "0.1.0"`}},
+		{"float in versions", ruleVersionShape, r(retractGood, "version: 0.1.0", "versions: [0.1.0, 1.5]", 1), []string{`entry 0: versions[1] "1.5" is not a release version X.Y.Z; YAML read it as a number, so write it quoted, e.g. "0.1.0"`}},
+		{"bool use", ruleUseShape, r(retractGood, "use: 0.1.1", "use: false", 1), []string{`entry 0: use "false" is not a release version X.Y.Z; YAML read it as a bool, so write it quoted, e.g. "0.1.0"`}},
+		{"bool version", ruleVersionShape, r(retractGood, "version: 0.1.0", "version: true", 1), []string{`entry 0: version "true" is not a release version X.Y.Z; YAML read it as a bool, so write it quoted, e.g. "0.1.0"`}},
 
 		{"version and versions", ruleBoth, r(retractGood, "    charts", "    versions: [0.1.2]\n    charts", 1), []string{"entry 0: version and versions are both set; use only one"}},
 		{"neither", ruleNeither, r(retractGood, "  - version: 0.1.0\n    charts", "  - charts", 1), []string{"entry 0: neither version nor a non-empty versions list is set"}},
@@ -297,11 +316,11 @@ func retractCases() []retractCase {
 		{"blank element", ruleBlankVersion, r(retractGood, "version: 0.1.0", `versions: ["0.1.0", ""]`, 1), []string{"entry 0: versions[1] is blank"}},
 		{"null element", ruleBlankVersion, r(retractGood, "version: 0.1.0", "versions: [0.1.0, null]", 1), []string{"entry 0: versions[1] is blank"}},
 		{"whitespace element", ruleBlankVersion, r(retractGood, "version: 0.1.0", `versions: ["0.1.0", "  "]`, 1), []string{"entry 0: versions[1] is blank"}},
-		{"leading v", ruleVersionShape, r(retractGood, "version: 0.1.0", "version: v0.1.0", 1), []string{`entry 0: version "v0.1.0" is not a bare X.Y.Z tag (no leading v; write it as a quoted string)`}},
-		{"prerelease and two-part", ruleVersionShape, r(retractGood, "version: 0.1.0", `versions: ["0.1.0-rc1", "0.1"]`, 1), []string{`entry 0: versions[0] "0.1.0-rc1" is not a bare X.Y.Z tag (no leading v; write it as a quoted string)`, `entry 0: versions[1] "0.1" is not a bare X.Y.Z tag (no leading v; write it as a quoted string)`}},
+		{"leading v", ruleVersionShape, r(retractGood, "version: 0.1.0", "version: v0.1.0", 1), []string{`entry 0: version "v0.1.0" is not a release version X.Y.Z (bare, no leading v, no suffix)`}},
+		{"prerelease and four-part", ruleVersionShape, r(retractGood, "version: 0.1.0", `versions: ["0.1.0-rc1", "0.1.0.0"]`, 1), []string{`entry 0: versions[0] "0.1.0-rc1" is not a release version X.Y.Z (bare, no leading v, no suffix)`, `entry 0: versions[1] "0.1.0.0" is not a release version X.Y.Z (bare, no leading v, no suffix)`}},
 
 		{"missing use", ruleNoUse, r(retractGood, "    use: 0.1.1\n", "", 1), []string{"entry 0: no use"}},
-		{"use leading v", ruleUseShape, r(retractGood, "use: 0.1.1", "use: v0.1.1", 1), []string{`entry 0: use "v0.1.1" is not a bare X.Y.Z tag (no leading v; write it as a quoted string)`}},
+		{"use leading v", ruleUseShape, r(retractGood, "use: 0.1.1", "use: v0.1.1", 1), []string{`entry 0: use "v0.1.1" is not a release version X.Y.Z (bare, no leading v, no suffix)`}},
 		{"use equals version", ruleUseRetracted, r(retractGood, "use: 0.1.1", "use: 0.1.0", 1), []string{`entry 0: use "0.1.0" is a version this entry retracts`}},
 		{"use equals one of versions", ruleUseRetracted, r(retractGood, "version: 0.1.0", "versions: [0.1.0, 0.1.1]", 1), []string{`entry 0: use "0.1.1" is a version this entry retracts`}},
 		{"use retracted by other entry", ruleUseRetracted, two + "  - version: 0.3.0\n    charts: [authn]\n    use: 0.1.0\n    reason: measured\n", []string{`entry 2: use "0.1.0" is retracted for chart "authn" by entry 0`}},

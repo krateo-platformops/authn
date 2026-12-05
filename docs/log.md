@@ -23,7 +23,7 @@ version. Now `use` may not be a retracted version, every version and `use` must 
 tag, duplicates are refused, "both `version` and `versions`" and "neither" are separate messages,
 and `publishedCharts` reads `name:` from each `helm/*/Chart.yaml`. An unquoted `version: 0.1` is
 decoded to the string "0.1" by sigs.k8s.io/yaml (no decode error), so the shape rule refuses it
-with a quoted-string hint. Mutation controls prove each rule is tested. The file format and
+with a quoted-string hint (a value that is not a number or bool, such as `v0.1.0`, gets a plain tag-format message). Mutation controls prove each rule is tested. The file format and
 `retracted: []` are unchanged. A retraction withdraws the version, not the change; whether later
 versions carry it is for the entry's author to check, no code can.
 
