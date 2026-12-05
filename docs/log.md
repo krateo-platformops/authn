@@ -14,6 +14,19 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-05 — the retracted-versions check refuses `use` == a retracted version and duplicates
+
+`TestRetractedVersionsValidator` accepted an entry whose `use` was a version it retracts (or one
+another entry retracts for the same chart), blank or null `versions` elements, and the same
+(chart, version) twice. It also took chart names from the directory, and accepted any string as a
+version. Now `use` may not be a retracted version, every version and `use` must be a bare `X.Y.Z`
+tag, duplicates are refused, "both `version` and `versions`" and "neither" are separate messages,
+and `publishedCharts` reads `name:` from each `helm/*/Chart.yaml`. An unquoted `version: 0.1` is
+decoded to the string "0.1" by sigs.k8s.io/yaml (no decode error), so the shape rule refuses it
+with a quoted-string hint. Mutation controls prove each rule is tested. The file format and
+`retracted: []` are unchanged. A retraction withdraws the version, not the change; whether later
+versions carry it is for the entry's author to check, no code can.
+
 ## 2026-12-01 — authn publishes an empty `retracted-versions.yaml`
 
 installer's CI refuses to pin a version its publisher has retracted, reading
