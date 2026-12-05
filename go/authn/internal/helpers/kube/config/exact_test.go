@@ -56,6 +56,8 @@ func newStoreAPI(t *testing.T, secrets map[string]*corev1.Secret) (*storeAPI, *r
 			w.WriteHeader(http.StatusConflict)
 			_, _ = io.WriteString(w, statusBody(409, "AlreadyExists", "exists"))
 		case r.Method == http.MethodPost, r.Method == http.MethodPut && exists:
+			// As the apiserver stores it: what was sent as StringData is Data.
+			sec = readBack(sec)
 			a.stored[name] = sec
 			_ = json.NewEncoder(w).Encode(sec)
 		default:

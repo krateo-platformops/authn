@@ -150,10 +150,12 @@ func TestPutDelegatedNeverReplacesAnothers(t *testing.T) {
 	newer.ResourceVersion = "9"
 	api, rc := newSecretsAPI(t, mine)
 	api.afterGet = func(a *secretsAPI) { a.stored[name] = newer }
+	// The conflict is retried (authn#181): the Secret read again is still
+	// this person's and actor's, and is replaced at the version just read.
 	w, err := Default(rc).Put("alice", delegatedNfo(t, "alice", "dispatcher", "devs"))
-	require.Error(t, err)
-	assert.Equal(t, 409, w.StatusCode)
-	assert.Equal(t, newer, api.stored[name])
+	require.NoError(t, err)
+	assert.Equal(t, "update", w.Verb)
+	assert.Equal(t, "9", api.written[len(api.written)-1].ResourceVersion)
 }
 
 // A delegated credential is neither a step-up credential nor owned.

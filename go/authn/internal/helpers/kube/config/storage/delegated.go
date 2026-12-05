@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/krateo-platformops/authn/apis/core"
+	"github.com/krateo-platformops/authn/internal/helpers/kube"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/secrets"
 	"github.com/krateo-platformops/plumbing/endpoints"
@@ -52,6 +54,11 @@ var errDelegatedOptions = errors.New("a delegated credential is neither a step-u
 // under the name that isn't this person's and actor's is never replaced: that
 // would take a SHA-256 collision, and is refused all the same.
 //
+// An exchange never shortens the credential: when the stored certificate is
+// still valid and outlives the new one, nothing is written (verb "kept") and
+// Written.NotAfter is the stored certificate's. A conflicting update is read
+// and judged again, up to maxDelegatedAttempts times (authn#181).
+//
 // The groups are the certificate's, which the reader's check compares with the
 // token's.
 func (st *secretStore) putDelegated(ns, username string, nfo *AuthInfo) (Written, error) {
@@ -91,6 +98,14 @@ func (st *secretStore) putDelegated(ns, username string, nfo *AuthInfo) (Written
 		ProxyUrlLabel:   nfo.ProxyURL,
 	}
 
+	// The new certificate's validity. Unparsable, it is stored as it always
+	// was (no annotations) and never outlives anything: zero NotAfter.
+	var notAfter time.Time
+	if crt, err := kube.ParseCertificateBase64(nfo.CertData); err == nil {
+		notAfter = crt.NotAfter
+	}
+	w.NotAfter = notAfter
+
 	code, err := secrets.Create(context.TODO(), st.rc, &sec)
 	if err == nil {
 		return written(w, "create", code, &sec), nil
@@ -99,20 +114,52 @@ func (st *secretStore) putDelegated(ns, username string, nfo *AuthInfo) (Written
 		return written(w, "create", code, nil), kerr.Wrap("creating the delegated credential Secret", err)
 	}
 
-	have, err := secrets.Get(context.TODO(), st.rc, &core.SecretKeySelector{Name: name, Namespace: ns})
-	if err != nil {
-		return w, kerr.Wrap("reading the existing delegated credential Secret", err)
-	}
-	if a := have.GetAnnotations(); a[UsernameAnnotation] != username || a[endpoints.ActorAnnotation] != nfo.Actor {
-		w.Verb = "update"
-		return w, fmt.Errorf("%w: the delegated credential Secret under this name is another person's or actor's", ErrHeldByAnother)
-	}
-	// Replace exactly the Secret just proven this person's and actor's: one
-	// deleted and re-created in between is a conflict, never overwritten.
-	sec.ResourceVersion = have.ResourceVersion
-	code, err = secrets.Update(context.TODO(), st.rc, &sec)
-	if err != nil {
+	// Another exchange for the same person and actor may write between the
+	// read and the update: a conflict is that race, so the Secret is read
+	// again and judged again, a bounded number of times.
+	for attempt := 1; ; attempt++ {
+		have, err := secrets.Get(context.TODO(), st.rc, &core.SecretKeySelector{Name: name, Namespace: ns})
+		if err != nil {
+			return w, kerr.Wrap("reading the existing delegated credential Secret", err)
+		}
+		if a := have.GetAnnotations(); a[UsernameAnnotation] != username || a[endpoints.ActorAnnotation] != nfo.Actor {
+			w.Verb = "update"
+			return w, fmt.Errorf("%w: the delegated credential Secret under this name is another person's or actor's", ErrHeldByAnother)
+		}
+		// Never shorten (authn#181): tokens issued earlier for this person,
+		// actor and groups are served by this Secret's certificate, and a
+		// token carries no binding to one. A certificate still valid that
+		// outlives the new one is kept, and its NotAfter is what the caller
+		// caps its token by.
+		if kept, ok := validNotAfter(have, time.Now()); ok && kept.After(notAfter) {
+			w.NotAfter = kept
+			return written(w, "kept", 0, have), nil
+		}
+		// Replace exactly the Secret just proven this person's and actor's:
+		// one deleted and re-created in between is a conflict, never
+		// overwritten.
+		sec.ResourceVersion = have.ResourceVersion
+		code, err = secrets.Update(context.TODO(), st.rc, &sec)
+		if err == nil {
+			return written(w, "update", code, &sec), nil
+		}
+		if apierrors.IsConflict(err) && attempt < maxDelegatedAttempts {
+			continue
+		}
 		return written(w, "update", code, nil), kerr.Wrap("updating the delegated credential Secret", err)
 	}
-	return written(w, "update", code, &sec), nil
+}
+
+// maxDelegatedAttempts bounds the read-judge-update rounds of one put.
+const maxDelegatedAttempts = 5
+
+// validNotAfter is the NotAfter of the certificate sec holds, and whether it
+// is valid at now (NotBefore <= now < NotAfter). A Secret with no readable
+// certificate has none.
+func validNotAfter(sec *corev1.Secret, now time.Time) (time.Time, bool) {
+	crt, err := kube.ParseCertificateBase64(string(sec.Data[ClientCertLabel]))
+	if err != nil || now.Before(crt.NotBefore) || !now.Before(crt.NotAfter) {
+		return time.Time{}, false
+	}
+	return crt.NotAfter, true
 }
