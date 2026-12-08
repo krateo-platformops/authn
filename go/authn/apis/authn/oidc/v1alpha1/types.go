@@ -57,6 +57,22 @@ type OIDCConfigSpec struct {
 	RESTActionRef *core.ObjectRef `json:"restActionRef,omitempty"`
 	//+optional
 	Graphics *core.Graphics `json:"graphics,omitempty"`
+
+	// Listed is whether GET /strategies advertises this OIDCConfig. false
+	// leaves it out, including its step-up advertisement; /oidc/login and
+	// /oidc/stepup still serve it by name, with allowedGroups, stepUp, the
+	// RESTAction and the audit record applying as ever. Unset reads as true.
+	// This is not a security control: an unlisted config is only not
+	// advertised, and a client that knows its name can still use it.
+	//+optional
+	// +kubebuilder:default=true
+	Listed *bool `json:"listed,omitempty"`
+}
+
+// IsListed reports whether GET /strategies advertises the config. nil, as in
+// an object stored before the field existed, is listed.
+func (s OIDCConfigSpec) IsListed() bool {
+	return s.Listed == nil || *s.Listed
 }
 
 // OIDCStepUp configures step-up logins (#49).

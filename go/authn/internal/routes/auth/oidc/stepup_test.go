@@ -481,3 +481,14 @@ func TestStepUpRequiresCodeVerifierFromAConfidentialClient(t *testing.T) {
 	assert.Empty(t, gen.stepUps)
 	assert.Empty(t, gen.sessions)
 }
+
+// spec.listed: false only keeps a config out of /strategies. Step-up still
+// serves it by name.
+func TestStepUpServesAnUnlistedConfigByName(t *testing.T) {
+	rc := oidcEnv(t, `"listed":false,"stepUp":`+stepUpGold, map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix())})
+	gen := &stepUpGenerator{notAfter: time.Now().Add(20 * time.Minute)}
+
+	rec := stepUpRequest(t, rc, gen)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, gen.stepUps, 1)
+}

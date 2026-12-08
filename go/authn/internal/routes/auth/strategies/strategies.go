@@ -117,8 +117,12 @@ func (r *strategiesRoute) forOIDC(log zerolog.Logger) ([]strategy, error) {
 		return []strategy{}, nil
 	}
 
-	res := make([]strategy, len(all.Items))
-	for i, x := range all.Items {
+	res := make([]strategy, 0, len(all.Items))
+	for _, x := range all.Items {
+		// Unlisted: served by name, not advertised (not a security control).
+		if !x.Spec.IsListed() {
+			continue
+		}
 		if x.Spec.Graphics == nil {
 			x.Spec.Graphics = getDefaultGraphicsObject("OIDC")
 		}
@@ -134,13 +138,13 @@ func (r *strategiesRoute) forOIDC(log zerolog.Logger) ([]strategy, error) {
 		}
 		maps.Copy(ext, stepUp)
 
-		res[i] = strategy{
+		res = append(res, strategy{
 			Kind:       "oidc",
 			Path:       authoidc.Path,
 			Name:       x.Name,
 			Graphics:   x.Spec.Graphics,
 			Extensions: ext,
-		}
+		})
 	}
 	return res, nil
 }

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 // The authn-crds chart ships exactly the CRDs controller-gen generates into
@@ -37,5 +39,42 @@ func TestChartCRDsAreTheGeneratedOnes(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Errorf("%s in the chart differs from crds/: copy it after make generate", filepath.Base(g))
 		}
+	}
+}
+
+// OIDCConfig spec.listed defaults to true in the schema, so a stored object
+// that predates the field is listed.
+func TestOIDCConfigListedDefaultsToTrue(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "helm", "authn-crds", "templates", "oidc.authn.krateo.io_oidcconfigs.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd struct {
+		Spec struct {
+			Versions []struct {
+				Schema struct {
+					OpenAPIV3Schema struct {
+						Properties struct {
+							Spec struct {
+								Properties map[string]struct {
+									Type    string `json:"type"`
+									Default any    `json:"default"`
+								} `json:"properties"`
+							} `json:"spec"`
+						} `json:"properties"`
+					} `json:"openAPIV3Schema"`
+				} `json:"schema"`
+			} `json:"versions"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		t.Fatal(err)
+	}
+	if len(crd.Spec.Versions) == 0 {
+		t.Fatal("no versions in the OIDCConfig CRD")
+	}
+	listed := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties.Spec.Properties["listed"]
+	if listed.Type != "boolean" || listed.Default != true {
+		t.Errorf("spec.listed = %+v, want a boolean defaulting to true", listed)
 	}
 }
