@@ -14,6 +14,18 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-08 — OIDCConfig `spec.listed`: serve a config without advertising it (#186)
+
+`GET /strategies` listed every OIDCConfig, so a config for a test client, a service or
+step-up only showed up as a sign-in button, and the only way to hide it was to delete it.
+`spec.listed` (boolean, default `true`, `*bool` in Go, nil reads as true) set to `false`
+leaves the config out of `/strategies`, its step-up advertisement included. `/oidc/login`
+and `/oidc/stepup` are unchanged: they resolve a config by name and never read the field,
+so `allowedGroups`, `stepUp`, the RESTAction and the audit record still apply. Not a
+security control: an unlisted config is not advertised, nothing more. OIDCConfig only;
+LDAPConfig and OAuthConfig can follow on request. A new optional field with a default in
+the CRD, for the installer's release notice.
+
 ## 2026-12-05 — the retracted-versions check refuses `use` == a retracted version and duplicates
 
 `TestRetractedVersionsValidator` accepted an entry whose `use` was a version it retracts (or one

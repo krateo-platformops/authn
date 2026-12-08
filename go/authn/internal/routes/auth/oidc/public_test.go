@@ -168,3 +168,21 @@ func TestGetConfigClientSecret(t *testing.T) {
 		})
 	}
 }
+
+// spec.listed: false only keeps a config out of /strategies. Login resolves
+// it by name like any other.
+func TestLoginResolvesAnUnlistedConfigByName(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig",
+			"metadata":{"name":"kc","namespace":"krateo-system"},"spec":{"issuer":"` + testIssuer + `",
+			"authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token",
+			"redirectURI":"https://portal.example/auth","clientID":"test-client","listed":false}}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg, err := getConfig(context.Background(), &rest.Config{Host: srv.URL}, "kc")
+	require.NoError(t, err)
+	assert.Equal(t, "test-client", cfg.ClientID)
+}

@@ -112,6 +112,16 @@ spec:
                   document, and if set here it must equal the discovered one.
                   An OIDCConfig with neither refuses logins.
                 type: string
+              listed:
+                default: true
+                description: |-
+                  Listed is whether GET /strategies advertises this OIDCConfig. false
+                  leaves it out, including its step-up advertisement; /oidc/login and
+                  /oidc/stepup still serve it by name, with allowedGroups, stepUp, the
+                  RESTAction and the audit record applying as ever. Unset reads as true.
+                  This is not a security control: an unlisted config is only not
+                  advertised, and a client that knows its name can still use it.
+                type: boolean
               redirectURI:
                 type: string
               restActionRef:

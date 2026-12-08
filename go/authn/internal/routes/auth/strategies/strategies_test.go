@@ -79,3 +79,45 @@ func TestOIDCStrategiesAdvertiseStepUp(t *testing.T) {
 		}
 	}
 }
+
+// spec.listed: false leaves the config out of /strategies, with its step-up
+// advertisement. true and unset stay listed.
+func TestUnlistedOIDCConfigIsLeftOutOfStrategies(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+
+	item := func(name, listed string) string {
+		spec := `"issuer":"https://idp.example","authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token",
+			"redirectURI":"https://portal.example/auth","clientID":"test-client","stepUp":{"acrValues":["gold"]}`
+		if listed != "" {
+			spec += `,"listed":` + listed
+		}
+		return `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig",
+			"metadata":{"name":"` + name + `","namespace":"krateo-system"},"spec":{` + spec + `}}`
+	}
+	list := `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfigList","metadata":{},"items":[` +
+		item("hidden", "false") + `,` + item("shown", "true") + `,` + item("unset", "") + `]}`
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(list))
+	}))
+	t.Cleanup(api.Close)
+
+	rec := httptest.NewRecorder()
+	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var got []strategy
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	names := []string{}
+	for _, s := range got {
+		names = append(names, s.Name)
+		assert.Contains(t, s.Extensions, "stepUpAuthCodeURL", s.Name)
+	}
+	assert.Equal(t, []string{"shown", "unset"}, names)
+	assert.NotContains(t, rec.Body.String(), "hidden", "neither the entry nor its step-up advertisement")
+}

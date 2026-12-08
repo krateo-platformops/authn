@@ -48,6 +48,9 @@ Returns a JSON array of `{kind, name?, graphics?, path, extensions?}`
   client that wants CSRF protection sets its own `state` (e.g.
   `URL.searchParams.set('state', …)`, never by cutting the URL) and verifies it on the
   redirect back.
+- An OIDCConfig with `spec.listed: false` is skipped by `forOIDC` (`OIDCConfigSpec.IsListed`),
+  with its step-up hints; the login and step-up routes resolve configs by name and never
+  read the field.
 - An `oidc` entry whose OIDCConfig has a valid `spec.stepUp` also carries the step-up
   hints (`oidc.StepUpExtensions`): `stepUpAuthCodeURL` (the entry's `authCodeURL`
   parsed, with `acr_values` and `max_age` set and every other parameter kept),
@@ -403,6 +406,14 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   (default `cn`). An invalid `filter` fails every login with `500`
   `LDAPConfigInvalid`.
 - `spec.graphics` (optional).
+- `spec.listed` (optional boolean, default `true`; #186) — whether `GET /strategies`
+  advertises the config. `false` leaves it out, step-up extensions included, so the
+  portal shows no sign-in button for it (a test client, a service, a step-up-only
+  client). `/oidc/login?name=` and `/oidc/stepup?name=` still serve it by name, and
+  `allowedGroups`, `stepUp`, the RESTAction and the audit record apply as ever. Unset
+  (an object stored before the field) reads as `true`. **Not a security control:** the
+  config is only not advertised; a client that knows its name and the IdP's
+  authorization URL can still use it. Admission is `allowedGroups`' job.
 
 ### `OIDCConfig` (`oidc.authn.krateo.io`) — `apis/authn/oidc/v1alpha1/types.go`
 - `spec.clientID`, `spec.redirectURI`.
