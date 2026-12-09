@@ -6,11 +6,14 @@
 # TOTP computed here), starting from the URLs authn's /strategies advertises,
 # as the portal does: extensions.authCodeURL for a login and
 # extensions.stepUpAuthCodeURL for a step-up. Then it posts the code to authn
-# and checks the answer.
+# and checks the answer. It does PKCE (RFC 7636, S256) like the portal: a fresh
+# verifier per authorization request, its challenge added to the URL, and the
+# verifier sent as X-Code-Verifier with the code (authn requires it since 0.60.0).
 #
 # Scenarios:
 #   strategies  the advertised URLs (state printable, step-up URL carries acr_values and max_age)
 #   probe       the ID-token claims Keycloak issues (codes exchanged here; needs CLIENT_SECRET)
+#   p           PKCE stays enforced: a code posted without X-Code-Verifier -> 400 MissingCodeVerifier
 #   a           login -> /oidc/login 200
 #   c           a login code -> /oidc/stepup 403 InsufficientAssurance
 #   b           stepUpAuthCodeURL in the user's session -> /oidc/stepup 200, krateo:loa:2
@@ -77,7 +80,7 @@ claims() {
   local t
   [[ -z "$CLIENT_SECRET" || -z "${1:-}" ]] && { echo '{}'; return; }
   t=$(kc -d grant_type=authorization_code --data-urlencode "client_id=$CLIENT_ID" --data-urlencode "client_secret=$CLIENT_SECRET" \
-    --data-urlencode "redirect_uri=$REDIRECT_URI" --data-urlencode "code=$1" "$TOKEN_URL" | jq -r '.id_token // empty')
+    --data-urlencode "redirect_uri=$REDIRECT_URI" --data-urlencode "code=$1" --data-urlencode "code_verifier=$VERIFIER" "$TOKEN_URL" | jq -r '.id_token // empty')
   [[ -z "$t" ]] && { echo '{"error":"no id_token"}'; return; }
   jwt "$t" | jq -c --argjson now "$(date +%s)" '{acr, auth_time, age:($now - .auth_time), iat, iss, aud, azp, preferred_username, groups, sid}'
 }
@@ -181,6 +184,14 @@ step "c. a login code (authCodeURL, no acr_values) -> /oidc/stepup"
 authorize "$W/j-c" "$(login_url "$OIDC_NAME")" || fail "c: authorize"
 C=$(stepup "$OIDC_NAME" "$CODE" "$W/r-c.json"); R=$(reason "$W/r-c.json")
 [[ "$C" == 403 && "$R" == InsufficientAssurance ]] && pass "c: 403 InsufficientAssurance ($(message "$W/r-c.json"))" || fail "c: $C $R $(cat "$W/r-c.json")"
+fi
+
+########################################################################
+if ! skip p; then
+step "p. PKCE stays enforced: a code posted to /oidc/stepup without X-Code-Verifier"
+authorize "$W/j-p" "$(stepup_url "$OIDC_NAME")" || fail "p: authorize"
+C=$(VERIFIER= stepup "$OIDC_NAME" "$CODE" "$W/r-p.json"); R=$(reason "$W/r-p.json")
+[[ "$C" == 400 && "$R" == MissingCodeVerifier ]] && pass "p: no X-Code-Verifier -> 400 MissingCodeVerifier" || fail "p: no verifier -> $C $R $(cat "$W/r-p.json")"
 fi
 
 ########################################################################

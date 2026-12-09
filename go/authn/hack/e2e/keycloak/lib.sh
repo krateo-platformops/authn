@@ -19,8 +19,10 @@ drop_max_age() { sed -E 's/([?&])max_age=[^&]*&?/\1/; s/[?&]$//' <<<"$1"; }
 strategy() { curl -sS "$AUTHN_URL/strategies" | jq -c --arg n "$1" '.[] | select(.kind=="oidc" and .name==$n) | .extensions'; }
 login_url()  { strategy "$1" | jq -r '.authCodeURL // empty'; }
 stepup_url() { strategy "$1" | jq -r '.stepUpAuthCodeURL // empty'; }
-login()  { curl -sS -o "$3" -w '%{http_code}' -H "X-Auth-Code: $2" "$AUTHN_URL/oidc/login?name=$1"; }
-stepup() { curl -sS -o "$3" -w '%{http_code}' -X POST -H "X-Auth-Code: $2" "$AUTHN_URL/oidc/stepup?name=$1"; }
+# login and stepup send the VERIFIER of the authorize that produced the code
+# (none when it is empty: VERIFIER= stepup ... is the negative check).
+login()  { curl -sS -o "$3" -w '%{http_code}' -H "X-Auth-Code: $2" ${VERIFIER:+-H "X-Code-Verifier: $VERIFIER"} "$AUTHN_URL/oidc/login?name=$1"; }
+stepup() { curl -sS -o "$3" -w '%{http_code}' -X POST -H "X-Auth-Code: $2" ${VERIFIER:+-H "X-Code-Verifier: $VERIFIER"} "$AUTHN_URL/oidc/stepup?name=$1"; }
 reason() { jq -r '.details.causes[0].reason // empty' "$1" 2>/dev/null; }
 message() { jq -r '.message // empty' "$1" 2>/dev/null; }
 
@@ -45,10 +47,17 @@ next_otp() { # sets OTP
 # authorize <jar> <authorization URL>: follows Keycloak like a browser (no -L,
 # every hop looked at), filling the password and OTP forms. Sets CODE, and
 # PAGES = the forms shown ("password,otp", "otp"; "sso" when none).
+# Like the portal, it does PKCE (RFC 7636): a fresh verifier per request,
+# VERIFIER, whose S256 challenge is added to the URL (the rest stays as served).
+# login, stepup and the probe's token exchange send the VERIFIER of the last
+# authorize, which produced the CODE they use.
+pkce_challenge() { printf '%s' "$1" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 authorize() {
-  local jar=$1 n=0 hdr=$W/h.txt body=$W/b.html loc action page
+  local jar=$1 n=0 hdr=$W/h.txt body=$W/b.html loc action page url=$2
   CODE=""; PAGES=""
-  kc -b "$jar" -c "$jar" -D "$hdr" -o "$body" "$2"
+  VERIFIER=$(openssl rand -base64 48 | tr -d '\n' | tr '+/' '-_' | tr -d '=') # 64 unreserved chars
+  url="$url&code_challenge=$(pkce_challenge "$VERIFIER")&code_challenge_method=S256"
+  kc -b "$jar" -c "$jar" -D "$hdr" -o "$body" "$url"
   while (( n++ < 8 )); do
     loc=$(sed -nE 's/^[Ll]ocation: (.*)$/\1/p' "$hdr" | tr -d '\r')
     if [[ -n "$loc" ]]; then

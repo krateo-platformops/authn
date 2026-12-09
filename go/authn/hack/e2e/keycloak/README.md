@@ -3,6 +3,10 @@
 These scripts test authn's step-up (`POST /oidc/stepup`) and its name guard against a real Keycloak. They check
 the `acr` and `auth_time` claims Keycloak actually issues, which a mock IdP can't show.
 
+The scripts do PKCE like the portal does (authn requires it since 0.60.0): every authorization
+request gets a fresh verifier and its S256 `code_challenge`, and the verifier goes to authn as
+`X-Code-Verifier` with the code (and to Keycloak as `code_verifier` in the probe's token exchange).
+
 | Script | What it does | Needs |
 |---|---|---|
 | `realm.sh` | Sets up the realm through the admin API. It is idempotent and works on an existing Keycloak. `realm.sh loa2-max-age <s>` changes only the LoA-2 condition. | bash, curl, jq |
@@ -113,6 +117,7 @@ read the code from the `Location` header.
 |---|---|
 | strategies | `stepUpAuthCodeURL` carries `acr_values` and `max_age` and keeps the login parameters; `state` is base64url (no NUL) |
 | probe | the claims Keycloak issues for a login (`acr=silver`) and a step-up (`acr=gold`) |
+| p | PKCE stays enforced: a code posted to `/oidc/stepup` without `X-Code-Verifier` → 400 `MissingCodeVerifier` |
 | a | login via `authCodeURL` → `/oidc/login` 200, session JWT without `krateo:loa:2` |
 | c | a login code → `/oidc/stepup` 403 `InsufficientAssurance` |
 | b | `stepUpAuthCodeURL` → OTP → `/oidc/stepup` 200: JWT and cert carry `krateo:loa:2`, JWT exp ≤ cert notAfter, session Secret untouched |
