@@ -14,6 +14,19 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-09 — OIDCConfig `spec.stepUp.sendMaxAge`: leave `max_age` out of the step-up request
+
+`spec.stepUp.maxAge` did two things: it was sent to the IdP as `max_age` (and advertised as
+`stepUpMaxAge`), forcing a full re-authentication when the last sign-in was older, and it
+bounded the ID token's `auth_time` in `checkStepUp`. A realm whose step-up flow asks only
+for the OTP was still made to ask for the password. `sendMaxAge` (boolean, default `true`,
+`*bool` in Go, nil reads as true) set to `false` leaves `max_age` out of
+`stepUpAuthCodeURL` and omits `stepUpMaxAge` from `/strategies`. The check is unchanged:
+`auth_time` is still compared with `maxAge` and a missing one is still refused
+`StaleAuthentication`, and `maxAge` must still be positive. With `false` the IdP must
+refresh `auth_time` on the step-up, or a step-up older than `maxAge` after sign-in is
+refused. A new optional field with a default in the CRD, for the installer's release notice.
+
 ## 2026-12-08 — OIDCConfig `spec.listed`: serve a config without advertising it (#186)
 
 `GET /strategies` listed every OIDCConfig, so a config for a test client, a service or

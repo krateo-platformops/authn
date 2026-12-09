@@ -60,7 +60,10 @@ const (
 type stepUpConfig struct {
 	acrValues []string
 	maxAge    time.Duration
-	ttl       time.Duration
+	// sendMaxAge is whether the step-up request carries max_age. It never
+	// loosens checkStepUp, which always checks auth_time against maxAge.
+	sendMaxAge bool
+	ttl        time.Duration
 }
 
 // resolveStepUp applies the defaults to an OIDCConfig's spec.stepUp. nil
@@ -69,7 +72,7 @@ func resolveStepUp(spec *oidcv1alpha1.OIDCStepUp) *stepUpConfig {
 	if spec == nil {
 		return nil
 	}
-	cfg := &stepUpConfig{acrValues: spec.AcrValues, maxAge: DefaultStepUpMaxAge, ttl: DefaultStepUpTTL}
+	cfg := &stepUpConfig{acrValues: spec.AcrValues, maxAge: DefaultStepUpMaxAge, sendMaxAge: spec.IsSendMaxAge(), ttl: DefaultStepUpTTL}
 	if spec.MaxAge != nil {
 		cfg.maxAge = spec.MaxAge.Duration
 	}
@@ -153,8 +156,8 @@ func admitStepUp(cfg *stepUpConfig, tok idToken, now time.Time) kubeconfig.Issue
 // with an OIDCConfig. They're set only when spec.stepUp is set and valid.
 const (
 	// ExtStepUpAuthCodeURL is the complete step-up authorization request:
-	// the entry's authCodeURL with acr_values and max_age set. The portal
-	// redirects to it as is.
+	// the entry's authCodeURL with acr_values and, unless spec.stepUp.sendMaxAge
+	// is false, max_age set. The portal redirects to it as is.
 	ExtStepUpAuthCodeURL = "stepUpAuthCodeURL"
 	// ExtStepUpPath is where to POST the authorization code: /oidc/stepup.
 	ExtStepUpPath = "stepUpPath"
@@ -164,7 +167,7 @@ const (
 	// ExtStepUpMaxAge is the authorization request's max_age, in seconds.
 	// It makes the IdP re-authenticate a user whose last authentication is
 	// older than authn accepts, instead of authn refusing it as
-	// StaleAuthentication.
+	// StaleAuthentication. Omitted when spec.stepUp.sendMaxAge is false.
 	ExtStepUpMaxAge = "stepUpMaxAge"
 )
 
@@ -189,15 +192,23 @@ func StepUpExtensions(spec *oidcv1alpha1.OIDCStepUp, authCodeURL string) (map[st
 	}
 	q := u.Query()
 	q.Set("acr_values", acrValues)
-	q.Set("max_age", maxAge)
+	if cfg.sendMaxAge {
+		q.Set("max_age", maxAge)
+	} else {
+		// The login URL may carry its own max_age; the step-up asks for none.
+		q.Del("max_age")
+	}
 	u.RawQuery = q.Encode()
 
-	return map[string]string{
+	ext := map[string]string{
 		ExtStepUpAuthCodeURL: u.String(),
 		ExtStepUpPath:        StepUpPath,
 		ExtStepUpAcrValues:   acrValues,
-		ExtStepUpMaxAge:      maxAge,
-	}, nil
+	}
+	if cfg.sendMaxAge {
+		ext[ExtStepUpMaxAge] = maxAge
+	}
+	return ext, nil
 }
 
 type StepUpOptions struct {
