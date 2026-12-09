@@ -23,7 +23,7 @@ The TOTP codes are computed with `openssl dgst -mac HMAC`, so python isn't neede
 go/authn/hack/e2e/keycloak/kind.sh                # authn at HEAD; the cluster is deleted at the end
 REF=some-branch KEEP=1 go/authn/hack/e2e/keycloak/kind.sh
 SKIP=f go/authn/hack/e2e/keycloak/kind.sh         # skip the step-up sweep check (about 20 minutes)
-SKIP="d e f" go/authn/hack/e2e/keycloak/kind.sh   # also skip the two scenarios that wait 75s each
+SKIP="d e g f" go/authn/hack/e2e/keycloak/kind.sh # also skip the three scenarios that wait 75s each
 ```
 
 Scenario f waits for a real step-up certificate to expire and for authn's sweep to delete it,
@@ -57,6 +57,8 @@ Run `realm.sh` once, or set the realm up by hand as described below. Create the 
 on the same Keycloak client:
 - One under test, e.g. `stepUp: {acrValues: [gold], maxAge: 5m}`.
 - One with a short `maxAge` (60s) for scenarios d and e. Otherwise they wait `maxAge`+15s each.
+- One with `maxAge: 60s` and `sendMaxAge: false` (`keycloak-nomaxage`) for scenario g. Unset
+  `OIDC_NAME_NOMAXAGE` skips g (and its `/strategies` checks), for an authn without `sendMaxAge`.
 - One with `ttl: 10m` (the CSR API's minimum) for scenario f. Otherwise f waits for the default
   15m TTL.
 
@@ -73,11 +75,12 @@ the secrets taken from a Secret through `envFrom`:
 | `CLIENT_ID`, `CLIENT_SECRET` | `portal`, … | optional: print the ID-token claims (the code exchange is done by the script) |
 | `KC_URL`, `KC_ADMIN_USER`, `KC_ADMIN_PASSWORD`, `KC_ADMIN_REALM`, `REALM` | | optional: enable scenario e, which changes the LoA-2 max age and restores 0 |
 | `KUBECTL_CHECKS`, `AUTHN_NAMESPACE` | `1`, `krateo-system` | optional: check the Secrets (needs `get secrets` there); f needs it |
+| `OIDC_NAME_NOMAXAGE`, `NOMAXAGE_MAX_AGE` | `keycloak-nomaxage`, `60` | g: same client, `stepUp.sendMaxAge: false`, short `maxAge` (seconds); unset name skips g |
 | `OIDC_NAME_SWEEP` | `keycloak-sweep` | f: same client, `stepUp.ttl: 10m`; defaults to `OIDC_NAME` |
 | `SWEEP_REWRITE_USER` | `bob` | f: a second user (run `realm.sh` with `TEST_USER=bob`; same password and seed) for the rewrite check; skipped when unset |
 | `AUTHN_SELECTOR` | `app.kubernetes.io/name=authn` | f: the authn pods whose logs are searched for the sweep (needs `get pods/log`) |
 | `KC_CURL_ARGS` | empty | extra curl args for Keycloak; empty in a cluster |
-| `SKIP`, `WORKDIR` | `"d e f"` | |
+| `SKIP`, `WORKDIR` | `"d e g f"` | |
 
 This is how it was validated on kind: a pod with only bash, curl, jq and openssl, no service
 account token, and no `--connect-to`.
@@ -123,6 +126,7 @@ read the code from the `Location` header.
 | b | `stepUpAuthCodeURL` → OTP → `/oidc/stepup` 200: JWT and cert carry `krateo:loa:2`, JWT exp ≤ cert notAfter, session Secret untouched |
 | d | session older than `maxAge`, LoA-2 max age 0: `acr_values` alone asks only for the OTP and returns a fresh `auth_time` → 200; `stepUpAuthCodeURL` → 200 |
 | e | LoA-2 max age 300s: `acr_values` alone is answered from SSO with the old `auth_time` → 403 `StaleAuthentication`; `stepUpAuthCodeURL` (its `max_age`) makes Keycloak re-authenticate → 200 |
+| g | `sendMaxAge: false`, session older than `maxAge`, LoA-2 max age 0: `/strategies` has no `max_age` in `stepUpAuthCodeURL` and no `stepUpMaxAge`; `stepUpAuthCodeURL` exactly as served asks only for the OTP, the ID token's `auth_time` is fresh, `/oidc/stepup` → 200 with `krateo:loa:2` |
 | f | the sweep (authn#66), about 20 minutes: a step-up with `ttl: 10m`; at the cert's notAfter+4m the step-up Secret is still there (5m grace); by notAfter+11m it is gone and authn logged `step-up sweep: expired credential deleted` for it, at or after notAfter+5m; the session Secret's resourceVersion and data are unchanged. With `SWEEP_REWRITE_USER`, that user steps up again 1m after the first cert expired: the rewritten Secret is still there at the first notAfter+11m, after a sweep pass that saw the first cert past the grace |
 
 d and e drop `max_age` from `stepUpAuthCodeURL` on purpose, to show what it prevents. f reads
