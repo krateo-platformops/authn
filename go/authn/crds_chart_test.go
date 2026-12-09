@@ -78,3 +78,36 @@ func TestOIDCConfigListedDefaultsToTrue(t *testing.T) {
 		t.Errorf("spec.listed = %+v, want a boolean defaulting to true", listed)
 	}
 }
+
+// OIDCConfig spec.stepUp.sendMaxAge defaults to true in the schema, so a stored
+// object that predates the field still sends max_age.
+func TestOIDCConfigStepUpSendMaxAgeDefaultsToTrue(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "helm", "authn-crds", "templates", "oidc.authn.krateo.io_oidcconfigs.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type prop struct {
+		Type       string          `json:"type"`
+		Default    any             `json:"default"`
+		Properties map[string]prop `json:"properties"`
+	}
+	var crd struct {
+		Spec struct {
+			Versions []struct {
+				Schema struct {
+					OpenAPIV3Schema prop `json:"openAPIV3Schema"`
+				} `json:"schema"`
+			} `json:"versions"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		t.Fatal(err)
+	}
+	if len(crd.Spec.Versions) == 0 {
+		t.Fatal("no versions in the OIDCConfig CRD")
+	}
+	f := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Properties["stepUp"].Properties["sendMaxAge"]
+	if f.Type != "boolean" || f.Default != true {
+		t.Errorf("spec.stepUp.sendMaxAge = %+v, want a boolean defaulting to true", f)
+	}
+}

@@ -151,11 +151,12 @@ step "realm.sh"
 "$HERE/realm.sh" || die "realm.sh"
 TEST_USER=$REWRITE_USER "$HERE/realm.sh" >/dev/null || die "realm.sh ($REWRITE_USER)"
 
-step "OIDCConfigs keycloak (stepUp maxAge 5m), keycloak-stale (maxAge 60s, for d and e), keycloak-sweep (ttl 10m, for f)"
+step "OIDCConfigs keycloak (stepUp maxAge 5m), keycloak-stale (maxAge 60s, for d and e), keycloak-sweep (ttl 10m, for f), keycloak-nomaxage (maxAge 60s, sendMaxAge false, for g)"
 kubectl -n "$NS" create secret generic keycloak-portal --from-literal=clientSecret="$CLIENT_SECRET" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-for c in keycloak:5m keycloak-stale:60s keycloak-sweep:5m:10m; do
-IFS=: read -r name max_age ttl <<<"$c"
+# name:maxAge[:ttl[:sendMaxAge]]
+for c in keycloak:5m keycloak-stale:60s keycloak-sweep:5m:10m keycloak-nomaxage:60s::false; do
+IFS=: read -r name max_age ttl send_max_age <<<"$c"
 cat <<EOF | kubectl apply -f - >/dev/null
 apiVersion: oidc.authn.krateo.io/v1alpha1
 kind: OIDCConfig
@@ -165,12 +166,12 @@ spec:
   redirectURI: "$REDIRECT_URI"
   clientID: $CLIENT_ID
   clientSecret: { name: keycloak-portal, namespace: $NS, key: clientSecret }
-  stepUp: { acrValues: ["gold"], maxAge: $max_age${ttl:+, ttl: $ttl} }
+  stepUp: { acrValues: ["gold"], maxAge: $max_age${ttl:+, ttl: $ttl}${send_max_age:+, sendMaxAge: $send_max_age} }
 EOF
 done
 
 step "stepup.sh"
-OIDC_NAME=keycloak OIDC_NAME_STALE=keycloak-stale OIDC_NAME_SWEEP=keycloak-sweep SWEEP_REWRITE_USER=$REWRITE_USER \
+OIDC_NAME=keycloak OIDC_NAME_STALE=keycloak-stale OIDC_NAME_SWEEP=keycloak-sweep OIDC_NAME_NOMAXAGE=keycloak-nomaxage SWEEP_REWRITE_USER=$REWRITE_USER \
   KUBECTL_CHECKS=1 AUTHN_NAMESPACE=$NS AUTHN_SELECTOR=app.kubernetes.io/name=authn WORKDIR=$WORKDIR/run \
   "$HERE/stepup.sh"
 RC=$?

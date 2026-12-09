@@ -34,7 +34,7 @@ func TestResolveStepUp(t *testing.T) {
 	assert.Nil(t, resolveStepUp(nil), "no spec.stepUp, no step-up")
 
 	cfg := resolveStepUp(&oidcv1alpha1.OIDCStepUp{AcrValues: []string{"gold"}})
-	assert.Equal(t, &stepUpConfig{acrValues: []string{"gold"}, maxAge: 5 * time.Minute, ttl: 15 * time.Minute}, cfg)
+	assert.Equal(t, &stepUpConfig{acrValues: []string{"gold"}, maxAge: 5 * time.Minute, sendMaxAge: true, ttl: 15 * time.Minute}, cfg)
 
 	cfg = resolveStepUp(&oidcv1alpha1.OIDCStepUp{AcrValues: []string{"gold"},
 		MaxAge: &metav1.Duration{Duration: time.Minute}, TTL: &metav1.Duration{Duration: 30 * time.Minute}})
@@ -489,6 +489,86 @@ func TestStepUpServesAnUnlistedConfigByName(t *testing.T) {
 	gen := &stepUpGenerator{notAfter: time.Now().Add(20 * time.Minute)}
 
 	rec := stepUpRequest(t, rc, gen)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, gen.stepUps, 1)
+}
+
+// spec.stepUp.sendMaxAge: unset reads as true, and the config carries it.
+func TestResolveStepUpSendMaxAge(t *testing.T) {
+	no := false
+	assert.True(t, resolveStepUp(&oidcv1alpha1.OIDCStepUp{AcrValues: []string{"gold"}}).sendMaxAge, "unset sends max_age")
+	assert.False(t, resolveStepUp(&oidcv1alpha1.OIDCStepUp{AcrValues: []string{"gold"}, SendMaxAge: &no}).sendMaxAge)
+}
+
+// sendMaxAge: false leaves max_age and stepUpMaxAge out of the advertisement,
+// even when the login URL carries a max_age; the rest is unchanged.
+func TestStepUpExtensionsWithoutMaxAge(t *testing.T) {
+	no := false
+	spec := &oidcv1alpha1.OIDCStepUp{AcrValues: []string{"gold"}, SendMaxAge: &no}
+
+	for _, login := range []string{
+		"https://idp.example/auth?client_id=portal&state=xyz",
+		"https://idp.example/auth?client_id=portal&max_age=9999",
+	} {
+		ext, err := StepUpExtensions(spec, login)
+		require.NoError(t, err)
+		assert.Equal(t, "/oidc/stepup", ext["stepUpPath"])
+		assert.Equal(t, "gold", ext["stepUpAcrValues"])
+		assert.NotContains(t, ext, "stepUpMaxAge")
+		assert.Len(t, ext, 3)
+
+		got, err := url.Parse(ext["stepUpAuthCodeURL"])
+		require.NoError(t, err)
+		assert.Equal(t, []string{"gold"}, got.Query()["acr_values"])
+		assert.Equal(t, []string{"portal"}, got.Query()["client_id"])
+		assert.NotContains(t, got.Query(), "max_age")
+	}
+
+	// An explicit true is the default.
+	yes := true
+	ext, err := StepUpExtensions(&oidcv1alpha1.OIDCStepUp{AcrValues: []string{"gold"}, SendMaxAge: &yes}, "https://idp.example/auth?client_id=portal")
+	require.NoError(t, err)
+	assert.Equal(t, "300", ext["stepUpMaxAge"])
+	assert.Contains(t, ext["stepUpAuthCodeURL"], "max_age=300")
+
+	// validate is unchanged: maxAge must still be positive.
+	_, err = StepUpExtensions(&oidcv1alpha1.OIDCStepUp{AcrValues: []string{"gold"}, SendMaxAge: &no, MaxAge: &metav1.Duration{}}, "https://idp.example/auth")
+	var ce status.CauseError
+	assert.True(t, errors.As(err, &ce) && ce.Cause == CauseStepUpMisconfigured, "got %v", err)
+}
+
+// sendMaxAge: false does not loosen the check: auth_time is still compared
+// with maxAge, and a missing one is still refused.
+func TestCheckStepUpStillChecksAuthTimeWithoutMaxAge(t *testing.T) {
+	no := false
+	now := time.Unix(1_800_000_000, 0)
+	cfg := resolveStepUp(&oidcv1alpha1.OIDCStepUp{AcrValues: []string{"gold"}, SendMaxAge: &no})
+
+	require.NoError(t, checkStepUp(cfg, idToken{acr: "gold", authTime: now.Add(-time.Minute)}, now), "inside maxAge")
+
+	for name, tok := range map[string]idToken{
+		"older than maxAge": {acr: "gold", authTime: now.Add(-time.Hour)},
+		"no auth_time":      {acr: "gold"},
+	} {
+		var ce status.CauseError
+		require.True(t, errors.As(checkStepUp(cfg, tok, now), &ce), name)
+		assert.Equal(t, CauseStaleAuthentication, ce.Cause, name)
+	}
+}
+
+// The same through the route: an OIDCConfig with sendMaxAge: false refuses an
+// old auth_time and grants a fresh one.
+func TestStepUpRouteWithoutSendMaxAge(t *testing.T) {
+	const spec = `{"acrValues":["gold"],"ttl":"20m","sendMaxAge":false}`
+
+	gen := &stepUpGenerator{notAfter: time.Now().Add(20 * time.Minute)}
+	rec := stepUpRequest(t, stepUpEnv(t, spec, map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Hour).Unix())}), gen)
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "StaleAuthentication")
+	assert.Empty(t, gen.stepUps)
+
+	gen = &stepUpGenerator{notAfter: time.Now().Add(20 * time.Minute)}
+	rec = stepUpRequest(t, stepUpEnv(t, spec, map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix())}), gen)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, gen.stepUps, 1)
 }

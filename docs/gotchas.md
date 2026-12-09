@@ -97,6 +97,9 @@ has its own max age: when it is longer than `spec.stepUp.maxAge`, a step-up with
 completes silently from the SSO session and returns the earlier `auth_time`, and authn
 refuses it as `StaleAuthentication`. Send `max_age=<maxAge in seconds>` on every step-up
 request, not only after a refusal. `stepUpAuthCodeURL` in `/strategies` already carries it.
+`spec.stepUp.sendMaxAge: false` removes it (so a realm whose step-up asks only for the
+OTP is not forced to a password), but authn still refuses an `auth_time` older than
+`maxAge`: with `false` the IdP's step-up must refresh `auth_time` itself.
 On Keycloak, keep the level-2 condition's max age at 0 (or at most `maxAge`). Then an
 SSO step-up asks only for the second factor and returns a fresh `auth_time`. Verified on
 Keycloak 26.4: realm `acr.loa.map` `{"silver":1,"gold":2}`, a browser flow with

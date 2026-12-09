@@ -160,6 +160,18 @@ spec:
                       for a step-up to be granted. A long-lived SSO session at that level
                       is not enough on its own. Default 5m.
                     type: string
+                  sendMaxAge:
+                    default: true
+                    description: |-
+                      SendMaxAge is whether the step-up authorization request (and the
+                      /strategies extension stepUpMaxAge) carries max_age=maxAge, which makes
+                      the IdP re-authenticate fully when the last sign-in is older. false only
+                      stops asking the IdP to re-authenticate: authn still refuses an ID token
+                      whose auth_time is older than maxAge (or absent) as StaleAuthentication.
+                      So with false the IdP must refresh auth_time on the step-up (e.g.
+                      Keycloak's step-up factor), or step-ups older than maxAge after sign-in
+                      are refused StaleAuthentication. Unset reads as true.
+                    type: boolean
                   ttl:
                     description: |-
                       TTL is the requested lifetime of the step-up credential. It is never

@@ -141,6 +141,11 @@ func (in *OIDCStepUp) DeepCopyInto(out *OIDCStepUp) {
 		*out = new(v1.Duration)
 		**out = **in
 	}
+	if in.SendMaxAge != nil {
+		in, out := &in.SendMaxAge, &out.SendMaxAge
+		*out = new(bool)
+		**out = **in
+	}
 	if in.TTL != nil {
 		in, out := &in.TTL, &out.TTL
 		*out = new(v1.Duration)

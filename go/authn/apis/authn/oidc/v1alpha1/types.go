@@ -90,11 +90,29 @@ type OIDCStepUp struct {
 	//+optional
 	MaxAge *metav1.Duration `json:"maxAge,omitempty"`
 
+	// SendMaxAge is whether the step-up authorization request (and the
+	// /strategies extension stepUpMaxAge) carries max_age=maxAge, which makes
+	// the IdP re-authenticate fully when the last sign-in is older. false only
+	// stops asking the IdP to re-authenticate: authn still refuses an ID token
+	// whose auth_time is older than maxAge (or absent) as StaleAuthentication.
+	// So with false the IdP must refresh auth_time on the step-up (e.g.
+	// Keycloak's step-up factor), or step-ups older than maxAge after sign-in
+	// are refused StaleAuthentication. Unset reads as true.
+	//+optional
+	// +kubebuilder:default=true
+	SendMaxAge *bool `json:"sendMaxAge,omitempty"`
+
 	// TTL is the requested lifetime of the step-up credential. It is never
 	// renewed. Default 15m. The Kubernetes CSR API's minimum is 10m, and a
 	// shorter TTL is refused.
 	//+optional
 	TTL *metav1.Duration `json:"ttl,omitempty"`
+}
+
+// IsSendMaxAge reports whether the step-up request carries max_age. nil, as in
+// an object stored before the field existed, sends it.
+func (s OIDCStepUp) IsSendMaxAge() bool {
+	return s.SendMaxAge == nil || *s.SendMaxAge
 }
 
 // +kubebuilder:object:root=true

@@ -55,7 +55,11 @@ Returns a JSON array of `{kind, name?, graphics?, path, extensions?}`
   hints (`oidc.StepUpExtensions`): `stepUpAuthCodeURL` (the entry's `authCodeURL`
   parsed, with `acr_values` and `max_age` set and every other parameter kept),
   `stepUpPath` (`/oidc/stepup`), `stepUpAcrValues` (the `acrValues`, space-separated)
-  and `stepUpMaxAge` (`maxAge` in seconds). The portal redirects to
+  and `stepUpMaxAge` (`maxAge` in seconds). With `spec.stepUp.sendMaxAge: false`
+  (`OIDCStepUp.IsSendMaxAge`, nil reads as true) `stepUpAuthCodeURL` carries no
+  `max_age` (any the login URL had is removed) and `stepUpMaxAge` is absent;
+  `checkStepUp` is unchanged, so the IdP must return an `auth_time` within `maxAge`.
+  The portal redirects to
   `stepUpAuthCodeURL` as is, then POSTs the code to `stepUpPath`; it never composes
   the URL itself. `max_age` makes the IdP re-authenticate a user whose last
   authentication is too old, instead of authn refusing the step-up as
@@ -434,7 +438,7 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   admitted and RBAC alone decides. It's defence in depth on top of the IdP's own gate,
   e.g. a per-child Keycloak client admitting `child:<name>:member`.
 - `spec.stepUp` (optional) — enables `POST /oidc/stepup` (#49): `acrValues` (≥1, the
-  `acr` values that prove LoA2; each non-empty and without whitespace), `maxAge` (default 5m, how recent `auth_time` must be),
+  `acr` values that prove LoA2; each non-empty and without whitespace), `maxAge` (default 5m, how recent `auth_time` must be), `sendMaxAge` (default `true`; `false` leaves `max_age` out of the step-up request only),
   `ttl` (default 15m, ≥10m, the step-up credential's requested lifetime, never
   renewed).
 - `spec.issuer` (optional) — the ID token's expected `iss`. Required without

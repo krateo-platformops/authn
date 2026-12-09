@@ -22,6 +22,11 @@
 #   e           LoA-2 max age 300s (> maxAge; needs the Keycloak admin env, see realm.sh):
 #               acr_values alone is answered from SSO with the old auth_time -> 403
 #               StaleAuthentication; stepUpAuthCodeURL (max_age) -> re-authentication -> 200
+#   g           OIDC_NAME_NOMAXAGE (stepUp.sendMaxAge false, short maxAge; LoA-2 max age 0):
+#               /strategies has no max_age in stepUpAuthCodeURL and no stepUpMaxAge; on a
+#               session older than maxAge, stepUpAuthCodeURL exactly as served asks only
+#               the OTP, the ID token's auth_time is fresh, /oidc/stepup -> 200 krateo:loa:2.
+#               Skipped when OIDC_NAME_NOMAXAGE is unset (an authn without sendMaxAge).
 #   f           sweep (needs KUBECTL_CHECKS=1; about 20 minutes): the step-up Secret of
 #               OIDC_NAME_SWEEP survives 4m past its cert's notAfter (5m grace), is gone
 #               (and logged by authn) by notAfter+11m; the session Secret is untouched.
@@ -40,9 +45,11 @@
 #   KC_CURL_ARGS=             extra curl args for every Keycloak request (kind: --connect-to)
 #   CLIENT_ID=portal  CLIENT_SECRET=   to print the ID-token claims (probe); skipped when unset
 #   KC_ADMIN_PASSWORD=        enables scenario e (also KC_URL, KC_ADMIN_USER, KC_ADMIN_REALM, REALM: see realm.sh)
-#   SKIP=                     scenarios to skip, e.g. "d e f"
+#   SKIP=                     scenarios to skip, e.g. "d e g f"
 #   KUBECTL_CHECKS=0          1: also check the Secrets with kubectl (needs get on Secrets in AUTHN_NAMESPACE)
 #   AUTHN_NAMESPACE=krateo-system
+#   OIDC_NAME_NOMAXAGE=       the OIDCConfig for g: same client, sendMaxAge false, short maxAge; unset skips g
+#   NOMAXAGE_MAX_AGE=60       that OIDCConfig's maxAge in seconds (g waits this +15s)
 #   OIDC_NAME_SWEEP=$OIDC_NAME   the OIDCConfig for f: same Keycloak client, stepUp.ttl 10m
 #   SWEEP_REWRITE_USER=       f: a second Keycloak user (same password and TOTP seed) for the rewrite check
 #   AUTHN_SELECTOR=app.kubernetes.io/name=authn   f: the authn pods whose logs carry the sweep (needs get on pods/log)
@@ -57,6 +64,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OIDC_NAME=${OIDC_NAME:-keycloak}
 OIDC_NAME_STALE=${OIDC_NAME_STALE:-$OIDC_NAME}
 OIDC_NAME_SWEEP=${OIDC_NAME_SWEEP:-$OIDC_NAME}
+OIDC_NAME_NOMAXAGE=${OIDC_NAME_NOMAXAGE:-}
+NOMAXAGE_MAX_AGE=${NOMAXAGE_MAX_AGE:-60}
 SWEEP_REWRITE_USER=${SWEEP_REWRITE_USER:-}
 AUTHN_SELECTOR=${AUTHN_SELECTOR:-app.kubernetes.io/name=authn}
 TEST_USER=${TEST_USER:-alice}
@@ -139,6 +148,22 @@ done
 TOKEN_URL=${LOGIN_URL%%\?*}; TOKEN_URL=${TOKEN_URL%/auth}/token
 STALE_MAX_AGE=$(strategy "$OIDC_NAME_STALE" | jq -r '.stepUpMaxAge // empty')
 echo "token endpoint (probes): $TOKEN_URL; $OIDC_NAME_STALE maxAge: ${STALE_MAX_AGE:-none}s"
+if [[ -z "$OIDC_NAME_NOMAXAGE" ]]; then
+  echo "SKIP strategies for sendMaxAge false: no OIDC_NAME_NOMAXAGE (an authn that predates spec.stepUp.sendMaxAge)"
+else
+  NM_EXT=$(strategy "$OIDC_NAME_NOMAXAGE")
+  [[ -n "$NM_EXT" ]] || { fail "no oidc strategy $OIDC_NAME_NOMAXAGE at $AUTHN_URL/strategies"; exit 1; }
+  NM_LOGIN=$(jq -r '.authCodeURL // empty' <<<"$NM_EXT"); NM_STEPUP=$(jq -r '.stepUpAuthCodeURL // empty' <<<"$NM_EXT")
+  [[ -n "$NM_STEPUP" ]] && pass "$OIDC_NAME_NOMAXAGE advertises a stepUpAuthCodeURL" || fail "$OIDC_NAME_NOMAXAGE advertises no stepUpAuthCodeURL"
+  [[ "$NM_STEPUP" != *max_age* ]] \
+    && pass "$OIDC_NAME_NOMAXAGE (sendMaxAge false): stepUpAuthCodeURL has no max_age" || fail "$OIDC_NAME_NOMAXAGE: stepUpAuthCodeURL has max_age '$(qparam "$NM_STEPUP" max_age)'"
+  jq -e 'has("stepUpMaxAge") | not' <<<"$NM_EXT" >/dev/null \
+    && pass "$OIDC_NAME_NOMAXAGE: no stepUpMaxAge extension" || fail "$OIDC_NAME_NOMAXAGE: stepUpMaxAge is $(jq -r .stepUpMaxAge <<<"$NM_EXT")"
+  [[ -n "$(qparam "$NM_STEPUP" acr_values)" && "$(qparam "$NM_STEPUP" acr_values | sed 's/+/ /g; s/%20/ /g')" == "$(jq -r '.stepUpAcrValues // empty' <<<"$NM_EXT")" ]] \
+    && pass "$OIDC_NAME_NOMAXAGE: stepUpAuthCodeURL carries acr_values" || fail "$OIDC_NAME_NOMAXAGE: acr_values '$(qparam "$NM_STEPUP" acr_values)'"
+  NM_KEPT=1; for k in client_id redirect_uri response_type scope state; do [[ "$(qparam "$NM_STEPUP" $k)" == "$(qparam "$NM_LOGIN" $k)" ]] || NM_KEPT=0; done
+  (( NM_KEPT )) && pass "$OIDC_NAME_NOMAXAGE: stepUpAuthCodeURL keeps authCodeURL's parameters" || fail "$OIDC_NAME_NOMAXAGE: stepUpAuthCodeURL lost parameters of authCodeURL"
+fi
 
 ########################################################################
 step "probe: the claims Keycloak issues (codes exchanged here, not by authn)"
@@ -275,6 +300,32 @@ else
   [[ "$PAGES" != sso && "$C" == 200 ]] && pass "e: stepUpAuthCodeURL (max_age) makes Keycloak re-authenticate ($PAGES) -> 200" \
     || fail "e: stepUpAuthCodeURL -> pages=$PAGES $C $R"
   "$HERE/realm.sh" loa2-max-age 0 >/dev/null && trap - EXIT
+fi
+fi
+
+########################################################################
+if ! skip g; then
+step "g. sendMaxAge false, session older than maxAge, LoA-2 max age 0: stepUpAuthCodeURL as served asks only the OTP ($OIDC_NAME_NOMAXAGE)"
+if [[ -z "$OIDC_NAME_NOMAXAGE" ]]; then echo "SKIP g: no OIDC_NAME_NOMAXAGE"; else
+J=$W/j-g
+G_URL=$(stepup_url "$OIDC_NAME_NOMAXAGE")
+authorize "$J" "$(login_url "$OIDC_NAME_NOMAXAGE")" || fail "g: login"
+echo "g0 login pages=$PAGES"
+echo "waiting $(( NOMAXAGE_MAX_AGE + 15 ))s: older than $OIDC_NAME_NOMAXAGE's maxAge (${NOMAXAGE_MAX_AGE}s)"; sleep $(( NOMAXAGE_MAX_AGE + 15 ))
+# The URL exactly as served: nothing is stripped (d drops max_age; here there is none).
+probe g1-as-served "$J" "$G_URL"
+if [[ -n "$CLIENT_SECRET" ]]; then
+  G_AGE=$(jq -r '.age // empty' "$W/claims-g1-as-served.json")
+  [[ "$G_AGE" =~ ^[0-9]+$ ]] && (( G_AGE <= NOMAXAGE_MAX_AGE )) \
+    && pass "g: the ID token's auth_time is fresh (${G_AGE}s old, maxAge ${NOMAXAGE_MAX_AGE}s)" || fail "g: ID token auth_time age '$G_AGE's (maxAge ${NOMAXAGE_MAX_AGE}s)"
+fi
+authorize "$J" "$G_URL" || fail "g2: authorize"
+C=$(stepup "$OIDC_NAME_NOMAXAGE" "$CODE" "$W/r-g2.json")
+echo "g2 stepUpAuthCodeURL as served -> authn: pages=$PAGES HTTP $C $(reason "$W/r-g2.json")"
+[[ "$PAGES" == otp ]] && pass "g: Keycloak asked only for the OTP, no password form" || fail "g: pages=$PAGES (expected otp)"
+[[ "$C" == 200 ]] && pass "g: /oidc/stepup 200 on a session older than maxAge" || fail "g: /oidc/stepup $C $(reason "$W/r-g2.json") $(message "$W/r-g2.json")"
+jq -e '.groups | index("krateo:loa:2")' "$W/r-g2.json" >/dev/null 2>&1 && pass "g: response groups include krateo:loa:2" || fail "g: response groups $(jq -c .groups "$W/r-g2.json" 2>/dev/null)"
+jq -e '.groups | index("krateo:loa:2")' <<<"$(jwt "$(jq -r '.accessToken // empty' "$W/r-g2.json")")" >/dev/null 2>&1 && pass "g: JWT groups include krateo:loa:2" || fail "g: JWT lacks krateo:loa:2"
 fi
 fi
 
