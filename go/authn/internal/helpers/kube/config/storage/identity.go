@@ -26,6 +26,13 @@ const (
 	// EncodeClaim renders it. authn issues that username again only to the
 	// same identity (see config's name guard).
 	ClaimAnnotation = "authn.krateo.io/claim"
+	// CredentialStrippedAtAnnotation marks a person's session Secret whose
+	// expired credential authn removed on purpose (expiredCredentials.strip):
+	// the strip time, RFC3339 UTC. The Secret then holds its claim and no
+	// certificate or key. A reader tells an intentional strip from a Secret
+	// that merely lost its data by this key. A sign-in rewrites the whole
+	// Secret and so removes it.
+	CredentialStrippedAtAnnotation = "authn.krateo.io/credential-stripped-at"
 
 	groupSeparator = "\n"
 )

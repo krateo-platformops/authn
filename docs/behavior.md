@@ -174,8 +174,8 @@ Config names (an OIDCConfig's, a RESTAction's) and the IdP's URLs are configurat
   inbound value with a minted one, so neither a log line nor an audit record's join key
   is a caller's free text.
 - CSR lines name the CSR by its UID (`csr.uid`): its name starts with the username, and
-  the apiserver truncates a long one before its suffix. The backfill and the step-up
-  sweep name a Secret by its UID (`secret.uid`).
+  the apiserver truncates a long one before its suffix. The backfill, the step-up
+  sweep and the credential strip name a Secret by its UID (`secret.uid`).
 
 The sentinel tests sign in with identities that carry a marker (`internal/logtest`) and
 fail if one reaches a line: each login, `/delegate`, the name guard, the generator (CSR
@@ -818,6 +818,7 @@ or a log line.
 | `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
 | step-up sweep (background) | `authn.stepup.expired` | the expired step-up Secret | `delete` |
 | sweep (background) | `authn.delegate.expired` | the expired delegated Secret | `delete` |
+| credential strip (background, `expiredCredentials.strip`) | `authn.credential.stripped` | a person's `<username>-clientconfig` Secret whose expired credential it removed | `update` (a refusal, a conflict or a failure is a `failure` with the apiserver's status) |
 | authn's own certificate (background) | `authn.servicecert.issued` | authn's `<authn-username>-clientconfig` Secret | `create` or `update`, as sent |
 | identity backfill at startup (background) | `authn.identity.backfilled` | a user's `-clientconfig` Secret it stamped | `update` |
 | identity backfill at startup, exact naming on (background) | `authn.identity.inconsistent` | a `-clientconfig` Secret holding an identity key with another value, left as found | `update` (denied, `kept_existing_value`, one per key; no method, no status code) |
@@ -1071,6 +1072,74 @@ that write in its own audit trail: it decides who may sign in as that name.
 Kyverno's `synchronize: true`, deleting the trigger deletes everything it generated
 (demo's `tenant-namespace-on-login` generates the user's tenant namespace this way).
 Deleting it also doesn't free a name that bindings grant rights to (`name_bound`).
+
+### Expired credentials are stripped, never deleted
+A person's session Secret, `<username>-clientconfig`, holds the credential (the client
+certificate and key, which die with the certificate) and the person's **name claim**. The
+claim has to outlive the credential: deleting the Secret releases it, the person's next
+sign-in is then a *first* claim, and the name guard refuses it as `name_bound`, because
+their tenant RoleBindings already name them (rules 2-4 of [the name guard](#the-name-guard);
+"Don't delete the Secret to free the name" above). So authn **never deletes** an expired
+session Secret. With `expiredCredentials.strip` on (`AUTHN_STRIP_EXPIRED_CREDENTIALS`, off
+by default), the leader replica (the one holding the renewal Lease) runs a pass every 5
+minutes (`internal/credentialstrip`) that removes the credential from it and keeps the rest:
+
+- **Removed:** the data keys `client-certificate-data` and `client-key-data`, and any
+  other data key (a `kubeconfig` or a token, say) except the three that grant nothing,
+  `certificate-authority-data`, `server-url` and `proxy-url`.
+- **Kept:** the claim, every annotation (strategy, groups, claim, username, certificate
+  validity) and label (principal, username-label), and the `ownerReferences`.
+- **Added:** the annotation `authn.krateo.io/credential-stripped-at`, the strip time in
+  RFC3339 UTC. It marks an *intentional* strip, so a consumer (snowplow) can tell it from
+  a Secret that lost its data by format drift. A sign-in rewrites the whole Secret and so
+  removes it; a Secret that carries it and holds no credential is `done` (no write).
+
+A Secret is stripped only when **all** hold; otherwise it is left as it is:
+
+1. Its name ends in `-clientconfig`: step-up and delegated credentials are the step-up
+   sweep's, and are deleted there.
+2. Its strategy annotation is `basic`, `ldap`, `oauth` or `oidc`. A `serviceaccount`,
+   authn's own (`self`), `unknown` or missing strategy is never touched.
+3. Its certificate, read from the Secret itself, has been expired for 5 minutes. One that
+   can't be read is kept, logged (`kept`).
+4. Its owner is still provable without the certificate: it carries a claim, and with
+   `exactUsernames` also the `authn.krateo.io/username` annotation (`endpoints.OwnsSecret`
+   reads the certificate's CN only when the annotation is absent). Otherwise it is `kept`,
+   logged by `secret.uid`.
+5. The write carries the resourceVersion it listed: a login that rewrote the Secret since
+   wins with a `409`, which is a skip (`conflicts`), never an error.
+
+An admission policy may refuse the update (a trial-expiry policy on clientconfig writes,
+say): the pass counts it as `refused`, logs its class, and carries on. A Secret already
+stripped is not written again. Every write is an audit record,
+`authn.credential.stripped` (see [Audit records](#audit-records)). Each pass logs one line,
+`credential strip done`, with `scanned`, `stripped`, `kept`, `refused` and `conflicts`
+(whole-pass counts), and a warn line per Secret kept or refused, by `secret.uid` only. A
+Secret that stays kept or refused warns once per process (again if its outcome changes or
+authn restarts), and the summary is printed on the first pass after start, whenever
+something was stripped or conflicted, and when a kept or refused Secret is reported for the
+first time: not when a pass only repeats outcomes already reported.
+
+What a stripped Secret does elsewhere in authn:
+
+- **The name guard** decides from the claim, as it always has, and never reads the
+  certificate for a claimed Secret: the person's own identity is admitted (even while a
+  RoleBinding names them), another is refused `name_claimed`. With exact names,
+  ownership is the username annotation, which rule 4 required.
+- **`/usernames/check`** reads the claim only: the name stays `claimed`, `claimed_by: you`
+  for its holder.
+- **The next sign-in** writes as every sign-in does (`storage.Put`): a CREATE first, which
+  storage answers AlreadyExists, then a GET, the ownership and claim checks, and an UPDATE
+  (conditional on the resourceVersion with exact names). The claim matches, so the Secret is
+  rewritten with a fresh certificate and key and the marker is gone (its owners are left to
+  the login as before). Admission sees both the CREATE and the UPDATE, each carrying the new
+  certificate; the strip itself is one UPDATE carrying none.
+- **The startup identity backfill** recognises a stripped Secret by the marker, checks it
+  against the shape (a claim and a strategy, no credential), and counts it `stripped`, not
+  `skipped`: no certificate to read is not an error there. A marker on a Secret that
+  isn't shaped so is warned about by `secret.uid`, counted `skipped` and not written.
+- **Readers** (snowplow, core-provider) find a Secret with no certificate where they
+  expect an expired one; either way the person has no valid credential until they sign in.
 
 ### Frontend
 The frontend consumes `/strategies` to render the login page and the login response

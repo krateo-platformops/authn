@@ -13,6 +13,7 @@ import (
 
 	"github.com/krateo-platformops/authn/apis/core"
 	"github.com/krateo-platformops/authn/internal/certrenewal"
+	"github.com/krateo-platformops/authn/internal/credentialstrip"
 	"github.com/krateo-platformops/authn/internal/env"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
@@ -96,6 +97,9 @@ func main() {
 	exactUsernames := flag.Bool("exact-usernames", env.Bool(storage.EnvExactUsernames, false),
 		"name each session Secret after the exact username, read it exact-then-legacy, and stamp the identity keys (authn#140, authn#144); "+
 			"turn on only once snowplow reads exact-then-legacy and the tenant handover is done")
+
+	stripExpired := flag.Bool("strip-expired-credentials", env.Bool(credentialstrip.EnvStrip, false),
+		"strip a person's expired client certificate and key from their session Secret, keeping the Secret and its name claim (never deleting it)")
 
 	basicDecoySecret := flag.String("basic-decoy-secret",
 		env.String("AUTHN_BASIC_DECOY_SECRET", ""),
@@ -366,6 +370,20 @@ func main() {
 			Delete:     stepupsweep.RESTDelete(leaderClient.CoreV1().RESTClient()),
 			Audit:      auditCtl,
 		})
+
+		// Strip a person's expired credential from their session Secret, and
+		// keep the Secret: it holds the person's name claim (opt-in).
+		if *stripExpired {
+			log.Info().Msg("expired session credentials are stripped, never deleted")
+			go credentialstrip.Run(lctx, credentialstrip.Options{
+				Client:     leaderClient,
+				Namespaces: []string{operatorNamespace, *storageNamespace},
+				Naming:     naming,
+				Log:        log,
+				Update:     credentialstrip.RESTUpdate(leaderClient.CoreV1().RESTClient()),
+				Audit:      auditCtl,
+			})
+		}
 
 		switch {
 		case renewer != nil && *certRenewalOn:

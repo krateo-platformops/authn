@@ -67,7 +67,9 @@ another username's step-up Secret, and listings by the `-clientconfig` suffix (l
 the identity backfill) skip it. It is not renewed: when it expires, the user steps up
 again. The replica holding the `authn-cert-renewal` Lease deletes expired step-up Secrets
 every 5 minutes, once the certificate has been expired for 5 minutes
-(`internal/stepupsweep`). Session Secrets are never swept.
+(`internal/stepupsweep`). Session Secrets are never swept (deleted); with
+`expiredCredentials.strip` on, a person's expired one is stripped of its credential and kept
+(`internal/credentialstrip`).
 
 ## A delegated credential carries no labels, and its name never ends in `-clientconfig`
 

@@ -32,6 +32,10 @@ const (
 	// the principal or username-label label) on a credential Secret with a
 	// value other than its certificate proves, and left it as found.
 	ActionIdentityInconsistent = "authn.identity.inconsistent"
+	// ActionCredentialStripped: the sweep removed an expired credential
+	// (certificate, key) from a person's session Secret, keeping the Secret
+	// and its claim.
+	ActionCredentialStripped = "authn.credential.stripped"
 )
 
 // The controller record bodies.
@@ -43,6 +47,8 @@ const (
 	msgIdentity     = "credential identity recorded"
 	msgIdentityErr  = "credential identity not recorded"
 	msgIdentityKept = "credential identity key left as found"
+	msgStripped     = "expired credential stripped"
+	msgStripErr     = "expired credential not stripped"
 )
 
 // Controller writes the records of authn's own background credential writes
@@ -172,6 +178,36 @@ func (c *Controller) IdentityWritten(ctx context.Context, action string, ref Sec
 	}
 	if err != nil {
 		ev.Outcome, ev.Message = audit.OutcomeFailure, msgIdentityErr
+	}
+	ev.Preview = previewOf(c.preview, ctx, ref.Namespace)
+	c.e.Emit(ctx, ev)
+}
+
+// CredentialStripped records the sweep's update of a person's session Secret
+// that removed its expired credential material and kept the Secret, its claim
+// and its identity keys. code is the apiserver's HTTP status (0 when not
+// known), err the update's error: a refusal by an admission policy, a conflict
+// with a login, or a failure is recorded as a failure with the status.
+func (c *Controller) CredentialStripped(ctx context.Context, ref SecretRef, code int, err error) {
+	if c == nil || c.e == nil {
+		return
+	}
+	ev := audit.Event{
+		Action:     ActionCredentialStripped,
+		Verb:       "update",
+		HTTPMethod: http.MethodPut,
+		Outcome:    audit.OutcomeSuccess,
+		Message:    msgStripped,
+		StatusCode: code,
+
+		Namespace: ref.Namespace, Version: "v1", Resource: "secrets", Kind: "Secret",
+		ObjectName: ref.Name, ObjectUID: ref.UID, ObjectResourceVersion: ref.ResourceVersion,
+	}
+	if err != nil {
+		ev.Outcome, ev.Message = audit.OutcomeFailure, msgStripErr
+		if ev.StatusCode == 0 {
+			ev.StatusCode = statusCodeOf(err)
+		}
 	}
 	ev.Preview = previewOf(c.preview, ctx, ref.Namespace)
 	c.e.Emit(ctx, ev)

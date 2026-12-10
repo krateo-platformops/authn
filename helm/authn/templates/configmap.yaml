@@ -23,6 +23,11 @@ data:
   {{- fail "env.AUTHN_EXACT_USERNAMES is set: set exactUsernames.enabled instead, which renders AUTHN_EXACT_USERNAMES (a ConfigMap can't hold the key twice)" }}
   {{- end }}
   AUTHN_EXACT_USERNAMES: {{ (.Values.exactUsernames).enabled | default false | quote }}
+  # Strip a person's expired credential, keep the Secret: see values.yaml, expiredCredentials.
+  {{- if hasKey (.Values.env | default dict) "AUTHN_STRIP_EXPIRED_CREDENTIALS" }}
+  {{- fail "env.AUTHN_STRIP_EXPIRED_CREDENTIALS is set: set expiredCredentials.strip instead, which renders AUTHN_STRIP_EXPIRED_CREDENTIALS (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  AUTHN_STRIP_EXPIRED_CREDENTIALS: {{ (.Values.expiredCredentials).strip | default false | quote }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

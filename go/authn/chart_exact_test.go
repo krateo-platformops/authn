@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/authn/internal/credentialstrip"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 )
 
@@ -55,6 +56,43 @@ func TestChartRendersTheExactUsernamesFlag(t *testing.T) {
 	out, err := exec.Command(helm, "template", "smoke", chart, "--set", "exactUsernames.enabled=yes").CombinedOutput()
 	if err == nil {
 		t.Errorf("the schema accepted a string for exactUsernames.enabled:\n%s", out)
+	}
+}
+
+// The chart renders expiredCredentials.strip into the ConfigMap as the variable
+// main reads (credentialstrip.EnvStrip), "false" by default; the variable can't
+// also be set through env.*, and the schema takes a boolean only.
+func TestChartRendersTheStripExpiredCredentialsFlag(t *testing.T) {
+	helm := helmForTest(t)
+	chart := copyChart(t, filepath.Join("..", "..", "helm", "authn"))
+	for _, tc := range []struct {
+		name string
+		set  []string
+		want string
+	}{
+		{"default", nil, `"false"`},
+		{"on", []string{"--set", "expiredCredentials.strip=true"}, `"true"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"template", "smoke", chart, "--show-only", "templates/configmap.yaml"}, tc.set...)
+			out, err := exec.Command(helm, args...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("helm template: %v\n%s", err, out)
+			}
+			line := credentialstrip.EnvStrip + ": " + tc.want
+			if !bytes.Contains(out, []byte(line)) {
+				t.Errorf("the ConfigMap doesn't carry %s:\n%s", line, out)
+			}
+		})
+	}
+	out, err := exec.Command(helm, "template", "smoke", chart, "--set-string", "env.AUTHN_STRIP_EXPIRED_CREDENTIALS=true").CombinedOutput()
+	if err == nil {
+		t.Errorf("env.AUTHN_STRIP_EXPIRED_CREDENTIALS rendered:\n%s", out)
+	} else if !strings.Contains(string(out), "set expiredCredentials.strip instead") {
+		t.Errorf("failed without saying why:\n%s", out)
+	}
+	if out, err := exec.Command(helm, "template", "smoke", chart, "--set", "expiredCredentials.strip=yes").CombinedOutput(); err == nil {
+		t.Errorf("the schema accepted a string for expiredCredentials.strip:\n%s", out)
 	}
 }
 

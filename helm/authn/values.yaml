@@ -133,6 +133,20 @@ internal:
 exactUsernames:
   enabled: false
 
+# Expired credentials of a person's session Secret (<user>-clientconfig). On,
+# the leader replica periodically removes the expired client certificate, its
+# key and any kubeconfig or token data from the session Secret of a person
+# (basic, ldap, oauth, oidc) and KEEPS the Secret with its claim, labels,
+# annotations and owners: the claim is what decides the person's next sign-in
+# (docs/behavior.md, "Expired credentials are stripped, never deleted"). Only a
+# Secret that still proves its owner without its certificate is stripped: one
+# with a claim and, with exactUsernames.enabled, the username annotation. A
+# service identity's, authn's own and step-up credentials are never touched.
+# Off by default. Set this value, never env.AUTHN_STRIP_EXPIRED_CREDENTIALS: the
+# chart refuses both. Rendered even with it off, so upgrading rolls the pod once.
+expiredCredentials:
+  strip: false
+
 ingress:
   enabled: false
   className: ""
