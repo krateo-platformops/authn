@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -109,5 +110,45 @@ func TestOIDCConfigStepUpSendMaxAgeDefaultsToTrue(t *testing.T) {
 	f := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Properties["stepUp"].Properties["sendMaxAge"]
 	if f.Type != "boolean" || f.Default != true {
 		t.Errorf("spec.stepUp.sendMaxAge = %+v, want a boolean defaulting to true", f)
+	}
+}
+
+// OIDCConfig spec.endSessionURL is an optional string in both CRD copies.
+func TestOIDCConfigAcceptsEndSessionURL(t *testing.T) {
+	for _, path := range []string{
+		filepath.Join("crds", "oidc.authn.krateo.io_oidcconfigs.yaml"),
+		filepath.Join("..", "..", "helm", "authn-crds", "templates", "oidc.authn.krateo.io_oidcconfigs.yaml"),
+	} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type prop struct {
+			Type       string          `json:"type"`
+			Properties map[string]prop `json:"properties"`
+			Required   []string        `json:"required"`
+		}
+		var crd struct {
+			Spec struct {
+				Versions []struct {
+					Schema struct {
+						OpenAPIV3Schema prop `json:"openAPIV3Schema"`
+					} `json:"schema"`
+				} `json:"versions"`
+			} `json:"spec"`
+		}
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			t.Fatal(err)
+		}
+		if len(crd.Spec.Versions) == 0 {
+			t.Fatalf("%s: no versions", path)
+		}
+		spec := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"]
+		if f, ok := spec.Properties["endSessionURL"]; !ok || f.Type != "string" {
+			t.Errorf("%s: spec.endSessionURL = %+v, want a string", path, f)
+		}
+		if slices.Contains(spec.Required, "endSessionURL") {
+			t.Errorf("%s: spec.endSessionURL must be optional", path)
+		}
 	}
 }

@@ -121,3 +121,99 @@ func TestUnlistedOIDCConfigIsLeftOutOfStrategies(t *testing.T) {
 	assert.Equal(t, []string{"shown", "unset"}, names)
 	assert.NotContains(t, rec.Body.String(), "hidden", "neither the entry nor its step-up advertisement")
 }
+
+// spec.endSessionURL and the discovery document's end_session_endpoint reach
+// the extensions; clientID is always there, the secret never is.
+func TestOIDCStrategiesAdvertiseEndSessionURLAndClientID(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+
+	disc := func(withEnd bool) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			doc := map[string]string{
+				"issuer":                 "https://idp.example",
+				"authorization_endpoint": "https://idp.example/auth",
+				"token_endpoint":         "https://idp.example/token",
+			}
+			if withEnd {
+				doc["end_session_endpoint"] = "https://idp.example/logout"
+			}
+			_ = json.NewEncoder(w).Encode(doc)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	withEnd, withoutEnd := disc(true), disc(false)
+
+	const base = `"redirectURI":"https://portal.example/auth","clientID":"portal","clientSecret":{"name":"s3cret-secret","key":"k"}`
+	explicit := `"issuer":"https://idp.example","authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token",` + base
+	item := func(name, spec string) string {
+		return `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig",
+			"metadata":{"name":"` + name + `","namespace":"krateo-system"},"spec":{` + spec + `}}`
+	}
+	list := `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfigList","metadata":{},"items":[` +
+		item("disc", `"discoveryURL":"`+withEnd+`",`+base) + `,` +
+		item("discnoend", `"discoveryURL":"`+withoutEnd+`",`+base) + `,` +
+		item("override", `"discoveryURL":"`+withEnd+`","endSessionURL":"https://other.example/logout",`+base) + `,` +
+		item("explicit", explicit+`,"endSessionURL":"https://idp.example/explicit-logout"`) + `,` +
+		item("none", explicit) + `,` +
+		item("hidden", explicit+`,"endSessionURL":"https://idp.example/hidden","listed":false`) + `]}`
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(list))
+	}))
+	t.Cleanup(api.Close)
+
+	rec := httptest.NewRecorder()
+	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var got []strategy
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	ext := map[string]map[string]string{}
+	for _, s := range got {
+		ext[s.Name] = s.Extensions
+		assert.Equal(t, "portal", s.Extensions["clientID"], s.Name)
+	}
+	require.Len(t, ext, 5)
+	assert.Equal(t, "https://idp.example/logout", ext["disc"]["endSessionURL"])
+	assert.NotContains(t, ext["discnoend"], "endSessionURL")
+	assert.Equal(t, "https://other.example/logout", ext["override"]["endSessionURL"])
+	assert.Equal(t, "https://idp.example/explicit-logout", ext["explicit"]["endSessionURL"])
+	assert.NotContains(t, ext["none"], "endSessionURL")
+	assert.NotContains(t, rec.Body.String(), "hidden")
+	assert.NotContains(t, rec.Body.String(), "s3cret")
+}
+
+// A failed discovery fetch leaves endSessionURL out when every login endpoint
+// is explicit; it does not drop the config.
+func TestOIDCStrategiesDiscoveryFailureOnlyOmitsEndSessionURL(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusNotFound) }))
+	t.Cleanup(down.Close)
+	list := `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfigList","metadata":{},"items":[
+		{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig","metadata":{"name":"a","namespace":"krateo-system"},
+		"spec":{"discoveryURL":"` + down.URL + `","authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token",
+		"userInfoURL":"https://idp.example/userinfo","redirectURI":"https://portal.example/auth","clientID":"portal"}}]}`
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(list))
+	}))
+	t.Cleanup(api.Close)
+
+	rec := httptest.NewRecorder()
+	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	var got []strategy
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got, 1)
+	assert.Equal(t, "portal", got[0].Extensions["clientID"])
+	assert.NotContains(t, got[0].Extensions, "endSessionURL")
+}

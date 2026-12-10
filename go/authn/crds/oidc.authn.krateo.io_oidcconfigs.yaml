@@ -83,6 +83,14 @@ spec:
                 type: object
               discoveryURL:
                 type: string
+              endSessionURL:
+                description: |-
+                  EndSessionURL is the provider's end_session_endpoint, which the portal
+                  uses for RP-initiated logout (OpenID Connect RP-Initiated Logout 1.0).
+                  When set it wins over the discovery document's; when unset and
+                  discoveryURL is set, the discovered one is used. With neither,
+                  GET /strategies omits endSessionURL.
+                type: string
               graphics:
                 description: An object that contains the description of the frontend
                   elements of this login method

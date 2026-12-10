@@ -23,6 +23,14 @@ type OIDCConfigSpec struct {
 	//+optional
 	UserInfoURL string `json:"userInfoURL"`
 
+	// EndSessionURL is the provider's end_session_endpoint, which the portal
+	// uses for RP-initiated logout (OpenID Connect RP-Initiated Logout 1.0).
+	// When set it wins over the discovery document's; when unset and
+	// discoveryURL is set, the discovered one is used. With neither,
+	// GET /strategies omits endSessionURL.
+	//+optional
+	EndSessionURL string `json:"endSessionURL,omitempty"`
+
 	RedirectURI string `json:"redirectURI"`
 
 	ClientID string `json:"clientID"`
