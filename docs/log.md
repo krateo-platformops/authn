@@ -14,6 +14,21 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-10 — A policy's refusal of the credential is `403 CredentialRefused`, with its declared code
+
+When a cluster admission policy refused authn's write of a person's session Secret or
+step-up Secret (Kyverno answered `400`, a ValidatingAdmissionPolicy usually `403` or
+`422`), authn answered `500 IssuanceFailed` ("retry later"), which was wrong: retrying
+never helps. An apiserver answer of `400`, `403` or `422` to the Secret's create or update
+is now `403` with cause `CredentialRefused`, for every strategy, `/oidc/stepup` and
+`/delegate`, classified once in `internal/helpers/kube/config/policy.go`. A policy author
+declares a user-facing meaning by putting `[krateo:<code>]` (a DNS label) in the policy's
+message: the first well-formed marker is answered as `details.causes[0].field` and logged
+as `declared`. No other text of the policy's, and no identity, reaches the response, the
+logs or the audit. An RBAC gap in authn's own permissions lands here too; the log keeps the
+apiserver's class to tell them apart. The audit record stays `failure` with the apiserver's
+status code: the audit module has no fitting denial reason.
+
 ## 2026-12-10 — `/strategies` exposes `endSessionURL` and `clientID` for RP-initiated logout
 
 authn exchanges the authorization code server-side, so the browser never holds an

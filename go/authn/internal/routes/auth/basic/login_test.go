@@ -136,6 +136,7 @@ func TestLoginFailureCauses(t *testing.T) {
 		{name: "password key missing", secret: reply{code: 200, body: secretWith("other", "s3cret")}, code: 500, cause: "PasswordSecretMissing", level: "error"},
 		{name: "password lookup fails", secret: reply{code: 500}, code: 500, cause: "PasswordLookupFailed", level: "error"},
 		{name: "clientconfig issuance fails", generateErr: errors.New("csr not approved"), code: 500, cause: "IssuanceFailed", level: "error"},
+		{name: "a policy refuses the credential", generateErr: status.PolicyRefused("trial-expired", errors.New("creating the credential Secret: Forbidden (403)")), code: 403, cause: "CredentialRefused", level: "warn"},
 	}
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)

@@ -590,6 +590,9 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 			Err(err).Msg("username refused")
 		err = refused(RefusalHeldLegacy, status.RefusedPrivately(status.CauseUsernameUnavailable, errUsernameUnavailable, err))
 	}
+	if err != nil && !errors.Is(err, storage.ErrClaimedByAnother) && !errors.Is(err, storage.ErrHeldByAnother) {
+		err = policyRefusal(err, written)
+	}
 	if err == nil && !written.NotAfter.IsZero() {
 		// A delegated credential's stored certificate may be an earlier,
 		// longer one (authn#181): it bounds the token, not the one just minted.

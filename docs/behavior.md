@@ -115,6 +115,29 @@ or expired credential. Every login answers this way since #81, which replaced th
 and oidc `417`s: a refused authorization code is a `403` (`AuthorizationCodeRejected`,
 warn), any other failed exchange a `500` (`TokenExchangeFailed`, error).
 
+### Policy refusals and declared codes
+
+The credential Secrets (`<user>-clientconfig`, `<user>-clientconfig-stepup`, a delegated
+credential's) are written by authn, so an admission policy can refuse them. The one
+classification is `policyRefusal` in `internal/helpers/kube/config/policy.go`, called by
+`issue()` after the store's write, so every strategy, `/oidc/stepup` and `/delegate`
+share it. An apiserver answer of `400`, `403` or `422` to the create or update (the
+write's own answer, not a failed read of the Secret) becomes `status.PolicyRefused`: a
+`CauseError` of `403` `CredentialRefused` whose text is fixed (a cluster policy refused
+the credential). The apiserver's identity-free class from `kerr` (`Bad Request (400)`)
+travels as `Private`, so the warn log line keeps it; this is also how an RBAC gap in
+authn's own permissions is told from a policy. `status.IssueFailure` lets it through.
+
+The declared code is read from the underlying `apierrors.APIStatus`
+(`errors.As` through `kerr`'s wrapper), by `DeclaredCode`: the first
+`[krateo:<code>]` in the Status message with `<code>` matching
+`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`. It rides `CauseError.Declared`, is answered as
+`details.causes[0].field` and logged as `declared`. It is the only text of the message
+that goes anywhere; `kerr` still never repeats the webhook's text. The audit record is
+unchanged: the audit module has no denial reason for this (the closest,
+`invalid_request`, would misname it), so it stays `failure` with the apiserver's status
+code.
+
 ### No identity in a log line
 
 No log line names an identity: not a username, an OIDC `sub`, an LDAP DN, a claim, an
