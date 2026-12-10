@@ -47,6 +47,7 @@ import (
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/authn/internal/auditlog"
+	"github.com/krateo-platformops/authn/internal/credentialstrip"
 
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
 	"github.com/krateo-platformops/authn/internal/helpers/kube"
@@ -95,8 +96,11 @@ type Options struct {
 // Result counts what a run did, for the log line and for tests.
 type Result struct {
 	Scanned int
-	Stamped int
-	Skipped int
+	// Stripped counts Secrets whose expired credential was stripped
+	// (credentialstrip): left alone, not an error.
+	Stripped int
+	Stamped  int
+	Skipped  int
 	// Owned counts service Secrets given their mapping as owner.
 	Owned int
 	// Orphaned counts service Secrets whose mapping is gone, left in place.
@@ -136,6 +140,14 @@ func Run(ctx context.Context, o Options) (Result, error) {
 				continue
 			}
 			res.Scanned++
+
+			// A person's Secret whose expired credential was stripped
+			// (credentialstrip) keeps its claim and identity keys and holds no
+			// certificate: nothing to read, nothing to stamp, and no error.
+			if credentialstrip.Stripped(sec) {
+				res.Stripped++
+				continue
+			}
 
 			missing, err := missingAnnotations(ctx, sec, o.SelfUsername, lookup)
 			if err != nil {

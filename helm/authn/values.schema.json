@@ -236,6 +236,19 @@
         }
       }
     },
+    "expiredCredentials": {
+      "type": "object",
+      "title": "Expired session credentials",
+      "additionalProperties": false,
+      "description": "On: authn removes a person's expired client certificate, key and any kubeconfig or token data from their session Secret <user>-clientconfig, and keeps the Secret with its claim, labels, annotations and owners (never deletes it: the claim decides the person's next sign-in). Only Secrets with a claim (and, with exactUsernames, the username annotation) of basic, ldap, oauth and oidc identities. Rendered as AUTHN_STRIP_EXPIRED_CREDENTIALS.",
+      "properties": {
+        "strip": {
+          "type": "boolean",
+          "title": "Strip",
+          "default": false
+        }
+      }
+    },
     "ingress": {
       "type": "object",
       "title": "Ingress",

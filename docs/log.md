@@ -14,6 +14,23 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-10 — A person's expired credential is stripped, never deleted
+
+Diego decided: once a person's session Secret holds an expired certificate, authn removes
+the credential from it and keeps the Secret. The Secret is where the name claim lives;
+deleting it releases the claim, and the person's next sign-in becomes a first claim that
+the name guard refuses as `name_bound`, because their tenant RoleBindings name them. New
+opt-in `expiredCredentials.strip` (`AUTHN_STRIP_EXPIRED_CREDENTIALS`, **off by default**):
+the leader's pass (`internal/credentialstrip`, every 5 minutes, 5 minutes of grace) removes
+the certificate, the key and any other credential data from a basic, ldap, oauth or oidc
+`<user>-clientconfig` that carries a claim (and, with exact names, the username
+annotation), conditionally on the resourceVersion it read, and keeps annotations, labels and
+owners. Every write is an `authn.credential.stripped` audit record; the log carries one
+summary line per pass and `secret.uid`-only warn lines. The name guard, `/usernames/check`
+and the login's update path already decide from the claim, so a stripped Secret still admits
+its own identity and refuses another's; the startup backfill counts it `stripped`, not
+`skipped`. See [behavior](./behavior.md#expired-credentials-are-stripped-never-deleted).
+
 ## 2026-12-10 — A policy's refusal of the credential is `403 CredentialRefused`, with its declared code
 
 When a cluster admission policy refused authn's write of a person's session Secret or
