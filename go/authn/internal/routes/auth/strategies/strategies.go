@@ -129,6 +129,14 @@ func (r *strategiesRoute) forOIDC(log zerolog.Logger) ([]strategy, error) {
 		ext := map[string]string{
 			"authCodeURL": x.Spec.AuthorizationURL,
 			"redirectURL": x.Spec.RedirectURI,
+			// Public: it is already in authCodeURL. The secret never is.
+			"clientID": x.Spec.ClientID,
+		}
+		// For RP-initiated logout: the portal builds the request itself,
+		// with client_id and its own post_logout_redirect_uri. Omitted, not
+		// empty, when the provider has none.
+		if x.Spec.EndSessionURL != "" {
+			ext["endSessionURL"] = x.Spec.EndSessionURL
 		}
 		// Step-up hints, so the portal can build the step-up authorization
 		// request without hardcoding IdP values or composing URLs itself.

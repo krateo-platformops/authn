@@ -67,6 +67,9 @@ type DiscoveryEndpointResponse struct {
 	Authorization_endpoint string `json:"authorization_endpoint"`
 	Token_endpoint         string `json:"token_endpoint"`
 	Userinfo_endpoint      string `json:"userinfo_endpoint"`
+	// End_session_endpoint is where RP-initiated logout goes (OpenID Connect
+	// RP-Initiated Logout 1.0 §2.1).
+	End_session_endpoint string `json:"end_session_endpoint"`
 	// JWKSURI is where the provider publishes the keys its tokens are
 	// signed with (OpenID Connect Discovery 1.0 §3, jwks_uri).
 	JWKSURI string `json:"jwks_uri"`
@@ -275,13 +278,26 @@ func OIDCConfigList(rc *rest.Config) (*oidcv1alpha1.OIDCConfigList, error) {
 	}
 
 	for i, item := range res.Items {
+		// Whether the CR itself set every login endpoint, before discovery
+		// fills any of them.
+		explicit := item.Spec.AuthorizationURL != "" && item.Spec.TokenURL != "" && item.Spec.UserInfoURL != ""
 		if (item.Spec.AuthorizationURL == "" || item.Spec.TokenURL == "" || item.Spec.UserInfoURL == "") && item.Spec.DiscoveryURL != "" {
 			err = doDiscovery(context.Background(), &item)
 			res.Items[i].Spec.AuthorizationURL = item.Spec.AuthorizationURL
 			res.Items[i].Spec.TokenURL = item.Spec.TokenURL
 			res.Items[i].Spec.UserInfoURL = item.Spec.UserInfoURL
+			res.Items[i].Spec.EndSessionURL = item.Spec.EndSessionURL
 		} else if item.Spec.AuthorizationURL != "" && !strings.Contains(item.Spec.AuthorizationURL, "?") {
 			res.Items[i].Spec.AuthorizationURL = authCodeURL(&item)
+		}
+		// Every endpoint is set, so nothing above read the discovery
+		// document, but endSessionURL may still come from it. Only that is
+		// taken from it, and a failure only leaves it unset: it must not
+		// drop a config whose login endpoints are all explicit.
+		if res.Items[i].Spec.EndSessionURL == "" && item.Spec.DiscoveryURL != "" && explicit {
+			if doc, derr := fetchDiscovery(context.Background(), item.Spec.DiscoveryURL); derr == nil {
+				res.Items[i].Spec.EndSessionURL = doc.End_session_endpoint
+			}
 		}
 	}
 
@@ -400,6 +416,11 @@ func applyDiscovery(cfg *oidcv1alpha1.OIDCConfig, endpointsData DiscoveryEndpoin
 
 	if endpointsData.Userinfo_endpoint != "" {
 		cfg.Spec.UserInfoURL = endpointsData.Userinfo_endpoint
+	}
+
+	// An explicit spec.endSessionURL wins over the discovered one.
+	if cfg.Spec.EndSessionURL == "" && endpointsData.End_session_endpoint != "" {
+		cfg.Spec.EndSessionURL = endpointsData.End_session_endpoint
 	}
 
 	if (cfg.Spec.TokenURL == "" || cfg.Spec.AuthorizationURL == "") && cfg.Spec.DiscoveryURL == "" {

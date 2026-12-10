@@ -14,6 +14,17 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-10 — `/strategies` exposes `endSessionURL` and `clientID` for RP-initiated logout
+
+authn exchanges the authorization code server-side, so the browser never holds an
+`id_token` and the portal could not log an OIDC user out at the provider. Each listed OIDC
+entry now has `extensions.clientID` and, when known, `extensions.endSessionURL`: the new
+optional `spec.endSessionURL` (explicit wins), else the discovery document's
+`end_session_endpoint`, else the key is omitted. The portal builds the logout request with
+`client_id` and its own `post_logout_redirect_uri`. A new optional string field, no default,
+no validation (as `tokenURL`), for the installer's release notice. authn JWTs are not
+revoked by a logout.
+
 ## 2026-12-09 — OIDCConfig `spec.stepUp.sendMaxAge`: leave `max_age` out of the step-up request
 
 `spec.stepUp.maxAge` did two things: it was sent to the IdP as `max_age` (and advertised as

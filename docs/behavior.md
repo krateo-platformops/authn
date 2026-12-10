@@ -1054,3 +1054,16 @@ The frontend consumes `/strategies` to render the login page and the login respo
 (`data` + `accessToken`) to authenticate the user. CORS is enabled by default with
 `*` origin; the allowed headers include the custom `X-Auth-Code` and `X-Code-Verifier` plus the W3C
 trace-context headers `traceparent`/`tracestate`/`baggage` (`main.go:257-270`).
+
+### Logout
+authn holds no OIDC session: it exchanges the authorization code server-side, so the
+browser never holds an `id_token`, and authn has no logout endpoint for OIDC. The portal
+does RP-initiated logout (OpenID Connect RP-Initiated Logout 1.0) itself: it redirects
+to `extensions.endSessionURL` from `/strategies` with `client_id` (`extensions.clientID`)
+and its own `post_logout_redirect_uri`, with no `id_token_hint` (Keycloak accepts that).
+The IdP client must register that post-logout URI (for example
+`https://portal.example.com/`), or the IdP refuses the request. An OIDCConfig with no
+`end_session_endpoint` (discovery) and no `spec.endSessionURL` has no `endSessionURL`
+key, and the portal can only drop its own state. authn JWTs and credentials are not
+revoked by a logout: they stay valid until they expire, for example alice's after she
+logs out at the IdP.
