@@ -134,8 +134,8 @@ retrying never helps. The message is always "a cluster policy refused the creden
 No text of the policy's, and no username, is ever answered, logged or audited.
 
 A policy author gives the refusal a meaning for the client by putting a marker in the
-policy's message: `[krateo:<code>]`, where `<code>` matches
-`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$` (a DNS label). authn takes the first well-formed
+policy's message: `[krateo:<code>]`, where `<code>` is
+a DNS label (1 to 63 lowercase letters, digits or `-`, starting and ending with a letter or digit). authn takes the first well-formed
 marker in the apiserver's Status message, anywhere in it (a webhook's boilerplate around
 it is fine), and answers the code as `details.causes[0].policyCode`. A marker with uppercase,
 a leading or trailing `-`, an empty or over-long code is not a marker. With none, the

@@ -130,8 +130,8 @@ authn's own permissions is told from a policy. `status.IssueFailure` lets it thr
 
 The declared code is read from the underlying `apierrors.APIStatus`
 (`errors.As` through `kerr`'s wrapper), by `DeclaredCode`: the first
-`[krateo:<code>]` in the Status message with `<code>` matching
-`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`. It rides `CauseError.Declared`, is answered as
+`[krateo:<code>]` in the Status message with `<code>` being
+a DNS label (1 to 63 lowercase letters, digits or `-`, starting and ending with a letter or digit). It rides `CauseError.Declared`, is answered as
 `details.causes[0].policyCode` and logged as `policyCode`. It is the only text of the message
 that goes anywhere; `kerr` still never repeats the webhook's text. The audit record is
 unchanged: the audit module has no denial reason for this (the closest,
