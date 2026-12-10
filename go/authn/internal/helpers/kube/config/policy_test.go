@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
 )
 
@@ -51,9 +52,13 @@ func TestDeclaredCode(t *testing.T) {
 // refuseAPI is an apiserver that answers every Secret write with code and a
 // Status carrying message. With exists, a create is answered 409 so that the
 // update is the write refused.
-func refuseAPI(t *testing.T, code int, message string, exists bool) *rest.Config {
+func refuseAPI(t *testing.T, code int, message string, exists bool, stored ...*corev1.Secret) *rest.Config {
 	t.Helper()
-	have, _ := json.Marshal(ownedBy(t, "alice-clientconfig", "alice", nil))
+	sec := ownedBy(t, "alice-clientconfig", "alice", nil)
+	if len(stored) > 0 {
+		sec = stored[0]
+	}
+	have, _ := json.Marshal(sec)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		body, _ := io.ReadAll(r.Body)
@@ -109,15 +114,25 @@ func TestPolicyRefusal(t *testing.T) {
 				for _, marked := range []bool{true, false} {
 					name := fmt.Sprintf("%s/%d/exists=%v/marked=%v", is.name, code, exists, marked)
 					t.Run(name, func(t *testing.T) {
-						if is.name == "delegated" && exists {
-							t.Skip("the delegated update needs a stored delegated credential; policyRefusal is the same call for both")
-						}
 						msg, want := webhookText, ""
 						if marked {
 							msg, want = webhookText+" [krateo:trial-expired]", "trial-expired"
 						}
 						var logs bytes.Buffer
-						gen := exactGenerator(t, refuseAPI(t, code, msg, exists), nil)
+						var stored []*corev1.Secret
+						if is.name == "delegated" && exists {
+							// A short delegated credential is stored first, through the
+							// real store, so the longer one asked for replaces it: an update.
+							api, rc := newStoreAPI(t, nil)
+							_, err := exactGenerator(t, rc, nil).GenerateDelegated(storage.StrategyOIDC,
+								userAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", MinCertDuration)
+							require.NoError(t, err)
+							for _, sec := range api.stored {
+								stored = append(stored, sec)
+							}
+							require.Len(t, stored, 1)
+						}
+						gen := exactGenerator(t, refuseAPI(t, code, msg, exists, stored...), nil)
 						gen.log = zerolog.New(&logs)
 
 						issued, err := is.run(gen)
@@ -129,7 +144,7 @@ func TestPolicyRefusal(t *testing.T) {
 						require.NotNil(t, st.Details)
 						require.Len(t, st.Details.Causes, 1)
 						assert.Equal(t, status.CauseCredentialRefused, st.Details.Causes[0].Type)
-						assert.Equal(t, want, st.Details.Causes[0].Field)
+						assert.Equal(t, want, st.Details.Causes[0].PolicyCode)
 
 						// The answer, the log line and the audit's inputs carry no text
 						// of the policy's, nor the person's name.
@@ -147,9 +162,9 @@ func TestPolicyRefusal(t *testing.T) {
 						assert.Contains(t, logged.String(), "(") // the class survives, e.g. Bad Request (400)
 						assert.Contains(t, logged.String(), fmt.Sprintf("(%d)", code))
 						if marked {
-							assert.Contains(t, logged.String(), `"declared":"trial-expired"`)
+							assert.Contains(t, logged.String(), `"policyCode":"trial-expired"`)
 						} else {
-							assert.NotContains(t, logged.String(), "declared")
+							assert.NotContains(t, logged.String(), "policyCode")
 						}
 						assert.Equal(t, code, issued.Secret.StatusCode, "the audit record keeps the apiserver's code")
 					})
@@ -174,7 +189,7 @@ func TestPolicyRefusalOnlyFor400403422(t *testing.T) {
 				st := status.FromError(status.IssueFailure("clientconfig", err))
 				assert.Equal(t, 500, st.Code)
 				assert.Equal(t, status.CauseIssuanceFailed, st.Details.Causes[0].Type)
-				assert.Empty(t, st.Details.Causes[0].Field)
+				assert.Empty(t, st.Details.Causes[0].PolicyCode)
 			})
 		}
 	}

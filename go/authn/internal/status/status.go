@@ -136,7 +136,7 @@ const CauseIssuanceFailed CauseType = "IssuanceFailed"
 // delegation: a cluster admission policy (a webhook, a ValidatingAdmissionPolicy)
 // refused the write of the person's credential Secret. Retrying doesn't help.
 // The response carries no text of the policy's: only the code its author
-// declared with a [krateo:<code>] marker, in the cause's field.
+// declared with a [krateo:<code>] marker, in the cause's policyCode.
 const CauseCredentialRefused CauseType = "CredentialRefused"
 
 // Refusals shared by every login that issues a credential (403).
@@ -179,12 +179,14 @@ func BadRequest(cause CauseType, err error) CauseError {
 
 // StatusCause mirrors Kubernetes' metav1.StatusCause.
 //
-// Field is set only on a CredentialRefused: the code a policy author declared
-// in the policy's message ([krateo:<code>]), validated, never the message.
+// PolicyCode is set only on a CredentialRefused: the code a policy author
+// declared in the policy's message ([krateo:<code>]), validated, never the
+// message. It is not `field`: in Kubernetes' StatusCause that is a path to an
+// invalid field.
 type StatusCause struct {
-	Type    CauseType `json:"reason"`
-	Message string    `json:"message,omitempty"`
-	Field   string    `json:"field,omitempty"`
+	Type       CauseType `json:"reason"`
+	Message    string    `json:"message,omitempty"`
+	PolicyCode string    `json:"policyCode,omitempty"`
 }
 
 // WithCause returns s with one machine-readable cause attached.
@@ -278,7 +280,7 @@ type CauseError struct {
 	Answered   string
 	RetryAfter time.Duration
 	// Declared is the validated code a policy declared for its refusal
-	// (CredentialRefused only): answered as the cause's field and safe to log.
+	// (CredentialRefused only): answered as the cause's policyCode and safe to log.
 	Declared string
 }
 
@@ -357,7 +359,7 @@ func FromError(err error) Status {
 	}
 	st := New(ce.Code, errors.New(msg)).WithCause(ce.Cause, cause)
 	if ce.Declared != "" {
-		st.Details.Causes[0].Field = ce.Declared
+		st.Details.Causes[0].PolicyCode = ce.Declared
 	}
 	return st
 }

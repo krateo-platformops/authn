@@ -40,16 +40,16 @@ type refusedBody struct {
 	Message string `json:"message"`
 	Details struct {
 		Causes []struct {
-			Reason  string `json:"reason"`
-			Message string `json:"message"`
-			Field   string `json:"field"`
+			Reason     string `json:"reason"`
+			Message    string `json:"message"`
+			PolicyCode string `json:"policyCode"`
 		} `json:"causes"`
 	} `json:"details"`
 }
 
 // A policy's refusal of the credential is 403 CredentialRefused on the
 // login and the step-up alike: the declared code, when there is one, is the
-// cause's field, and nothing of the policy's text, nor the person, is
+// cause's policyCode, and nothing of the policy's text, nor the person, is
 // answered or logged. Other failures stay IssuanceFailed (500).
 func TestCredentialRefusedAnsweredByLoginAndStepUp(t *testing.T) {
 	claims := map[string]any{"acr": "gold", "auth_time": float64(time.Now().Unix())}
@@ -100,7 +100,7 @@ func TestCredentialRefusedAnsweredByLoginAndStepUp(t *testing.T) {
 				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &st))
 				require.Len(t, st.Details.Causes, 1)
 				assert.Equal(t, tc.cause, st.Details.Causes[0].Reason)
-				assert.Equal(t, tc.field, st.Details.Causes[0].Field)
+				assert.Equal(t, tc.field, st.Details.Causes[0].PolicyCode)
 				if tc.code == 403 {
 					assert.Contains(t, st.Message, "a cluster policy refused the credential")
 				}
@@ -112,7 +112,7 @@ func TestCredentialRefusedAnsweredByLoginAndStepUp(t *testing.T) {
 				}
 				assert.Contains(t, logs.String(), `"level":"`+tc.logLevel+`"`)
 				if tc.field != "" {
-					assert.Contains(t, logs.String(), `"declared":"trial-expired"`)
+					assert.Contains(t, logs.String(), `"policyCode":"trial-expired"`)
 				}
 				if tc.code == 403 {
 					assert.Contains(t, logs.String(), "Bad Request (400)", "the log keeps the apiserver's class")

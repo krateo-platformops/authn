@@ -31,7 +31,7 @@ func LogFailure(log zerolog.Logger, err error) *zerolog.Event {
 	var ce CauseError
 	if errors.As(err, &ce) && ce.Declared != "" {
 		// Validated against the marker's grammar: never the policy's text.
-		ev = ev.Str("declared", ce.Declared)
+		ev = ev.Str("policyCode", ce.Declared)
 	}
 	if errors.As(err, &ce) && ce.Private != nil {
 		ev = ev.AnErr("reason", ce.Private)

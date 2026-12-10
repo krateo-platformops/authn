@@ -23,8 +23,8 @@ never helps. An apiserver answer of `400`, `403` or `422` to the Secret's create
 is now `403` with cause `CredentialRefused`, for every strategy, `/oidc/stepup` and
 `/delegate`, classified once in `internal/helpers/kube/config/policy.go`. A policy author
 declares a user-facing meaning by putting `[krateo:<code>]` (a DNS label) in the policy's
-message: the first well-formed marker is answered as `details.causes[0].field` and logged
-as `declared`. No other text of the policy's, and no identity, reaches the response, the
+message: the first well-formed marker is answered as `details.causes[0].policyCode` and logged
+as `policyCode` (not `field`, which in a Kubernetes `StatusCause` is a path to an invalid field). No other text of the policy's, and no identity, reaches the response, the
 logs or the audit. An RBAC gap in authn's own permissions lands here too; the log keeps the
 apiserver's class to tell them apart. The audit record stays `failure` with the apiserver's
 status code: the audit module has no fitting denial reason.
