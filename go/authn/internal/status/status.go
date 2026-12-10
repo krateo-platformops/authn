@@ -132,6 +132,13 @@ type CauseType string
 // but authn could not issue its credential or sign its token (500).
 const CauseIssuanceFailed CauseType = "IssuanceFailed"
 
+// CauseCredentialRefused is shared by every login, the step-up and the
+// delegation: a cluster admission policy (a webhook, a ValidatingAdmissionPolicy)
+// refused the write of the person's credential Secret. Retrying doesn't help.
+// The response carries no text of the policy's: only the code its author
+// declared with a [krateo:<code>] marker, in the cause's policyCode.
+const CauseCredentialRefused CauseType = "CredentialRefused"
+
 // Refusals shared by every login that issues a credential (403).
 const (
 	// CauseUsernameUnavailable: authn won't issue this username to this
@@ -171,9 +178,15 @@ func BadRequest(cause CauseType, err error) CauseError {
 }
 
 // StatusCause mirrors Kubernetes' metav1.StatusCause.
+//
+// PolicyCode is set only on a CredentialRefused: the code a policy author
+// declared in the policy's message ([krateo:<code>]), validated, never the
+// message. It is not `field`: in Kubernetes' StatusCause that is a path to an
+// invalid field.
 type StatusCause struct {
-	Type    CauseType `json:"reason"`
-	Message string    `json:"message,omitempty"`
+	Type       CauseType `json:"reason"`
+	Message    string    `json:"message,omitempty"`
+	PolicyCode string    `json:"policyCode,omitempty"`
 }
 
 // WithCause returns s with one machine-readable cause attached.
@@ -266,6 +279,9 @@ type CauseError struct {
 	Private    error
 	Answered   string
 	RetryAfter time.Duration
+	// Declared is the validated code a policy declared for its refusal
+	// (CredentialRefused only): answered as the cause's policyCode and safe to log.
+	Declared string
 }
 
 func (e CauseError) Error() string { return e.Err.Error() }
@@ -294,6 +310,17 @@ func Failed(cause CauseType, err error) CauseError {
 // provider's key URL, which the caller has no use for.
 func FailedPrivately(cause CauseType, public, private error) CauseError {
 	return CauseError{Code: http.StatusInternalServerError, Cause: cause, Err: public, Private: private}
+}
+
+// CredentialRefusedText is the whole text answered for a CredentialRefused.
+const CredentialRefusedText = "a cluster policy refused the credential"
+
+// PolicyRefused is the refusal (403) of a credential the cluster's admission
+// policy refused to store. declared is the code the policy declared, or "".
+// private, the apiserver's identity-free class, is only logged.
+func PolicyRefused(declared string, private error) CauseError {
+	return CauseError{Code: http.StatusForbidden, Cause: CauseCredentialRefused,
+		Err: errors.New(CredentialRefusedText), Private: private, Declared: declared}
 }
 
 // IssueFailure renders an error from issuing a credential, what naming it. An
@@ -330,5 +357,9 @@ func FromError(err error) Status {
 		msg += ": " + ce.Answered
 		cause += ": " + ce.Answered
 	}
-	return New(ce.Code, errors.New(msg)).WithCause(ce.Cause, cause)
+	st := New(ce.Code, errors.New(msg)).WithCause(ce.Cause, cause)
+	if ce.Declared != "" {
+		st.Details.Causes[0].PolicyCode = ce.Declared
+	}
+	return st
 }

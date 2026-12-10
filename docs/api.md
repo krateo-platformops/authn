@@ -122,6 +122,55 @@ oauth and oidc logins answered an empty `200` in that case.
 use the JWT ([#36](https://github.com/krateo-platformops/authn/issues/36)). JWT lifetime = the cert lifetime knob
 (`AUTHN_KUBECONFIG_CRT_EXPIRES_IN`, default 24h).
 
+### A policy refuses the credential
+
+authn writes the person's session Secret (`<username>-clientconfig`), the step-up Secret
+(`<username>-clientconfig-stepup`) and a delegated credential's Secret with its own
+permissions, so a cluster admission policy can refuse the write: an expired trial, a
+suspended tenant. When the apiserver answers the Secret's create or update with `400`,
+`403` or `422`, whatever the login strategy (and `/oidc/stepup`, `/delegate`), the answer
+is `403` with `details.causes[0].reason: CredentialRefused`, never `IssuanceFailed`:
+retrying never helps. The message is always "a cluster policy refused the credential".
+No text of the policy's, and no username, is ever answered, logged or audited.
+
+A policy author gives the refusal a meaning for the client by putting a marker in the
+policy's message: `[krateo:<code>]`, where `<code>` is
+a DNS label (1 to 63 lowercase letters, digits or `-`, starting and ending with a letter or digit). authn takes the first well-formed
+marker in the apiserver's Status message, anywhere in it (a webhook's boilerplate around
+it is fine), and answers the code as `details.causes[0].policyCode`. A marker with uppercase,
+a leading or trailing `-`, an empty or over-long code is not a marker. With none, the
+answer is the same without `policyCode`. The code is the only thing read from the message; it
+is also in the warn log line (`policyCode`). `policyCode` is set on `CredentialRefused` only. It is not `field`, which in a Kubernetes `StatusCause` is a path to an invalid field.
+
+A policy answering `The trial has expired. [krateo:trial-expired]` makes the response:
+
+```json
+{
+  "kind": "Status",
+  "apiVersion": "v1",
+  "status": "Failure",
+  "message": "a cluster policy refused the credential",
+  "reason": "Forbidden",
+  "code": 403,
+  "details": {
+    "causes": [
+      {
+        "reason": "CredentialRefused",
+        "message": "a cluster policy refused the credential",
+        "policyCode": "trial-expired"
+      }
+    ]
+  }
+}
+```
+
+Any other answer to the write (`401`, `404`, `409` after the retry, `429`, `5xx`) stays
+`500` `IssuanceFailed`. An RBAC gap in authn's own permissions on Secrets answers `403`
+too and lands here as well; authn's log line keeps the apiserver's class
+(`Bad Request (400)`, `Forbidden (403)`, `Unprocessable Entity (422)`) so an operator can
+tell a policy from a missing permission. The audit record of the issuance stays a
+`failure` carrying the apiserver's status code.
+
 ### What a caller should do with a failure
 
 The tables below are the **complete** list of failure causes: `TestEveryCauseIsDocumented`
@@ -189,6 +238,7 @@ mirroring Kubernetes `StatusDetails`:
 | `AmbiguousMapping` | 403 | More than one mapping references this SA | Tell an administrator |
 | `TokenReviewFailed` | 500 | authn could not call the TokenReview API | Retry later |
 | `MappingLookupFailed` | 500 | authn could not list the mappings | Retry later |
+| `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated and mapped, but authn could not issue its clientconfig or sign its JWT | Retry later |
 
 Values are added, never renamed, and a cause never changes its code. "authn was
@@ -220,6 +270,7 @@ form is checked before authn calls the apiserver. On top of those:
 | `UsernameUnavailable` | 403 | (an access token) The username is another identity's, or its credential predates claims; (an authn token) the session Secret under the name is another identity's, or records no strategy; (either) the delegated credential's Secret name holds another person's or actor's Secret. Opaque on purpose | Contact an administrator |
 | `GroupNotAllowed` / `PlatformGroupNotAllowed` / `SystemGroupNotAllowed` | 403 | (an access token) The person is in none of the OIDCConfig's `allowedGroups`, or carries a `krateo:` or `system:` group | Contact an administrator |
 | `DelegationTooDeep` | 403 | The actor chain, this service included, would be deeper than the mapping's `spec.delegation.maxDepth` (default 3) | Fix the client |
+| `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the delegated credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | authn could not sign the delegated token or mint its delegated credential (the CSR or the Secret write failed), or (an access token) no listed OIDCConfig issued it and one is misconfigured (missing, a discovery URL answering 404 or a redirect, a document without `jwks_uri`, an issuer conflict), or its OIDCConfig sets `restActionRef`. The answer never names the provider's addresses or the OIDCConfig; authn's log does | Retry later; an admin fixes the OIDCConfig |
 
 ### `/oidc/login` failures
@@ -251,6 +302,7 @@ the same login fails again), and `500` when authn or its IdP failed.
 | `UserInfoFailed` | 500 | The UserInfo call, made for claims the ID token omits, failed: unreachable, not `200` (a redirect is refused), not JSON, or a field authn asked for has the wrong type | Retry later |
 | `RESTActionFailed` | 500 | The `restActionRef` RESTAction could not be resolved: snowplow answered an error, or nothing answered. When snowplow answered, the message carries its code and its reason, when that is one of Kubernetes' StatusReasons, else `unknown` (e.g. `snowplow answered 504 Timeout`); snowplow's own message is neither returned nor logged: it can name stage URLs built from the user's identity | Retry later |
 | `RESTActionIdentityInvalid` | 500 | The RESTAction was resolved, but its answer isn't a usable identity: a field it sets has the wrong type (e.g. `groups` not a list). Retrying won't change it. An answer that isn't JSON at all is snowplow's failure, `RESTActionFailed` | Tell an administrator |
+| `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
 
 Before #81, a missing or unreadable OIDCConfig answered `417` without a cause, and
@@ -273,6 +325,7 @@ any failed code exchange answered `417`.
 | `TokenExchangeFailed` | 500 | The code exchange failed for a reason other than the code (see `/oidc/login`), or the token type isn't `bearer` (in any case, RFC 6749 §7.1) while a RESTAction needs it | Retry later |
 | `RESTActionFailed` | 500 | The RESTAction could not be resolved: snowplow answered an error, or nothing answered (see `/oidc/login`) | Retry later |
 | `RESTActionIdentityInvalid` | 500 | The RESTAction was resolved, but its answer isn't a usable identity (see `/oidc/login`). Its answer must carry `name` and `subject`, the provider's stable user id (for GitHub `(.userInfo.id\|tostring)`); without `subject`, authn can't tell this user from one who takes the same login later. An OAuthConfig without `restActionRef` identifies no one and answers this too | Tell an administrator |
+| `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
 
 ### `/oidc/stepup` failures
@@ -285,6 +338,7 @@ Every `/oidc/login` failure above applies, plus:
 | `InsufficientAssurance` | 403 | The ID token's `acr` isn't in `spec.stepUp.acrValues` | Start the sign-in again |
 | `StaleAuthentication` | 403 | `auth_time` is missing or older than `spec.stepUp.maxAge`: redo the step-up redirect. Send `max_age` on every step-up request (`stepUpAuthCodeURL` does, unless `spec.stepUp.sendMaxAge` is `false`: then the IdP must refresh `auth_time` itself), since an IdP may answer `acr_values` from SSO with an old `auth_time` | Start the sign-in again |
 | `StepUpMisconfigured` | 500 | `spec.stepUp` has no `acrValues`, an empty acr value or one containing whitespace, a non-positive `maxAge`, or a `ttl` under 10m (the CSR API's minimum) | Tell an administrator |
+| `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The step-up was proven, but the credential or its token couldn't be issued | Retry later |
 
 ### `/basic/login` and `/ldap/login` failures
@@ -310,6 +364,7 @@ warn line). An unknown LDAP user was a `404` before; it is now this `403`.
 | `UserLookupFailed` | 500 | authn could not read the `User` | Retry later |
 | `PasswordSecretMissing` | 500 | The `User` has no `passwordRef`, or its Secret or key doesn't exist | Tell an administrator |
 | `PasswordLookupFailed` | 500 | authn could not read the password Secret | Retry later |
+| `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
 
 `/ldap/login`:
@@ -326,6 +381,7 @@ warn line). An unknown LDAP user was a `404` before; it is now this `403`.
 | `LDAPUnavailable` | 500 | authn could not connect to the LDAP server: dial, StartTLS, or a dropped connection | Retry later |
 | `LDAPBindFailed` | 500 | The server refused the `bindDN` bind (wrong or missing `bindSecret`), or failed the user's bind for a reason other than their credentials | Tell an administrator |
 | `LDAPSearchFailed` | 500 | The user or group search failed, e.g. `baseDN` doesn't exist | Tell an administrator |
+| `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
 
 Every `Status` whose code isn't `2xx` says `"status":"Failure"`. Before #81 a `400` or a
