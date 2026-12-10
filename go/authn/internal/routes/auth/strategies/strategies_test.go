@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -216,4 +217,46 @@ func TestOIDCStrategiesDiscoveryFailureOnlyOmitsEndSessionURL(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "portal", got[0].Extensions["clientID"])
 	assert.NotContains(t, got[0].Extensions, "endSessionURL")
+}
+
+// Each /strategies call fetches a discovery document once per config: a
+// config with an unset endpoint (no end_session_endpoint in the document) and
+// one with every endpoint explicit.
+func TestOIDCStrategiesFetchDiscoveryOncePerConfig(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	for name, spec := range map[string]string{
+		"unset-endpoint": `"authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token"`,
+		"all-explicit":   `"authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token","userInfoURL":"https://idp.example/userinfo"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fetches atomic.Int32
+			disc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fetches.Add(1)
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"issuer":                 "https://idp.example",
+					"authorization_endpoint": "https://idp.example/auth",
+					"token_endpoint":         "https://idp.example/token",
+				})
+			}))
+			t.Cleanup(disc.Close)
+			list := `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfigList","metadata":{},"items":[
+				{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig","metadata":{"name":"a","namespace":"krateo-system"},
+				"spec":{"discoveryURL":"` + disc.URL + `",` + spec + `,"redirectURI":"https://portal.example/auth","clientID":"portal"}}]}`
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(list))
+			}))
+			t.Cleanup(api.Close)
+
+			rec := httptest.NewRecorder()
+			List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), `"clientID": "portal"`)
+			assert.EqualValues(t, 1, fetches.Load())
+		})
+	}
 }
