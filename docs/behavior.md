@@ -1128,8 +1128,12 @@ What a stripped Secret does elsewhere in authn:
   ownership is the username annotation, which rule 4 required.
 - **`/usernames/check`** reads the claim only: the name stays `claimed`, `claimed_by: you`
   for its holder.
-- **The next sign-in** takes the normal update path: the claim matches, the Secret is
-  rewritten with a fresh certificate and key (its owners are left to the login as before).
+- **The next sign-in** writes as every sign-in does (`storage.Put`): a CREATE first, which
+  storage answers AlreadyExists, then a GET, the ownership and claim checks, and an UPDATE
+  (conditional on the resourceVersion with exact names). The claim matches, so the Secret is
+  rewritten with a fresh certificate and key and the marker is gone (its owners are left to
+  the login as before). Admission sees both the CREATE and the UPDATE, each carrying the new
+  certificate; the strip itself is one UPDATE carrying none.
 - **The startup identity backfill** recognises a stripped Secret by the marker, checks it
   against the shape (a claim and a strategy, no credential), and counts it `stripped`, not
   `skipped`: no certificate to read is not an error there. A marker on a Secret that
