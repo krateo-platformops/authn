@@ -236,6 +236,7 @@ func TestOIDCStrategiesFetchDiscoveryOncePerConfig(t *testing.T) {
 					"issuer":                 "https://idp.example",
 					"authorization_endpoint": "https://idp.example/auth",
 					"token_endpoint":         "https://idp.example/token",
+					"userinfo_endpoint":      "https://idp.example/userinfo",
 				})
 			}))
 			t.Cleanup(disc.Close)
