@@ -119,13 +119,17 @@ func TestStripsAnExpiredPersonAndKeepsTheSecret(t *testing.T) {
 			assert.Equal(t, Result{Scanned: 1, Stripped: 1}, res)
 
 			got := get(t, c, "alice-clientconfig")
+			assert.Equal(t, now.UTC().Format(time.RFC3339), got.Annotations[storage.CredentialStrippedAtAnnotation], "the marker is the strip time")
+			delete(got.Annotations, storage.CredentialStrippedAtAnnotation)
 			assert.Equal(t, before.Annotations, got.Annotations, "claim, strategy, groups, username and the rest are kept")
 			assert.Equal(t, before.Labels, got.Labels)
 			assert.Equal(t, before.OwnerReferences, got.OwnerReferences)
 			assert.Equal(t, map[string][]byte{storage.CALabel: []byte("ca"), storage.ServerUrlLabel: []byte("https://kube")}, got.Data,
 				"the certificate, the key, the kubeconfig and the token are gone")
 			assert.False(t, HasCredential(got))
-			assert.True(t, Stripped(got))
+			got = get(t, c, "alice-clientconfig")
+			assert.True(t, Marked(got))
+			assert.True(t, Shaped(got))
 
 			// The next pass has nothing to do.
 			c.ClearActions()
@@ -133,6 +137,17 @@ func TestStripsAnExpiredPersonAndKeepsTheSecret(t *testing.T) {
 			assert.Zero(t, updates(c), "an already stripped Secret is not written")
 		})
 	}
+}
+
+// A Secret already carrying the marker and no credential data is done: no write.
+func TestAMarkedSecretWithNoCredentialIsDone(t *testing.T) {
+	sec := session(t, "alice-clientconfig", "oidc", now.Add(-time.Hour))
+	sec.Data = map[string][]byte{storage.CALabel: []byte("ca")}
+	sec.Annotations[storage.CredentialStrippedAtAnnotation] = now.Add(-time.Minute).UTC().Format(time.RFC3339)
+	c := fake.NewSimpleClientset(sec)
+	c.ClearActions()
+	assert.Equal(t, Result{Scanned: 1, Done: 1}, run(t, c, exactNaming))
+	assert.Zero(t, updates(c))
 }
 
 func TestStripNeverDeletes(t *testing.T) {

@@ -144,7 +144,16 @@ func Run(ctx context.Context, o Options) (Result, error) {
 			// A person's Secret whose expired credential was stripped
 			// (credentialstrip) keeps its claim and identity keys and holds no
 			// certificate: nothing to read, nothing to stamp, and no error.
-			if credentialstrip.Stripped(sec) {
+			// The marker decides; the shape (claim, strategy, no credential)
+			// is a consistency check. A marked Secret that isn't shaped is
+			// warned about, by uid, and not written.
+			if credentialstrip.Marked(sec) {
+				if !credentialstrip.Shaped(sec) {
+					res.Skipped++
+					o.Log.Warn().Str("secret.uid", string(sec.UID)).Str("namespace", ns).
+						Msg("credential-stripped marker on a Secret that isn't shaped like a stripped one; left as found")
+					continue
+				}
 				res.Stripped++
 				continue
 			}

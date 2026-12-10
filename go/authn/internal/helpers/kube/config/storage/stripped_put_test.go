@@ -20,7 +20,8 @@ func TestPutRewritesAStrippedSecret(t *testing.T) {
 	claim := EncodeClaim(StrategyOIDC, "kc", "sub-alice")
 	stripped := corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 		Name: "alice-clientconfig", Namespace: "krateo-system", UID: k8stypes.UID("uid-a"), ResourceVersion: "3",
-		Annotations: map[string]string{StrategyAnnotation: "oidc", ClaimAnnotation: claim, UsernameAnnotation: "alice"},
+		Annotations: map[string]string{StrategyAnnotation: "oidc", ClaimAnnotation: claim, UsernameAnnotation: "alice",
+			CredentialStrippedAtAnnotation: "2026-12-10T12:00:00Z"},
 	}, Data: map[string][]byte{CALabel: []byte("ca")}}
 
 	for name, naming := range map[string]Naming{"legacy": {}, "exact": exactNaming} {
@@ -34,6 +35,7 @@ func TestPutRewritesAStrippedSecret(t *testing.T) {
 			assert.NotEmpty(t, got.Data[ClientCertLabel], "a fresh certificate")
 			assert.Equal(t, []byte("k"), got.Data[ClientKeyLabel], "and its key")
 			assert.Equal(t, claim, got.Annotations[ClaimAnnotation])
+			assert.NotContains(t, got.Annotations, CredentialStrippedAtAnnotation, "a sign-in removes the marker")
 		})
 	}
 

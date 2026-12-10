@@ -40,6 +40,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -75,6 +76,39 @@ type Options struct {
 	Update func(ctx context.Context, sec *corev1.Secret) (int, error)
 	// Audit records each write (AUDIT-4). Nil records nothing.
 	Audit *auditlog.Controller
+	// State dedupes the warn lines of kept and refused Secrets across passes.
+	// Run creates one when nil.
+	State *State
+}
+
+// State remembers, for one process, which kept or refused outcome was already
+// reported for which Secret (by uid), so a Secret that stays kept or refused
+// is warned about once, not every pass. It warns again if the uid's outcome
+// changes, and after a restart. A nil State reports every outcome every time.
+type State struct {
+	seen  map[types.UID]string
+	fresh bool // something was reported for the first time in the current pass
+}
+
+func NewState() *State { return &State{seen: map[types.UID]string{}} }
+
+// first reports whether outcome is new for uid, and records it.
+func (s *State) first(uid types.UID, outcome string) bool {
+	if s == nil {
+		return true
+	}
+	if s.seen[uid] == outcome {
+		return false
+	}
+	s.seen[uid] = outcome
+	s.fresh = true
+	return true
+}
+
+func (s *State) forget(uid types.UID) {
+	if s != nil {
+		delete(s.seen, uid)
+	}
 }
 
 // RESTUpdate updates a Secret through rc and reports the apiserver's status.
@@ -125,9 +159,17 @@ func HasCredential(sec *corev1.Secret) bool {
 	return len(sec.StringData) > 0
 }
 
-// Stripped reports whether sec has the shape of a stripped session Secret: a
-// person's, its claim and strategy kept, no credential in it.
-func Stripped(sec *corev1.Secret) bool {
+// Marked reports whether sec carries the strip's marker
+// (storage.CredentialStrippedAtAnnotation): authn stripped it on purpose.
+func Marked(sec *corev1.Secret) bool {
+	_, ok := sec.GetAnnotations()[storage.CredentialStrippedAtAnnotation]
+	return ok
+}
+
+// Shaped reports whether sec has the shape of a stripped session Secret: its
+// claim and strategy kept, no credential in it. A marked Secret must be
+// shaped; a disagreement is a Secret nobody should trust to be what it says.
+func Shaped(sec *corev1.Secret) bool {
 	ann := sec.GetAnnotations()
 	return ann[storage.ClaimAnnotation] != "" && ann[storage.StrategyAnnotation] != "" && !HasCredential(sec)
 }
@@ -197,7 +239,9 @@ func Strip(ctx context.Context, o Options) (Result, error) {
 			crt, err := kube.ParseCertificateBase64(string(sec.Data[storage.ClientCertLabel]))
 			if err != nil {
 				res.Kept++
-				log.Warn().Err(err).Msg("credential strip: certificate unreadable, left in place")
+				if o.State.first(sec.UID, "unreadable") {
+					log.Warn().Err(err).Msg("credential strip: certificate unreadable, left in place")
+				}
 				continue
 			}
 			if now().Before(crt.NotAfter.Add(grace)) {
@@ -205,8 +249,10 @@ func Strip(ctx context.Context, o Options) (Result, error) {
 			}
 			if !survivesStrip(sec, o.Naming) {
 				res.Kept++
-				log.Warn().Bool("exact", o.Naming.Exact).
-					Msg("credential strip: the Secret's owner couldn't be proven without its certificate (no claim, or no username annotation); left in place")
+				if o.State.first(sec.UID, "owner") {
+					log.Warn().Bool("exact", o.Naming.Exact).
+						Msg("credential strip: the Secret's owner couldn't be proven without its certificate (no claim, or no username annotation); left in place")
+				}
 				continue
 			}
 
@@ -217,6 +263,11 @@ func Strip(ctx context.Context, o Options) (Result, error) {
 				}
 			}
 			next.StringData = nil
+			// The marker: an intentional strip, told from format drift.
+			if next.Annotations == nil {
+				next.Annotations = map[string]string{}
+			}
+			next.Annotations[storage.CredentialStrippedAtAnnotation] = now().UTC().Format(time.RFC3339)
 			// next carries the resourceVersion read: a login that rewrote the
 			// Secret since the list wins with a conflict.
 			code, err := update(ctx, next)
@@ -228,6 +279,7 @@ func Strip(ctx context.Context, o Options) (Result, error) {
 			switch {
 			case err == nil:
 				res.Stripped++
+				o.State.forget(sec.UID)
 				log.Info().Time("notAfter", crt.NotAfter).Msg("credential strip: expired credential removed, Secret and claim kept")
 			case apierrors.IsConflict(err) || apierrors.IsNotFound(err):
 				res.Conflicts++
@@ -235,8 +287,10 @@ func Strip(ctx context.Context, o Options) (Result, error) {
 				// An admission policy, RBAC or the apiserver said no. The
 				// class names no object; the pass goes on.
 				res.Refused++
-				log.Warn().Str("class", kerr.Class(err)).Err(kerr.Wrap("stripping an expired credential", err)).
-					Msg("credential strip: update refused")
+				if o.State.first(sec.UID, "refused") {
+					log.Warn().Str("class", kerr.Class(err)).Err(kerr.Wrap("stripping an expired credential", err)).
+						Msg("credential strip: update refused")
+				}
 			}
 		}
 	}
@@ -260,11 +314,22 @@ func Run(ctx context.Context, o Options) {
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	if o.State == nil {
+		o.State = NewState()
+	}
+	firstPass := true
 	for {
+		o.State.fresh = false
 		res, err := Strip(ctx, o)
+		// The summary is printed on the first pass, whenever something was
+		// stripped or conflicted, and when a kept or refused Secret is
+		// reported for the first time: not when a pass only repeats outcomes
+		// already reported. Its counts cover the whole pass.
+		report := firstPass || res.Stripped > 0 || res.Conflicts > 0 || o.State.fresh
+		firstPass = false
 		if err != nil {
 			o.Log.Err(err).Msg("credential strip")
-		} else if res.Stripped > 0 || res.Kept > 0 || res.Refused > 0 || res.Conflicts > 0 {
+		} else if report {
 			o.Log.Info().Int("scanned", res.Scanned).Int("stripped", res.Stripped).
 				Int("kept", res.Kept).Int("refused", res.Refused).Int("conflicts", res.Conflicts).
 				Msg("credential strip done")

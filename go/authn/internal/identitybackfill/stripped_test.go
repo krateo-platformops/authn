@@ -18,10 +18,11 @@ import (
 func TestRunLeavesAStrippedSecretAlone(t *testing.T) {
 	stripped := func() corev1.Secret {
 		sec := clientConfig(t, "alice-clientconfig", "", map[string]string{
-			storage.StrategyAnnotation: "oidc",
-			storage.GroupsAnnotation:   "devs",
-			storage.ClaimAnnotation:    storage.EncodeClaim(storage.StrategyOIDC, "https://kc.example/realms/r", "sub-alice"),
-			storage.UsernameAnnotation: "alice",
+			storage.StrategyAnnotation:             "oidc",
+			storage.GroupsAnnotation:               "devs",
+			storage.ClaimAnnotation:                storage.EncodeClaim(storage.StrategyOIDC, "https://kc.example/realms/r", "sub-alice"),
+			storage.UsernameAnnotation:             "alice",
+			storage.CredentialStrippedAtAnnotation: "2026-12-10T12:00:00Z",
 		})
 		sec.Data = map[string][]byte{storage.CALabel: []byte("ca")}
 		return sec

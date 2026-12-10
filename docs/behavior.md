@@ -1089,6 +1089,10 @@ minutes (`internal/credentialstrip`) that removes the credential from it and kee
   `certificate-authority-data`, `server-url` and `proxy-url`.
 - **Kept:** the claim, every annotation (strategy, groups, claim, username, certificate
   validity) and label (principal, username-label), and the `ownerReferences`.
+- **Added:** the annotation `authn.krateo.io/credential-stripped-at`, the strip time in
+  RFC3339 UTC. It marks an *intentional* strip, so a consumer (snowplow) can tell it from
+  a Secret that lost its data by format drift. A sign-in rewrites the whole Secret and so
+  removes it; a Secret that carries it and holds no credential is `done` (no write).
 
 A Secret is stripped only when **all** hold; otherwise it is left as it is:
 
@@ -1110,8 +1114,11 @@ say): the pass counts it as `refused`, logs its class, and carries on. A Secret 
 stripped is not written again. Every write is an audit record,
 `authn.credential.stripped` (see [Audit records](#audit-records)). Each pass logs one line,
 `credential strip done`, with `scanned`, `stripped`, `kept`, `refused` and `conflicts`
-(nothing is logged when a pass has nothing to report), and a warn line per Secret kept or
-refused, by `secret.uid` only.
+(whole-pass counts), and a warn line per Secret kept or refused, by `secret.uid` only. A
+Secret that stays kept or refused warns once per process (again if its outcome changes or
+authn restarts), and the summary is printed on the first pass after start, whenever
+something was stripped or conflicted, and when a kept or refused Secret is reported for the
+first time: not when a pass only repeats outcomes already reported.
 
 What a stripped Secret does elsewhere in authn:
 
@@ -1123,9 +1130,10 @@ What a stripped Secret does elsewhere in authn:
   for its holder.
 - **The next sign-in** takes the normal update path: the claim matches, the Secret is
   rewritten with a fresh certificate and key (its owners are left to the login as before).
-- **The startup identity backfill** recognises the shape (a claim and a strategy, no
-  credential) and counts it `stripped`, not `skipped`: no certificate to read is not an
-  error there.
+- **The startup identity backfill** recognises a stripped Secret by the marker, checks it
+  against the shape (a claim and a strategy, no credential), and counts it `stripped`, not
+  `skipped`: no certificate to read is not an error there. A marker on a Secret that
+  isn't shaped so is warned about by `secret.uid`, counted `skipped` and not written.
 - **Readers** (snowplow, core-provider) find a Secret with no certificate where they
   expect an expired one; either way the person has no valid credential until they sign in.
 

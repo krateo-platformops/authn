@@ -25,7 +25,9 @@ the leader's pass (`internal/credentialstrip`, every 5 minutes, 5 minutes of gra
 the certificate, the key and any other credential data from a basic, ldap, oauth or oidc
 `<user>-clientconfig` that carries a claim (and, with exact names, the username
 annotation), conditionally on the resourceVersion it read, and keeps annotations, labels and
-owners. Every write is an `authn.credential.stripped` audit record; the log carries one
+owners. It adds `authn.krateo.io/credential-stripped-at` (RFC3339 UTC), so a consumer can
+tell an intentional strip from format drift; the next sign-in removes it. A Secret that
+stays kept or refused warns once per process, not every pass. Every write is an `authn.credential.stripped` audit record; the log carries one
 summary line per pass and `secret.uid`-only warn lines. The name guard, `/usernames/check`
 and the login's update path already decide from the claim, so a stripped Secret still admits
 its own identity and refuses another's; the startup backfill counts it `stripped`, not
