@@ -28,6 +28,11 @@ data:
   {{- fail "env.AUTHN_STRIP_EXPIRED_CREDENTIALS is set: set expiredCredentials.strip instead, which renders AUTHN_STRIP_EXPIRED_CREDENTIALS (a ConfigMap can't hold the key twice)" }}
   {{- end }}
   AUTHN_STRIP_EXPIRED_CREDENTIALS: {{ (.Values.expiredCredentials).strip | default false | quote }}
+  # Whether GET /strategies lists basic (the form only): see values.yaml, basic.
+  {{- if hasKey (.Values.env | default dict) "AUTHN_BASIC_LISTED" }}
+  {{- fail "env.AUTHN_BASIC_LISTED is set: set basic.listed instead, which renders AUTHN_BASIC_LISTED (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  AUTHN_BASIC_LISTED: {{ ternary (.Values.basic).listed true (hasKey (.Values.basic | default dict) "listed") | quote }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

@@ -147,6 +147,16 @@ exactUsernames:
 expiredCredentials:
   strip: false
 
+# Basic sign-in on GET /strategies. true (default): basic is listed whenever a
+# User exists. false: it is never listed, so a login page shows only the other
+# strategies; /basic/login keeps serving a direct call (a break-glass admin
+# User still signs in). NOT a security control, like OIDCConfig spec.listed:
+# false: it only hides the form. Set this value, never env.AUTHN_BASIC_LISTED:
+# the chart refuses both. The ConfigMap key is new, so upgrading rolls the pod
+# once (checksum/configmap). See docs/configuration.md.
+basic:
+  listed: true
+
 ingress:
   enabled: false
   className: ""

@@ -22,6 +22,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/leader"
 	"github.com/krateo-platformops/authn/internal/routes/auth/basic"
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
+	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/authn/internal/stepupsweep"
 	"github.com/krateo-platformops/authn/internal/telemetry"
@@ -100,6 +101,9 @@ func main() {
 
 	stripExpired := flag.Bool("strip-expired-credentials", env.Bool(credentialstrip.EnvStrip, false),
 		"strip a person's expired client certificate and key from their session Secret, keeping the Secret and its name claim (never deleting it)")
+
+	basicListed := flag.Bool("basic-listed", env.Bool(strategies.EnvBasicListed, true),
+		"list basic in GET /strategies when a User exists; false only hides the form (not a security control), /basic/login still serves")
 
 	basicDecoySecret := flag.String("basic-decoy-secret",
 		env.String("AUTHN_BASIC_DECOY_SECRET", ""),
@@ -253,6 +257,7 @@ func main() {
 	gen := comps.Generator
 
 	ro := routeOptions{
+		BasicUnlisted:          !*basicListed,
 		RestConfig:             cfg,
 		Generator:              gen,
 		PrivateKey:             privateKey,

@@ -1,13 +1,21 @@
 package strategies
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
+	authbasic "github.com/krateo-platformops/authn/internal/routes/auth/basic"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -43,7 +51,7 @@ func TestOIDCStrategiesAdvertiseStepUp(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	rec := httptest.NewRecorder()
-	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var got []strategy
@@ -109,7 +117,7 @@ func TestUnlistedOIDCConfigIsLeftOutOfStrategies(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	rec := httptest.NewRecorder()
-	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var got []strategy
@@ -170,7 +178,7 @@ func TestOIDCStrategiesAdvertiseEndSessionURLAndClientID(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	rec := httptest.NewRecorder()
-	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var got []strategy
@@ -211,7 +219,7 @@ func TestOIDCStrategiesDiscoveryFailureOnlyOmitsEndSessionURL(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	rec := httptest.NewRecorder()
-	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 	var got []strategy
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Len(t, got, 1)
@@ -254,10 +262,81 @@ func TestOIDCStrategiesFetchDiscoveryOncePerConfig(t *testing.T) {
 			t.Cleanup(api.Close)
 
 			rec := httptest.NewRecorder()
-			List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+			List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), `"clientID": "portal"`)
 			assert.EqualValues(t, 1, fetches.Load())
 		})
 	}
+}
+
+type basicGen struct {
+	kubeconfig.Generator
+	calls int
+}
+
+func (g *basicGen) Generate(storage.Strategy, userinfo.Info, ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+	g.calls++
+	return kubeconfig.Issued{Kubeconfig: []byte(`{}`), NotAfter: time.Now().Add(time.Hour)}, nil
+}
+
+// basicAPI serves one basic User "admin" and its password Secret; every other
+// strategy's list is not found.
+func basicAPI(t *testing.T) *httptest.Server {
+	t.Helper()
+	user := `{"apiVersion":"basic.authn.krateo.io/v1alpha1","kind":"User","metadata":{"name":"admin","namespace":"krateo-system"},
+		"spec":{"displayName":"Admin","groups":["admins"],"passwordRef":{"name":"admin-password","namespace":"krateo-system","key":"password"}}}`
+	secret := `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"admin-password","namespace":"krateo-system"},"data":{"password":"` +
+		base64.StdEncoding.EncodeToString([]byte("s3cret")) + `"}}`
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/basic.authn.krateo.io/v1alpha1/namespaces/krateo-system/users":
+			_, _ = w.Write([]byte(`{"apiVersion":"basic.authn.krateo.io/v1alpha1","kind":"UserList","metadata":{},"items":[` + user + `]}`))
+		case "/apis/basic.authn.krateo.io/v1alpha1/namespaces/krateo-system/users/admin":
+			_, _ = w.Write([]byte(user))
+		case "/api/v1/namespaces/krateo-system/secrets/admin-password":
+			_, _ = w.Write([]byte(secret))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(api.Close)
+	return api
+}
+
+func listedKinds(t *testing.T, rc *rest.Config, basicListed bool) []string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	List(rc, basicListed).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got []strategy
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	kinds := []string{}
+	for _, s := range got {
+		kinds = append(kinds, s.Kind)
+	}
+	return kinds
+}
+
+// basic.listed (AUTHN_BASIC_LISTED): true lists basic when a User exists;
+// false omits it even then, and /basic/login still authenticates that User.
+func TestBasicListedHidesTheFormNotTheLogin(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	api := basicAPI(t)
+	rc := &rest.Config{Host: api.URL}
+
+	assert.Equal(t, []string{"basic"}, listedKinds(t, rc, true), "listed by default")
+	assert.Empty(t, listedKinds(t, rc, false), "basic.listed false omits basic although a User exists")
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	gen := &basicGen{}
+	login := authbasic.Login(rc, authbasic.LoginOptions{KubeconfigGenerator: gen, JwtDuration: time.Hour, JwtPrivateKey: key, JwtKeyID: "k"})
+	req := httptest.NewRequest(http.MethodGet, authbasic.Path, nil)
+	req.SetBasicAuth("admin", "s3cret")
+	rec := httptest.NewRecorder()
+	login.Handler().ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 1, gen.calls, "an unlisted basic still signs the User in")
 }
