@@ -50,6 +50,9 @@ type routeOptions struct {
 	Naming storage.Naming
 	// InternalTLS is whether the internal listener serves TLS.
 	InternalTLS bool
+	// BasicUnlisted leaves basic out of GET /strategies (AUTHN_BASIC_LISTED
+	// false); /basic/login is unaffected. Not a security control.
+	BasicUnlisted bool
 }
 
 // buildRoutes returns every route authn serves. It is the whole HTTP surface:
@@ -57,7 +60,7 @@ type routeOptions struct {
 // without a successful login gets key material back.
 func buildRoutes(o routeOptions) ([]routes.Route, error) {
 	all := []routes.Route{}
-	all = append(all, strategies.List(o.RestConfig))
+	all = append(all, strategies.List(o.RestConfig, !o.BasicUnlisted))
 	all = append(all, health.Check(o.Healthy, o.Version, o.ServiceName))
 	all = append(all, jwks.Endpoint(&o.PrivateKey.PublicKey, o.KeyID, o.PreviousKeys...))
 

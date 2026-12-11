@@ -83,6 +83,11 @@ spec:
                   displayName:
                     description: Text on the login button
                     type: string
+                  displayNameKey:
+                    description: A key the portal resolves from its message catalog
+                      for the button text, so the label can be localized. displayName
+                      is the literal fallback. authn doesn't interpret it.
+                    type: string
                   icon:
                     description: Icon of the login button
                     type: string

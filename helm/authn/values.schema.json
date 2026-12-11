@@ -249,6 +249,19 @@
         }
       }
     },
+    "basic": {
+      "type": "object",
+      "title": "Basic sign-in",
+      "additionalProperties": false,
+      "description": "listed: false leaves basic out of GET /strategies even when basic Users exist, so a login page shows only the other strategies; /basic/login still serves a direct call. Not a security control: it only hides the form. Rendered as AUTHN_BASIC_LISTED.",
+      "properties": {
+        "listed": {
+          "type": "boolean",
+          "title": "Listed",
+          "default": true
+        }
+      }
+    },
     "ingress": {
       "type": "object",
       "title": "Ingress",

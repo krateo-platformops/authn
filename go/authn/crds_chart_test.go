@@ -152,3 +152,50 @@ func TestOIDCConfigAcceptsEndSessionURL(t *testing.T) {
 		}
 	}
 }
+
+// graphics.displayNameKey is an optional string, absent from graphics.required,
+// in both CRD copies of every CRD that embeds core.Graphics.
+func TestGraphicsDisplayNameKeyIsAnOptionalString(t *testing.T) {
+	for _, file := range []string{
+		"oidc.authn.krateo.io_oidcconfigs.yaml",
+		"ldap.authn.krateo.io_ldapconfigs.yaml",
+		"oauth.authn.krateo.io_oauthconfigs.yaml",
+	} {
+		for _, path := range []string{
+			filepath.Join("crds", file),
+			filepath.Join("..", "..", "helm", "authn-crds", "templates", file),
+		} {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			type prop struct {
+				Type       string          `json:"type"`
+				Properties map[string]prop `json:"properties"`
+				Required   []string        `json:"required"`
+			}
+			var crd struct {
+				Spec struct {
+					Versions []struct {
+						Schema struct {
+							OpenAPIV3Schema prop `json:"openAPIV3Schema"`
+						} `json:"schema"`
+					} `json:"versions"`
+				} `json:"spec"`
+			}
+			if err := yaml.Unmarshal(raw, &crd); err != nil {
+				t.Fatal(err)
+			}
+			if len(crd.Spec.Versions) == 0 {
+				t.Fatalf("%s: no versions", path)
+			}
+			g := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Properties["graphics"]
+			if f, ok := g.Properties["displayNameKey"]; !ok || f.Type != "string" {
+				t.Errorf("%s: spec.graphics.displayNameKey = %+v, want a string", path, f)
+			}
+			if slices.Contains(g.Required, "displayNameKey") {
+				t.Errorf("%s: spec.graphics.displayNameKey must be optional, required = %v", path, g.Required)
+			}
+		}
+	}
+}

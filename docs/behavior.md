@@ -37,9 +37,17 @@ is **not registered** in `main.go` and so is not served at this tag.
 
 Returns a JSON array of `{kind, name?, graphics?, path, extensions?}`
 (`strategies.go:191-197`).
-- `basic` appears **only if at least one `User` CR exists** (`strategies.go:58-64`).
+- `basic` appears **only if at least one `User` CR exists** (`strategies.go:58-64`) **and**
+  chart value `basic.listed` is on (default `true`, `AUTHN_BASIC_LISTED`). With `false` the
+  entry is left out although Users exist, so a tenant child with parent SSO shows only the
+  SSO button while keeping a break-glass `admin` User. `/basic/login` is unchanged and still
+  serves a direct call. Not a security control, like OIDCConfig `spec.listed: false`: it
+  only hides the form.
 - `oidc`/`ldap`/`oauth` produce one entry per CR. Missing `graphics` is filled with a
   default (`key` icon, "Login with <Kind>", white/black, `support.go:12-19`).
+  `graphics.displayNameKey` (optional, on all three CRDs) is passed through unchanged and only
+  when set; the defaults carry none. The portal resolves it from its message catalog for the
+  button text, with `displayName` as the literal fallback; authn doesn't interpret it.
 - `oidc` and `oauth` entries carry `extensions.authCodeURL` / `extensions.redirectURL`
   so the frontend can start the provider redirect (`strategies.go`, `forOIDC` and
   `forOAuth`).

@@ -8,6 +8,10 @@ type Graphics struct {
 	// Text on the login button
 	DisplayName string `json:"displayName"`
 
+	// A key the portal resolves from its message catalog for the button text, so the label can be localized. displayName is the literal fallback. authn doesn't interpret it.
+	// +optional
+	DisplayNameKey string `json:"displayNameKey,omitempty"`
+
 	// Background color of the login button
 	BackgroundColor string `json:"backgroundColor"`
 

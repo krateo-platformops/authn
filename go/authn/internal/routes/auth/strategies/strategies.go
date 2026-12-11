@@ -20,9 +20,15 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-func List(rc *rest.Config) routes.Route {
+// EnvBasicListed is the variable chart value basic.listed renders.
+const EnvBasicListed = "AUTHN_BASIC_LISTED"
+
+// List serves GET /strategies. basicListed false leaves the basic entry out
+// even when Users exist: it only hides the form, /basic/login still serves.
+func List(rc *rest.Config, basicListed bool) routes.Route {
 	return &strategiesRoute{
-		rc: rc,
+		rc:          rc,
+		basicListed: basicListed,
 	}
 }
 
@@ -33,7 +39,8 @@ const (
 var _ routes.Route = (*strategiesRoute)(nil)
 
 type strategiesRoute struct {
-	rc *rest.Config
+	rc          *rest.Config
+	basicListed bool
 }
 
 func (r *strategiesRoute) Name() string {
@@ -56,11 +63,14 @@ func (r *strategiesRoute) Handler() http.HandlerFunc {
 
 		list := []strategy{}
 
-		if tot, err := r.countBasicAuthUsers(); err == nil {
-			if tot > 0 {
-				list = append(list, strategy{
-					Kind: "basic", Path: authbasic.Path,
-				})
+		// Not a security control: unlisted, /basic/login serves as before.
+		if r.basicListed {
+			if tot, err := r.countBasicAuthUsers(); err == nil {
+				if tot > 0 {
+					list = append(list, strategy{
+						Kind: "basic", Path: authbasic.Path,
+					})
+				}
 			}
 		}
 

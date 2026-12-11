@@ -1,13 +1,22 @@
 package strategies
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
+	authbasic "github.com/krateo-platformops/authn/internal/routes/auth/basic"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -43,7 +52,7 @@ func TestOIDCStrategiesAdvertiseStepUp(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	rec := httptest.NewRecorder()
-	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var got []strategy
@@ -109,7 +118,7 @@ func TestUnlistedOIDCConfigIsLeftOutOfStrategies(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	rec := httptest.NewRecorder()
-	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var got []strategy
@@ -170,7 +179,7 @@ func TestOIDCStrategiesAdvertiseEndSessionURLAndClientID(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	rec := httptest.NewRecorder()
-	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var got []strategy
@@ -211,7 +220,7 @@ func TestOIDCStrategiesDiscoveryFailureOnlyOmitsEndSessionURL(t *testing.T) {
 	t.Cleanup(api.Close)
 
 	rec := httptest.NewRecorder()
-	List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 	var got []strategy
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Len(t, got, 1)
@@ -254,10 +263,153 @@ func TestOIDCStrategiesFetchDiscoveryOncePerConfig(t *testing.T) {
 			t.Cleanup(api.Close)
 
 			rec := httptest.NewRecorder()
-			List(&rest.Config{Host: api.URL}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+			List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), `"clientID": "portal"`)
 			assert.EqualValues(t, 1, fetches.Load())
 		})
+	}
+}
+
+type basicGen struct {
+	kubeconfig.Generator
+	calls int
+}
+
+func (g *basicGen) Generate(storage.Strategy, userinfo.Info, ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+	g.calls++
+	return kubeconfig.Issued{Kubeconfig: []byte(`{}`), NotAfter: time.Now().Add(time.Hour)}, nil
+}
+
+// basicAPI serves one basic User "admin" and its password Secret; every other
+// strategy's list is not found.
+func basicAPI(t *testing.T) *httptest.Server {
+	t.Helper()
+	user := `{"apiVersion":"basic.authn.krateo.io/v1alpha1","kind":"User","metadata":{"name":"admin","namespace":"krateo-system"},
+		"spec":{"displayName":"Admin","groups":["admins"],"passwordRef":{"name":"admin-password","namespace":"krateo-system","key":"password"}}}`
+	secret := `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"admin-password","namespace":"krateo-system"},"data":{"password":"` +
+		base64.StdEncoding.EncodeToString([]byte("s3cret")) + `"}}`
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/basic.authn.krateo.io/v1alpha1/namespaces/krateo-system/users":
+			_, _ = w.Write([]byte(`{"apiVersion":"basic.authn.krateo.io/v1alpha1","kind":"UserList","metadata":{},"items":[` + user + `]}`))
+		case "/apis/basic.authn.krateo.io/v1alpha1/namespaces/krateo-system/users/admin":
+			_, _ = w.Write([]byte(user))
+		case "/api/v1/namespaces/krateo-system/secrets/admin-password":
+			_, _ = w.Write([]byte(secret))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(api.Close)
+	return api
+}
+
+func listedKinds(t *testing.T, rc *rest.Config, basicListed bool) []string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	List(rc, basicListed).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got []strategy
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	kinds := []string{}
+	for _, s := range got {
+		kinds = append(kinds, s.Kind)
+	}
+	return kinds
+}
+
+// basic.listed (AUTHN_BASIC_LISTED): true lists basic when a User exists;
+// false omits it even then, and /basic/login still authenticates that User.
+func TestBasicListedHidesTheFormNotTheLogin(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	api := basicAPI(t)
+	rc := &rest.Config{Host: api.URL}
+
+	assert.Equal(t, []string{"basic"}, listedKinds(t, rc, true), "listed by default")
+	assert.Empty(t, listedKinds(t, rc, false), "basic.listed false omits basic although a User exists")
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	gen := &basicGen{}
+	login := authbasic.Login(rc, authbasic.LoginOptions{KubeconfigGenerator: gen, JwtDuration: time.Hour, JwtPrivateKey: key, JwtKeyID: "k"})
+	req := httptest.NewRequest(http.MethodGet, authbasic.Path, nil)
+	req.SetBasicAuth("admin", "s3cret")
+	rec := httptest.NewRecorder()
+	login.Handler().ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 1, gen.calls, "an unlisted basic still signs the User in")
+}
+
+// graphics.displayNameKey is passed through unchanged for oidc, ldap and
+// oauth, and is absent when unset (also when the defaults fill the graphics).
+func TestStrategiesPassDisplayNameKeyThrough(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+
+	const (
+		key  = `{"icon":"fa-key","displayName":"Sign in","displayNameKey":"login.sso","backgroundColor":"#fff","textColor":"#000"}`
+		none = `{"icon":"fa-key","displayName":"Sign in","backgroundColor":"#fff","textColor":"#000"}`
+	)
+	obj := func(group, kind, name, spec string) string {
+		return `{"apiVersion":"` + group + `/v1alpha1","kind":"` + kind + `","metadata":{"name":"` + name + `","namespace":"krateo-system"},"spec":` + spec + `}`
+	}
+	withGraphics := func(spec, graphics string) string {
+		if graphics != "" {
+			spec += `,"graphics":` + graphics
+		}
+		return spec + `}`
+	}
+	oidc := func(name, graphics string) string {
+		return obj("oidc.authn.krateo.io", "OIDCConfig", name, withGraphics(
+			`{"issuer":"https://idp.example","authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token","redirectURI":"https://portal.example/auth","clientID":"portal"`, graphics))
+	}
+	ldap := func(name, graphics string) string {
+		return obj("ldap.authn.krateo.io", "LDAPConfig", name, withGraphics(
+			`{"dialURL":"ldap://ldap.example","baseDN":"dc=example"`, graphics))
+	}
+	oauth := func(name, graphics string) string {
+		return obj("oauth.authn.krateo.io", "OAuthConfig", name, withGraphics(
+			`{"clientID":"portal","authURL":"https://idp.example/auth","tokenURL":"https://idp.example/token","redirectURL":"https://portal.example/auth"`, graphics))
+	}
+	list := func(kind, group string, items ...string) string {
+		return `{"kind":"` + kind + `List","apiVersion":"` + group + `/v1alpha1","metadata":{},"items":[` + strings.Join(items, ",") + `]}`
+	}
+	lists := map[string]string{
+		"/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs":   list("OIDCConfig", "oidc.authn.krateo.io", oidc("catalog-label", key), oidc("literal-only", none), oidc("defaults", "")),
+		"/apis/ldap.authn.krateo.io/v1alpha1/namespaces/krateo-system/ldapconfigs":   list("LDAPConfig", "ldap.authn.krateo.io", ldap("catalog-label", key), ldap("literal-only", none)),
+		"/apis/oauth.authn.krateo.io/v1alpha1/namespaces/krateo-system/oauthconfigs": list("OAuthConfig", "oauth.authn.krateo.io", oauth("catalog-label", key), oauth("literal-only", none)),
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := lists[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(api.Close)
+
+	rec := httptest.NewRecorder()
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var got []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	seen := map[string]bool{}
+	for _, s := range got {
+		id := s["kind"].(string) + "/" + s["name"].(string)
+		seen[id] = true
+		g := s["graphics"].(map[string]any)
+		if s["name"] == "catalog-label" {
+			assert.Equal(t, "login.sso", g["displayNameKey"], id)
+			assert.Equal(t, "Sign in", g["displayName"], id+": the literal fallback is kept")
+		} else {
+			assert.NotContains(t, g, "displayNameKey", id)
+		}
+	}
+	for _, id := range []string{"oidc/catalog-label", "oidc/literal-only", "oidc/defaults", "ldap/catalog-label", "ldap/literal-only", "oauth/catalog-label", "oauth/literal-only"} {
+		assert.True(t, seen[id], "%s is listed", id)
 	}
 }

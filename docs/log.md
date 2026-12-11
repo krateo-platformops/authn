@@ -14,6 +14,21 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-11 — `basic.listed` hides the basic form, and `graphics.displayNameKey`
+
+The project owner decided: a tenant child with parent SSO shows only the SSO button on its
+login page. Children keep a break-glass basic `admin` User, so `GET /strategies` listing
+`basic` whenever a `User` exists put a form on the page nobody should use. New chart value
+`basic.listed` (boolean, default `true`, rendered as `AUTHN_BASIC_LISTED`): `false` leaves
+`basic` out of `/strategies` even when Users exist. `/basic/login` is unchanged. Not a
+security control, like OIDCConfig `spec.listed: false`. The ConfigMap key is new, so
+upgrading rolls the pod once.
+
+Also: `graphics.displayNameKey` (optional string) on OIDCConfig, LDAPConfig and OAuthConfig,
+a key the portal resolves from its message catalog so the button text can be localized;
+`displayName` stays the literal fallback and authn doesn't interpret the key. `/strategies`
+passes it through unchanged, only when set.
+
 ## 2026-12-10 — A person's expired credential is stripped, never deleted
 
 Diego decided: once a person's session Secret holds an expired certificate, authn removes
