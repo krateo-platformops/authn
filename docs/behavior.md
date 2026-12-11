@@ -45,6 +45,9 @@ Returns a JSON array of `{kind, name?, graphics?, path, extensions?}`
   only hides the form.
 - `oidc`/`ldap`/`oauth` produce one entry per CR. Missing `graphics` is filled with a
   default (`key` icon, "Login with <Kind>", white/black, `support.go:12-19`).
+  `graphics.displayNameKey` (optional, on all three CRDs) is passed through unchanged and only
+  when set; the defaults carry none. The portal resolves it from its message catalog for the
+  button text, with `displayName` as the literal fallback; authn doesn't interpret it.
 - `oidc` and `oauth` entries carry `extensions.authCodeURL` / `extensions.redirectURL`
   so the frontend can start the provider redirect (`strategies.go`, `forOIDC` and
   `forOAuth`).

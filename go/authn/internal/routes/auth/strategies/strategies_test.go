@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -339,4 +340,76 @@ func TestBasicListedHidesTheFormNotTheLogin(t *testing.T) {
 	login.Handler().ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, 1, gen.calls, "an unlisted basic still signs the User in")
+}
+
+// graphics.displayNameKey is passed through unchanged for oidc, ldap and
+// oauth, and is absent when unset (also when the defaults fill the graphics).
+func TestStrategiesPassDisplayNameKeyThrough(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+
+	const (
+		key  = `{"icon":"fa-key","displayName":"Sign in","displayNameKey":"login.sso","backgroundColor":"#fff","textColor":"#000"}`
+		none = `{"icon":"fa-key","displayName":"Sign in","backgroundColor":"#fff","textColor":"#000"}`
+	)
+	obj := func(group, kind, name, spec string) string {
+		return `{"apiVersion":"` + group + `/v1alpha1","kind":"` + kind + `","metadata":{"name":"` + name + `","namespace":"krateo-system"},"spec":` + spec + `}`
+	}
+	withGraphics := func(spec, graphics string) string {
+		if graphics != "" {
+			spec += `,"graphics":` + graphics
+		}
+		return spec + `}`
+	}
+	oidc := func(name, graphics string) string {
+		return obj("oidc.authn.krateo.io", "OIDCConfig", name, withGraphics(
+			`{"issuer":"https://idp.example","authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token","redirectURI":"https://portal.example/auth","clientID":"portal"`, graphics))
+	}
+	ldap := func(name, graphics string) string {
+		return obj("ldap.authn.krateo.io", "LDAPConfig", name, withGraphics(
+			`{"dialURL":"ldap://ldap.example","baseDN":"dc=example"`, graphics))
+	}
+	oauth := func(name, graphics string) string {
+		return obj("oauth.authn.krateo.io", "OAuthConfig", name, withGraphics(
+			`{"clientID":"portal","authURL":"https://idp.example/auth","tokenURL":"https://idp.example/token","redirectURL":"https://portal.example/auth"`, graphics))
+	}
+	list := func(kind, group string, items ...string) string {
+		return `{"kind":"` + kind + `List","apiVersion":"` + group + `/v1alpha1","metadata":{},"items":[` + strings.Join(items, ",") + `]}`
+	}
+	lists := map[string]string{
+		"/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs":   list("OIDCConfig", "oidc.authn.krateo.io", oidc("catalog-label", key), oidc("literal-only", none), oidc("defaults", "")),
+		"/apis/ldap.authn.krateo.io/v1alpha1/namespaces/krateo-system/ldapconfigs":   list("LDAPConfig", "ldap.authn.krateo.io", ldap("catalog-label", key), ldap("literal-only", none)),
+		"/apis/oauth.authn.krateo.io/v1alpha1/namespaces/krateo-system/oauthconfigs": list("OAuthConfig", "oauth.authn.krateo.io", oauth("catalog-label", key), oauth("literal-only", none)),
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := lists[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(api.Close)
+
+	rec := httptest.NewRecorder()
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var got []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	seen := map[string]bool{}
+	for _, s := range got {
+		id := s["kind"].(string) + "/" + s["name"].(string)
+		seen[id] = true
+		g := s["graphics"].(map[string]any)
+		if s["name"] == "catalog-label" {
+			assert.Equal(t, "login.sso", g["displayNameKey"], id)
+			assert.Equal(t, "Sign in", g["displayName"], id+": the literal fallback is kept")
+		} else {
+			assert.NotContains(t, g, "displayNameKey", id)
+		}
+	}
+	for _, id := range []string{"oidc/catalog-label", "oidc/literal-only", "oidc/defaults", "ldap/catalog-label", "ldap/literal-only", "oauth/catalog-label", "oauth/literal-only"} {
+		assert.True(t, seen[id], "%s is listed", id)
+	}
 }
