@@ -241,7 +241,9 @@ func (r *loginRoute) validate(config string, user userInfo) userinfo.Info {
 	uid, _ := shortid.Generate()
 	nfo := userinfo.NewDefaultUser(kubeutil.MakeDNS1123Compatible(user.preferredUsername), uid, user.groups, exts)
 	nfo.Subject = userinfo.Subject{Issuer: config, ID: user.subject}
-	return nfo
+	// A person's sign-in: authn marks it (userinfo.HumanGroup), after the
+	// RESTAction's groups were stripped of it.
+	return userinfo.NewHumanUser(nfo)
 }
 
 // classifyExchange gives a failed code exchange its cause: the token

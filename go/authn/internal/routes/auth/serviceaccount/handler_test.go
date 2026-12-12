@@ -34,6 +34,7 @@ type fakeGenerator struct {
 	owners     []*metav1.OwnerReference
 	principals []string
 	subjects   []userinfo.Subject
+	groups     [][]string
 	err        error
 	// written is the write Generate reports with err.
 	written storage.Written
@@ -45,6 +46,7 @@ func (g *fakeGenerator) Generate(strategy storage.Strategy, user userinfo.Info, 
 	g.principals = append(g.principals, kubeconfig.NewIssueOptions(opts...).Principal)
 	g.calls = append(g.calls, user.GetUserName())
 	g.subjects = append(g.subjects, user.GetSubject())
+	g.groups = append(g.groups, user.GetGroups())
 	if g.err != nil {
 		return kubeconfig.Issued{Secret: g.written}, g.err
 	}

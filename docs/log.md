@@ -14,6 +14,31 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-12 — `krateo:principal:human` marks every person's sign-in credential
+
+Cluster admission policies gate dangerous actions behind step-up (`krateo:loa:2`) and need
+a positive way to tell a person's credential from a service's. authn now adds the reserved
+group `krateo:principal:human` (`userinfo.HumanGroup`) to every credential issued for a
+person's interactive sign-in: the session credential of the basic, ldap, oauth and oidc
+strategies (the certificate's `O=` and the JWT's `groups`, identical, and so the
+`authn.krateo.io/groups` annotation) and the step-up credential (`<user>-clientconfig-stepup`,
+which carries both the marker and `krateo:loa:2`). A policy matches it with
+`request.userInfo.groups.exists(g, g == 'krateo:principal:human')`.
+
+Because the match is positive, the marker is unforgeable and never on a service. It is
+hard-coded, not configurable, and authn-only for every strategy: every `userinfo`
+constructor drops it, as it drops `krateo:loa:`, from an IdP claim, an LDAP group, a
+RESTAction's answer, a basic User's `spec.groups`, a ServiceAccount mapping's
+`spec.groups` and the groups of a delegated request's subject token; only
+`userinfo.NewHumanUser` and `NewStepUpUser`, called by the four person strategies, add it.
+A serviceaccount login never carries it. `/delegate` strips it, with `krateo:loa:`, from a
+person's token: a delegated token and its delegated credential carry neither, and the
+delegation of an ordinary person works as before. The generator refuses loudly a
+serviceaccount, self or delegated identity that still carries it.
+
+**Upgrade note:** credentials issued before this version lack the marker until the person
+signs in again, so a policy matching the marker does not gate them until they expire.
+
 ## 2026-12-11 — `basic.listed` hides the basic form, and `graphics.displayNameKey`
 
 The project owner decided: a tenant child with parent SSO shows only the SSO button on its

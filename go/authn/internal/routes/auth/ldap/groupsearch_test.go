@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -168,11 +169,8 @@ func TestGroupSearch(t *testing.T) {
 			require.NotNil(t, gen.info)
 			assert.Equal(t, "corp", gen.info.GetSubject().Issuer, "an LDAP identity is issued by its LDAPConfig")
 			assert.Equal(t, srvLDAP.user(), gen.info.GetSubject().ID, "and named by its entry's DN")
-			if tc.want == nil {
-				assert.Empty(t, gen.info.GetGroups())
-			} else {
-				assert.Equal(t, tc.want, gen.info.GetGroups())
-			}
+			// The directory's groups, then authn's marker of a person's sign-in.
+			assert.Equal(t, append(append([]string{}, tc.want...), userinfo.HumanGroup), gen.info.GetGroups())
 		})
 	}
 }

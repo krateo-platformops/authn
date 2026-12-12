@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,7 +43,7 @@ func TestNullClaimsAreOmitted(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, gen.sessions, 1)
 	assert.Equal(t, "alice", gen.sessions[0].GetUserName())
-	assert.Empty(t, gen.sessions[0].GetGroups())
+	assert.Equal(t, []string{userinfo.HumanGroup}, gen.sessions[0].GetGroups(), "no groups from the IdP; only authn's marker")
 }
 
 // A session says which login issued it, in /strategies' terms, so a client can
