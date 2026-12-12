@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/helpers/restaction"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	xcontext "github.com/krateo-platformops/plumbing/context"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,7 +54,7 @@ func TestRESTActionCompletesTheIdentity(t *testing.T) {
 		rec, gen, calls := run(t, http.StatusOK, `{"status":{"groups":["ops"],"name":"Alice A.","department":"R&D","costCenter":42}}`)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.Len(t, gen.sessions, 1)
-		assert.Equal(t, []string{"ops"}, gen.sessions[0].GetGroups())
+		assert.Equal(t, []string{"ops", userinfo.HumanGroup}, gen.sessions[0].GetGroups())
 		assert.Equal(t, "Alice A.", gen.sessions[0].GetExtensions().Get("name"))
 		require.Len(t, calls, 1, "one call to snowplow, no fallback")
 		assert.Equal(t, call{http.MethodPost, "/call/read", "at"}, calls[0], "the user's access token, in the body")

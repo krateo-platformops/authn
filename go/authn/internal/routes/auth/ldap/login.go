@@ -13,6 +13,7 @@ import (
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/krateo-platformops/plumbing/jwtutil"
@@ -131,6 +132,8 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			return
 		}
 
+		// A person's sign-in: authn marks it (userinfo.HumanGroup).
+		nfo = userinfo.NewHumanUser(nfo)
 		issued, err := r.gen.Generate(storage.StrategyLDAP, nfo, kubeconfig.Logger(log))
 		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyLDAP), nfo, jwtutil.PrincipalHuman, issued, err)
 		if err != nil {

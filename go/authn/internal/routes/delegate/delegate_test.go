@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/stretchr/testify/assert"
@@ -124,7 +125,7 @@ func token(t *testing.T, key *rsa.PrivateKey, kid string, ttl time.Duration, act
 func tokenAs(t *testing.T, key *rsa.PrivateKey, kid string, ttl time.Duration, act *jwtutil.Actor, p jwtutil.Principal) string {
 	t.Helper()
 	tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
-		Username: "alice", Groups: []string{"devs", "krateo:loa:2"}, Duration: ttl,
+		Username: "alice", Groups: []string{"devs", userinfo.HumanGroup, "krateo:loa:2"}, Duration: ttl,
 		KeyID: kid, PrivateKey: key, Act: act, Principal: p,
 	})
 	require.NoError(t, err)
@@ -205,6 +206,39 @@ func TestDelegationIssuesActorToken(t *testing.T) {
 		"a mapping that declares no principal acts as a service")
 	assert.Equal(t, []string{"kagent", "alice"}, nfo.DelegationChain())
 	assert.Equal(t, jwtutil.PrincipalHuman, nfo.Principal, "the subject keeps its own kind")
+}
+
+// A person's token carries krateo:principal:human (and, after a step-up,
+// krateo:loa:2). Delegation of an ordinary person still works: both are
+// stripped, so neither the delegated certificate's groups (what the generator
+// is asked to mint) nor the delegated token's carry either.
+func TestDelegationStripsThePersonsMarkers(t *testing.T) {
+	k := newKeys(t)
+	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
+	gen := &fakeGenerator{}
+	h := Route(rc, Options{PrivateKey: k.current, KeyID: "current", Lookup: everyoneSignedIn{}, Generator: gen}).Handler()
+
+	// The person's token, as a sign-in issues it: the marker, and no step-up.
+	signIn, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
+		Username: "alice", Groups: []string{"devs", userinfo.HumanGroup}, Duration: time.Hour,
+		KeyID: "current", PrivateKey: k.current, Principal: jwtutil.PrincipalHuman,
+	})
+	require.NoError(t, err)
+
+	for name, subject := range map[string]string{
+		"a sign-in token":        signIn,
+		"a step-up token (both)": token(t, k.current, "current", time.Hour, nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := len(gen.calls)
+			rec := exchange(h, "projected-sa-token", form(subject))
+			_, nfo := issued(t, k, rec)
+
+			assert.Equal(t, []string{"devs"}, nfo.Groups, "the delegated token's groups")
+			require.Len(t, gen.calls, before+1)
+			assert.Equal(t, []string{"devs"}, gen.calls[before].groups, "the delegated certificate's groups")
+		})
+	}
 }
 
 // The actor's link carries the kind its mapping declares; the subject's

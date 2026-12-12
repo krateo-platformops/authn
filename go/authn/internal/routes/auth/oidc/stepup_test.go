@@ -257,7 +257,7 @@ func TestStepUpGrantsAShortLivedCredential(t *testing.T) {
 	assert.Empty(t, gen.sessions, "the session credential is never minted by a step-up")
 	require.Len(t, gen.stepUps, 1)
 	assert.Equal(t, "alice", gen.stepUps[0].GetUserName())
-	assert.Equal(t, []string{"devs", "krateo:loa:2"}, gen.stepUps[0].GetGroups(), "the IdP's copy is dropped, authn's grant added")
+	assert.Equal(t, []string{"devs", userinfo.HumanGroup, "krateo:loa:2"}, gen.stepUps[0].GetGroups(), "the IdP's copy is dropped, authn's grant added")
 	assert.Equal(t, []time.Duration{20 * time.Minute}, gen.ttls)
 
 	var out map[string]json.RawMessage
@@ -270,7 +270,7 @@ func TestStepUpGrantsAShortLivedCredential(t *testing.T) {
 	claims := jwt.MapClaims{}
 	_, _, err := jwt.NewParser().ParseUnverified(tok, claims)
 	require.NoError(t, err)
-	assert.Equal(t, []any{"devs", "krateo:loa:2"}, claims["groups"], "snowplow keys on the group in the token")
+	assert.Equal(t, []any{"devs", userinfo.HumanGroup, "krateo:loa:2"}, claims["groups"], "snowplow keys on the group in the token")
 	exp, err := claims.GetExpirationTime()
 	require.NoError(t, err)
 	assert.WithinDuration(t, gen.notAfter, exp.Time, 5*time.Second, "the token ends with the step-up certificate")

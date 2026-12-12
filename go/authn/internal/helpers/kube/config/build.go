@@ -311,7 +311,7 @@ func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo useri
 	target := g.secretFor(userInfo, false)
 	o := NewIssueOptions(opts...)
 	log := o.logger(g.log)
-	if err := g.checkGroups(userInfo, false, log); err != nil {
+	if err := g.checkGroups(strategy, userInfo, groupsSession, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := refuseGroups(strategy, userInfo); err != nil {
@@ -376,7 +376,7 @@ func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo
 	target := g.secretFor(userInfo, true)
 	o := NewIssueOptions(opts...)
 	log := o.logger(g.log)
-	if err := g.checkGroups(userInfo, true, log); err != nil {
+	if err := g.checkGroups(strategy, userInfo, groupsStepUp, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := refuseGroups(strategy, userInfo); err != nil {
@@ -416,7 +416,7 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 		return Issued{Secret: g.wouldWrite(target)}, status.Failed(status.CauseIssuanceFailed,
 			fmt.Errorf("a delegated credential can't carry a %s group", userinfo.ReservedGroupPrefix))
 	}
-	if err := g.checkGroups(userInfo, false, log); err != nil {
+	if err := g.checkGroups(strategy, userInfo, groupsDelegated, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal}, claim, log)
@@ -529,7 +529,8 @@ func (g *kubeconfigGenerator) orWouldWrite(written storage.Written, name string,
 // session credential may carry none, and a step-up credential must carry one.
 // A session identity that still has one was built without userinfo's guard,
 // and must fail loudly rather than be granted.
-func (g *kubeconfigGenerator) checkGroups(userInfo userinfo.Info, stepUp bool, log zerolog.Logger) error {
+func (g *kubeconfigGenerator) checkGroups(strategy storage.Strategy, userInfo userinfo.Info, kind groupsKind, log zerolog.Logger) error {
+	stepUp := kind == groupsStepUp
 	// An identity whose groups cannot be recorded faithfully on its Secret
 	// must not be issued at all.
 	if err := storage.ValidateGroups(userInfo.GetGroups()); err != nil {
@@ -543,8 +544,12 @@ func (g *kubeconfigGenerator) checkGroups(userInfo userinfo.Info, stepUp bool, l
 			Msg("dropped reserved groups asserted by the identity source")
 	}
 
-	reserved := 0
+	reserved, human := 0, 0
 	for _, grp := range userInfo.GetGroups() {
+		if grp == userinfo.HumanGroup {
+			human++
+			continue
+		}
 		if !userinfo.IsReserved(grp) {
 			continue
 		}
@@ -556,7 +561,32 @@ func (g *kubeconfigGenerator) checkGroups(userInfo userinfo.Info, stepUp bool, l
 	if stepUp && reserved == 0 {
 		return fmt.Errorf("a step-up credential must carry a %s group", userinfo.ReservedGroupPrefix)
 	}
+	// The human marker is a person's sign-in's, positively matched by
+	// admission policies: no credential of a service or a delegation may carry
+	// it. (The four person strategies add it, through userinfo.NewHumanUser.)
+	person := isPersonStrategy(strategy) && kind != groupsDelegated
+	if human > 0 && !person {
+		return fmt.Errorf("a group %s marks a person's sign-in and cannot be issued to a service or delegated credential", userinfo.HumanGroup)
+	}
 	return nil
+}
+
+// groupsKind is the kind of credential checkGroups checks the groups of.
+type groupsKind int
+
+const (
+	groupsSession groupsKind = iota
+	groupsStepUp
+	groupsDelegated
+)
+
+// isPersonStrategy reports whether strategy signs a person in interactively.
+func isPersonStrategy(strategy storage.Strategy) bool {
+	switch strategy {
+	case storage.StrategyBasic, storage.StrategyLDAP, storage.StrategyOAuth, storage.StrategyOIDC:
+		return true
+	}
+	return false
 }
 
 // issue mints a certificate for userInfo valid for duration and stores it as

@@ -194,12 +194,14 @@ echo "a: user=$(jq -c .user "$W/r-a.json") groups=$(jq -c .groups "$W/r-a.json")
 [[ "$(jq -r .user.username "$W/r-a.json")" == "$TEST_USER" ]] && pass "a: user is $TEST_USER" || fail "a: user $(jq -c .user "$W/r-a.json")"
 jq -e 'has("data")' "$W/r-a.json" >/dev/null && pass "a: response has the kubeconfig (data)" || fail "a: no data in the login response"
 jq -e '.groups | index("krateo:loa:2") | not' <<<"$P" >/dev/null && pass "a: session JWT has no krateo:loa:2" || fail "a: session JWT groups $(jq -c .groups <<<"$P")"
+jq -e '.groups | index("krateo:principal:human")' <<<"$P" >/dev/null && pass "a: session JWT has krateo:principal:human" || fail "a: session JWT groups $(jq -c .groups <<<"$P")"
 if (( KUBECTL_CHECKS )); then
   RV0=$(secret_rv "$SESSION_SECRET")
   [[ -n "$RV0" ]] && pass "a: Secret $SESSION_SECRET exists" || fail "a: no Secret $SESSION_SECRET"
   SUBJ=$(secret_cert "$SESSION_SECRET" | openssl x509 -noout -subject -nameopt RFC2253)
   echo "a: session cert $SUBJ"
   [[ "$SUBJ" != *krateo:loa:2* ]] && pass "a: session cert has no krateo:loa:2" || fail "a: session cert $SUBJ"
+  [[ "$SUBJ" == *O=krateo:principal:human* ]] && pass "a: session cert has O=krateo:principal:human" || fail "a: session cert $SUBJ"
 fi
 fi
 
@@ -232,6 +234,7 @@ KEYS=$(jq -c keys "$W/r-b.json")
 TOKEN=$(jq -r '.accessToken // empty' "$W/r-b.json"); P=$(jwt "$TOKEN")
 echo "b: jwt $(jq -c '{sub,groups,iat,exp}' <<<"$P" 2>/dev/null) header $(b64url "$(cut -d. -f1 <<<"$TOKEN")" | jq -c . 2>/dev/null)"
 jq -e '.groups | index("krateo:loa:2")' <<<"$P" >/dev/null && pass "b: JWT groups include krateo:loa:2" || fail "b: JWT groups $(jq -c .groups <<<"$P" 2>/dev/null)"
+jq -e '.groups | index("krateo:principal:human")' <<<"$P" >/dev/null && pass "b: JWT groups include krateo:principal:human" || fail "b: JWT groups $(jq -c .groups <<<"$P" 2>/dev/null)"
 jq -e '.groups | index("krateo:loa:2")' "$W/r-b.json" >/dev/null && pass "b: response groups include krateo:loa:2" || fail "b: response groups $(jq -c .groups "$W/r-b.json")"
 [[ "$(b64url "$(cut -d. -f1 <<<"$TOKEN")" | jq -r .alg 2>/dev/null)" == RS256 ]] && pass "b: JWT is RS256" || fail "b: JWT alg"
 EXP=$(jq -r .exp <<<"$P" 2>/dev/null); IAT=$(jq -r .iat <<<"$P" 2>/dev/null)
@@ -240,6 +243,7 @@ if (( KUBECTL_CHECKS )); then
   SUBJ=$(secret_cert "$STEPUP_SECRET" | openssl x509 -noout -subject -nameopt RFC2253)
   echo "b: step-up cert $SUBJ"
   [[ "$SUBJ" == *O=krateo:loa:2* ]] && pass "b: Secret $STEPUP_SECRET cert has O=krateo:loa:2" || fail "b: $STEPUP_SECRET cert $SUBJ"
+  [[ "$SUBJ" == *O=krateo:principal:human* ]] && pass "b: Secret $STEPUP_SECRET cert has O=krateo:principal:human" || fail "b: $STEPUP_SECRET cert $SUBJ"
   # exp <= notAfter, compared as dates: authn caps exp at notAfter, so they are
   # often equal, and an "openssl -checkend <exp-now>" races the kubectl call.
   NA=$(not_after "$STEPUP_SECRET")

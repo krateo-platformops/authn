@@ -487,7 +487,10 @@ func (r *route) verifySubject(actor *sav1alpha1.ServiceAccount, token string) (j
 }
 
 // withoutReserved drops reserved groups: a krateo:loa: step-up group proves a
-// fresh, stronger sign-in by the person, which an actor didn't make.
+// fresh, stronger sign-in by the person, which an actor didn't make, and
+// userinfo.HumanGroup marks the person's own interactive sign-in, which a
+// delegated credential is not. A person's token carries both, so they are
+// stripped here, never refused: a delegated credential has neither.
 func withoutReserved(groups []string) []string {
 	kept := []string{}
 	for _, g := range groups {

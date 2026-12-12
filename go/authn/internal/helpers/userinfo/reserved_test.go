@@ -45,7 +45,7 @@ func TestNewStepUpUser(t *testing.T) {
 	assert.Equal(t, "alice", up.GetUserName())
 	assert.Equal(t, "1", up.GetID())
 	assert.Equal(t, "Alice", up.GetExtensions().Get("name"))
-	assert.Equal(t, []string{"devs", "krateo:loa:2"}, up.GetGroups(), "the asserted copy was dropped; only the granted one is present")
+	assert.Equal(t, []string{"devs", HumanGroup, "krateo:loa:2"}, up.GetGroups(), "the asserted copy was dropped; only the granted one is present")
 	assert.Equal(t, []string{"devs"}, base.GetGroups(), "base untouched")
 	assert.Equal(t, "krateo:loa:2", StepUpGroup(2))
 }

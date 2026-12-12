@@ -258,8 +258,8 @@ branches they drive, not every line authn can log.
   - `auth_time` is within `maxAge`.
 
   `acr` and `auth_time` come only from the validated ID token; the RESTAction can't set
-  them. The identity gains `krateo:loa:2` (`userinfo.NewStepUpUser`, the only way to
-  get a reserved group), and `GenerateStepUp` stores it as
+  them. The identity gains `krateo:loa:2` and `krateo:principal:human`
+  (`userinfo.NewStepUpUser`, with `NewHumanUser` the only ways to get a reserved group), and `GenerateStepUp` stores it as
   `<user>-clientconfig-stepup` with `ttl`. The JWT carries the same groups and ends
   with the certificate. The user's `<user>-clientconfig` is never written, so their
   normal session is unchanged. Expired step-up Secrets are deleted by the leader-only
@@ -575,7 +575,7 @@ from ([#42](https://github.com/krateo-platformops/authn/issues/42),
 | Annotation | Value |
 |---|---|
 | `authn.krateo.io/strategy` | `basic`, `ldap`, `oauth`, `oidc`, `serviceaccount`; `self` for authn's own identity (`authn-clientconfig`); `unknown` only from the backfill below |
-| `authn.krateo.io/groups` | the certificate's `O=` groups, **newline-separated**, in order; empty for none |
+| `authn.krateo.io/groups` | the certificate's `O=` groups, **newline-separated**, in order; empty for none. A person's credential records `krateo:principal:human` too (see [the human marker](#the-human-marker)); one issued before the marker existed lacks it |
 | `authn.krateo.io/claim` | the identity the username was issued to, as a JSON array `[strategy, issuer, id]` (see [the name guard](#the-name-guard)); since 0.41.0 |
 
 - **Why newlines:** group names can contain commas (OIDC passes IdP names verbatim).
@@ -1038,7 +1038,34 @@ oidc) also may not assert a `krateo:` group: `403 PlatformGroupNotAllowed`, befo
 anything is minted, and a `denied` audit record. Those groups (`krateo:services`,
 `krateo:cdc:*`) carry platform rights, and only identities an administrator
 provisions (basic Users, ServiceAccount mappings) may carry them. authn's own
-step-up group, `krateo:loa:2`, is authn's and doesn't count.
+step-up group, `krateo:loa:2`, and the human marker below are authn's and don't count.
+
+### The human marker
+`krateo:principal:human` (`userinfo.HumanGroup`) tells admission policies that a credential
+was issued for a person's interactive sign-in, so a ValidatingAdmissionPolicy can require
+`krateo:loa:2` of it:
+`request.userInfo.groups.exists(g, g == 'krateo:principal:human')`. The match is positive,
+so the marker is present on every person's credential and nothing else can carry it:
+
+- **Added** by `userinfo.NewHumanUser` to the session credential of every basic, ldap,
+  oauth and oidc sign-in (the certificate's `O=`, the JWT's `groups` and the
+  `authn.krateo.io/groups` annotation are the same list), and by `NewStepUpUser` to the
+  step-up credential, which carries it with `krateo:loa:2`.
+- **Never added** to a serviceaccount login, to a delegated token or its delegated
+  credential, or to anything an administrator provisions.
+- **Stripped from every source,** like `krateo:loa:`: every `userinfo` constructor drops
+  it (an IdP groups claim, an LDAP group, a RESTAction's answer, a basic User's
+  `spec.groups`, a ServiceAccount mapping's `spec.groups`). A source's assertion is
+  warned about as a dropped reserved group, never issued; the sign-in goes on without it.
+  Basic and serviceaccount identities may still carry other `krateo:` groups.
+- **Delegation strips it.** A person's token carries it, so `/delegate` removes it, and
+  `krateo:loa:`, from the groups it derives (`withoutReserved`): the delegated token and
+  credential carry neither, and the exchange of an ordinary person works as before.
+- **Refused loudly** if it still reaches the generator on a serviceaccount, self or
+  delegated identity (`checkGroups`), the way a session credential carrying `krateo:loa:`
+  is.
+- Hard-coded, not configurable. Credentials issued before this version lack it until the
+  person signs in again, so a policy matching it does not gate them until they expire.
 
 ### Kubernetes system identities
 No strategy, in either naming mode, is issued a Kubernetes system identity, in a JWT or a

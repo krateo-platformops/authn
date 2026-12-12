@@ -2,6 +2,7 @@ package userinfo
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -12,17 +13,30 @@ import (
 // mapping, so every Info built here drops it.
 const ReservedGroupPrefix = "krateo:loa:"
 
-// StepUpGroup is the reserved group recording a step-up login at level, e.g.
-// krateo:loa:2.
-func StepUpGroup(level int) string {
-	return fmt.Sprintf("%s%d", ReservedGroupPrefix, level)
-}
+// HumanGroup marks a credential issued for a person's interactive sign-in.
+// Cluster admission policies match it positively (for example to require
+// krateo:loa:2 for dangerous actions), so the contract is strict:
+//   - authn adds it to every credential issued for a sign-in through the basic,
+//     ldap, oauth and oidc strategies, and to their step-up credentials, and
+//     only through NewHumanUser and NewStepUpUser;
+//   - authn never adds it to a serviceaccount login, to a delegated token or
+//     credential, or to anything an administrator provisions;
+//   - no identity source can assert it: it is dropped, like ReservedGroupPrefix
+//     groups, from an IdP groups claim, an LDAP group, a RESTAction, a basic
+//     User's spec.groups, a ServiceAccount mapping's spec.groups, and from the
+//     groups a delegated request derives from a person's token.
+//
+// It is hard-coded and not configurable.
+const HumanGroup = "krateo:principal:human"
 
-// NewStepUpUser returns a copy of base that also carries StepUpGroup(level).
-// It is the only way an Info gets a reserved group. Call it only after the
-// login has proven that assurance level.
-func NewStepUpUser(base Info, level int) *DefaultUser {
-	groups := append(append([]string{}, base.GetGroups()...), StepUpGroup(level))
+// NewHumanUser returns a copy of base that also carries HumanGroup. It is
+// the one way a session credential gets the marker: call it only for a
+// person's sign-in through basic, ldap, oauth or oidc.
+func NewHumanUser(base Info) *DefaultUser {
+	groups := append([]string{}, base.GetGroups()...)
+	if !slices.Contains(groups, HumanGroup) {
+		groups = append(groups, HumanGroup)
+	}
 	return &DefaultUser{
 		Name:       base.GetUserName(),
 		ID:         base.GetID(),
@@ -31,6 +45,22 @@ func NewStepUpUser(base Info, level int) *DefaultUser {
 		Subject:    base.GetSubject(),
 		dropped:    base.DroppedGroups(),
 	}
+}
+
+// StepUpGroup is the reserved group recording a step-up login at level, e.g.
+// krateo:loa:2.
+func StepUpGroup(level int) string {
+	return fmt.Sprintf("%s%d", ReservedGroupPrefix, level)
+}
+
+// NewStepUpUser returns a copy of base that also carries StepUpGroup(level)
+// and HumanGroup: a step-up is a person's. With NewHumanUser it is the only way
+// an Info gets a reserved group. Call it only after the
+// login has proven that assurance level.
+func NewStepUpUser(base Info, level int) *DefaultUser {
+	up := NewHumanUser(base)
+	up.Groups = append(up.Groups, StepUpGroup(level))
+	return up
 }
 
 // Subject names the identity an identity source authenticated, stably across
@@ -52,7 +82,7 @@ func (s Subject) IsZero() bool { return s.Issuer == "" && s.ID == "" }
 
 // IsReserved reports whether group is one only authn may grant.
 func IsReserved(group string) bool {
-	return strings.HasPrefix(group, ReservedGroupPrefix)
+	return strings.HasPrefix(group, ReservedGroupPrefix) || group == HumanGroup
 }
 
 // withoutReserved splits groups into those an identity source may assert and
