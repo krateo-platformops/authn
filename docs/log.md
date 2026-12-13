@@ -212,7 +212,7 @@ namespace's `default` ServiceAccount. That was a template `fail` and a values co
 of the values schema (installer's `componentValues.authn`) couldn't see the rule. installer found it
 diffing 0.52.0 → 0.55.0. The schema now states it (`if create is false then name is required,
 non-empty`). helm refuses at validation, and the template `fail` still guards a render that skips the
-schema. Clusters that set no `serviceAccount` override (057 among them) are unaffected.
+schema. Clusters that set no `serviceAccount` override (a test installation among them) are unaffected.
 
 ## 2026-11-21 — each delegated token is issued with its own credential
 
@@ -252,7 +252,7 @@ certificate for the host in `spec.dialURL`, against the system roots or a new op
 `spec.tlsCA` (a Secret key with the server's CA). Diego's decision: verify by default, no
 option to skip. **Upgrade note:** an LDAPConfig whose server uses a private CA, or a
 certificate for another host, fails sign-in (`500 LDAPUnavailable`) until `spec.tlsCA` is
-set or the dialURL matches the certificate. Neither demo nor 057 had an LDAPConfig when it
+set or the dialURL matches the certificate. Neither a demo nor a test installation had an LDAPConfig when it
 shipped.
 
 ## 2026-11-14 — a refused ServiceAccount sign-in says whose it was too
@@ -273,7 +273,7 @@ trust-manager Bundle for callers) makes authn serve `POST /usernames/check` over
 a cert-manager certificate for `<release>-internal.<namespace>.svc`. In-cluster callers' projected
 ServiceAccount tokens no longer cross the pod network in the clear. Rotation needs no restart:
 the next handshake after the kubelet swaps the files loads the new pair, and a pair read mid-swap
-keeps the previous one in service. Off by default; neither demo nor 057 had a caller of the
+keeps the previous one in service. Off by default; neither a demo nor a test installation had a caller of the
 listener when it shipped (0 mappings with `usernameCheck.allowed`).
 
 ## 2026-11-14 — a sign-in record says whose sign-in it was
@@ -371,13 +371,13 @@ snowplow's exact-then-legacy reader is rolled there and the Kyverno tenant hando
 A session Secret's name is the username through a rewrite that drops dots and case, so
 `john.doe`'s Secret is `johndoe-clientconfig`. A Secret written before claims (0.41.0)
 carries no claim, and the strategy that wrote it adopted it at its next login, so a basic
-User `johndoe` would have adopted, and overwritten, `john.doe`'s pre-claim Secret. On 057,
+User `johndoe` would have adopted, and overwritten, `john.doe`'s pre-claim Secret. On a test installation,
 6 of 14 unclaimed Secrets hold a certificate issued to a dotted name. Adoption, and the
 write's re-check, now require the certificate to have been issued to the signing-in
 username (plumbing v1.61.0's `endpoints.OwnsSecret`); otherwise `403 UsernameUnavailable`,
-`name_held_legacy`. On 057 each of those 6 certificates names an existing basic User
+`name_held_legacy`. On that installation each of those 6 certificates names an existing basic User
 exactly, so their real owners still adopt them; only an aliasing name is refused. A
-pre-claim Secret with no readable certificate (a synthetic fixture such as demo's `acme`)
+pre-claim Secret with no readable certificate (a synthetic fixture such as a tenant's)
 is adopted by no one: an administrator writes the needed identity's claim onto it, never
 deletes it. Found by snowplow reading authn#147.
 
@@ -430,7 +430,7 @@ identity reaches a line; they cover the branches they drive, not every possible 
 authn named itself `auth`: the OpenTelemetry resource's `service.name`, its audit records'
 service, the `service` field of its log lines and `/health`'s `name`. Everything else that
 names the component (the container, the chart, the Deployment and its Service) says `authn`,
-so a query for `authn` in OTLP data found nothing. observability found it on 057 after
+so a query for `authn` in OTLP data found nothing. observability found it on a test installation after
 0.42.0, the first release that exports at all, so nothing could have been reading `auth`
 from OTLP. It is now `authn` everywhere.
 
@@ -467,7 +467,7 @@ snowplow#1334 impersonates the identity `krateo:public` for token-less public wi
 its safety rests on authn never issuing that name. That didn't hold: LDAP issues the
 entry's `uid` as-is, and any identity source could assert a `krateo:` group. The guard now
 takes its reserved names from plumbing v1.46.0's `usernames` (one definition, shared with
-demo's access-request form), which reserves `krateo:`. An identity source asserting a
+a demo installation's access-request form), which reserves `krateo:`. An identity source asserting a
 `krateo:` group is refused with `403 PlatformGroupNotAllowed` (Diego), while administrator-
 provisioned identities keep theirs. The audit record's `denial_reason` for it,
 `platform_group`, comes with audit v0.6.0; until then the denied record carries none.
@@ -499,9 +499,9 @@ guess it.
 
 ## 2026-11-11 — Moving a name to a new identity: an admin-written claim, never a delete
 
-Demo's sign-in moves from GitHub to Keycloak-local users with the same usernames (Diego,
+A demo installation's sign-in moves from GitHub to Keycloak-local users with the same usernames (Diego,
 2026-11-11). A first proposal, deleting the old `<user>-clientconfig` Secret and the
-bindings that name the user, would have deleted each user's tenant: demo's Kyverno
+bindings that name the user, would have deleted each user's tenant: that installation's Kyverno
 policy generates the tenant namespace from that Secret with `synchronize: true` (caught
 by acmp). The supported path, which 0.41.0 already allows, is an administrator writing
 the new identity's claim onto the existing Secret. The new identity's first sign-in
@@ -558,7 +558,7 @@ it).
 `/serviceaccount/login` now writes the Secret with its `ServiceAccount` mapping as
 ownerReference, by UID, and the startup backfill adds it to existing Secrets that have no
 owner. Deleting the mapping, which core-provider still does, lets the garbage collector
-delete the Secret. Orphans whose mapping is already gone are reported, not deleted. 057's
+delete the Secret. Orphans whose mapping is already gone are reported, not deleted. A test installation's
 one (`cdc-demo-system-eventsites-v0-1-0-clientconfig`, certificate expired 2026-11-05)
 was deleted by name on Diego's go before this shipped.
 
@@ -586,11 +586,11 @@ kind as `""` and omit it, which covers tokens issued before 0.39.0.
 
 `LegacyResolve` served RESTActions written without a `${ .token }` header. It copied the
 RESTAction and its endpoint Secrets per user, wrote the user's IdP token into each Secret
-copy, called the copy and deleted it. On demo, every GitHub sign-in went that way: its
+copy, called the copy and deleted it. On a demo installation, every GitHub sign-in went that way: its
 `github-oauth-restaction` was applied by hand, not from krateo-saas, whose #44 had already
-added the header. With Diego's approval authn added that one header on demo. The GitHub
+added the header. With Diego's approval authn added that one header there. The GitHub
 sign-ins that followed, at 19:59Z and 20:00Z, logged `user info successfully fetched` and
-no `restaction fell back to the legacy copy path` warn. 057 has no OAuth or OIDC configs,
+no `restaction fell back to the legacy copy path` warn. The test installation has no OAuth or OIDC configs,
 and acmp's GitHub RESTAction and child configs need no fallback. So authn dropped:
 
 - the path itself, so a RESTAction without the header now fails sign-in with `500`
@@ -638,7 +638,7 @@ whole environment as one line at each start, and that line falsely tripped
 `sre-certificate-expiry-warning` on every authn restart. Debug also logged each OIDC and
 OAuth sign-in's name, username, email, groups and avatar URL, and the values a RESTAction
 adds. Info-level login lines keep the username and groups, on purpose. Observability
-found the dump, and its count found ten matching lines on demo. Diego chose to set debug
+found the dump, and its count found ten matching lines on a demo installation. Diego chose to set debug
 off in the chart and delete `--dump-env` and `AUTHN_DUMP_ENV`: `kubectl` already shows this
 configuration, and a future secret in the environment can't reach the logs this way.
 `AUTHN_DEBUG` remains as an override for debugging, with the personal data that brings.
@@ -666,7 +666,7 @@ certificate, so the separate read is gone, and a denied or failed CSR ends the w
 instead of after the 5-minute timeout. The chart's ClusterRole already granted `list` and
 `watch`, so there is no RBAC change.
 
-Measured on krateo-057 on 2026-11-07: one basic login through the portal answered 200 in
+Measured on a test installation on 2026-11-07: one basic login through the portal answered 200 in
 393 ms on 0.35.5, timed by the browser. Every successful login issues a CSR, and the old
 poll's floor was 3s. One sample, not a benchmark.
 
@@ -774,7 +774,7 @@ admits someone. Empty or omitted keeps today's behaviour. CRD change (authn-crds
 
 `GET /health` answered `{"name":"auth","version":""}` on every cluster: nothing stamped
 `main.Version` at build time, so the endpoint documented to identify the running build
-couldn't. A live read on 057 and demo found it while confirming their authn version. The
+couldn't. A live read on a test installation and a demo installation found it while confirming their authn version. The
 release build now passes the tag and commit (`release-tag.yaml` → `build_args`), and the
 Dockerfile injects them with `-ldflags -X main.Version / main.Build`. A build without
 them, such as a PR validation or a local build, reports `dev`.
@@ -782,7 +782,7 @@ them, such as a PR validation or a local build, reports `dev`.
 
 `GET /strategies` set `Content-Type` after `WriteHeader(200)`, so the header was dropped and
 Go sniffed the body as `text/plain`, although it is a JSON array. installer's pre-roll smoke
-baseline caught it on 057 and demo. `TestSmokeAnswers` had passed, because it read the
+baseline caught it on a test installation and a demo installation. `TestSmokeAnswers` had passed, because it read the
 recorder's live header map (`rec.Header()`) instead of the headers actually sent
 (`rec.Result().Header`). Both are fixed. The surface tests now read sent headers, so a
 header set too late fails them.
