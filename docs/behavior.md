@@ -541,7 +541,7 @@ authenticating with the long-lived `authn` service JWT. Two resolution paths:
 - **No fallback.** Through 0.37, `LegacyResolve` served RESTActions without a
   `${ .token }` header: it copied the RESTAction and its endpoint Secrets per user, with
   the user's token written in. krateo-saas#44 gave its `github-oauth-restaction` the
-  header, and demo's hand-applied copy got it on 2026-11-08; GitHub sign-ins there then
+  header, and one installation's hand-applied copy got it on 2026-11-08; GitHub sign-ins there then
   logged no fallback, so the path was deleted. A RESTAction must now read the token as
   `${ .token }`, or sign-in fails with `500` `RESTActionFailed`. The namespaced Role lost its
   `restactions` write rule with it. snowplow's cluster-wide `get` on `restactions` for
@@ -650,8 +650,8 @@ With it on (`storage.Naming`, `config/storage/naming.go`; the naming helpers are
     `johndoe-clientconfig`, when `johndoe` signs in) writing would replace another user's
     credential, so `johndoe` is refused: `name_claimed` when that Secret carries a claim,
     `name_held_legacy` when it carries none. The same holds for a Secret with neither a
-    certificate nor the annotation (one authn didn't write, such as demo's synthetic
-    `acme`): it is nobody's, so it refuses, as it does with the flag off (rule 3 of
+    certificate nor the annotation (one authn didn't write, such as a synthetic
+    tenant fixture): it is nobody's, so it refuses, as it does with the flag off (rule 3 of
     [the name guard](#the-name-guard)). The difference from the flag off: there, a claimed
     Secret is decided by its claim alone; here, a Secret must be `u`'s to count, claimed or
     not. The store re-checks at write time: it never replaces a Secret that isn't `u`'s
@@ -668,15 +668,15 @@ With it on (`storage.Naming`, `config/storage/naming.go`; the naming helpers are
     Secret): once `john.doe` has signed in and holds `john.doe-clientconfig`, the operator
     deletes john.doe's legacy `johndoe-clientconfig` (after the tenant handover, acmp's
     design §3.4), and `johndoe` can sign in;
-  - *a synthetic fixture* (demo's `acme` and `globex` Secrets, which authn didn't write and
+  - *a synthetic fixture* (a demo installation's two tenant Secrets, which authn didn't write and
     which carry no certificate): if a real identity needs that name, an administrator writes
     **both** that identity's claim and the username onto it, in one command, and **never
     deletes it**, since a Kyverno policy may generate a tenant from it:
 
     ```sh
-    kubectl annotate secret acme-clientconfig -n <authn namespace> \
+    kubectl annotate secret <username>-clientconfig -n <authn namespace> \
       'authn.krateo.io/claim=["oidc","https://keycloak.example/realms/krateo","<subject>"]' \
-      'authn.krateo.io/username=acme'
+      'authn.krateo.io/username=<username>'
     ```
 
     - **Why both.** With the flag off the claim alone decides. With the flag on a Secret
@@ -1105,7 +1105,7 @@ that write in its own audit trail: it decides who may sign in as that name.
 
 **Don't delete the Secret to free the name** where a policy generates from it. With
 Kyverno's `synchronize: true`, deleting the trigger deletes everything it generated
-(demo's `tenant-namespace-on-login` generates the user's tenant namespace this way).
+(one installation's `tenant-namespace-on-login` generates the user's tenant namespace this way).
 Deleting it also doesn't free a name that bindings grant rights to (`name_bound`).
 
 ### Expired credentials are stripped, never deleted
