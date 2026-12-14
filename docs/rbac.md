@@ -13,8 +13,11 @@ authn does **authentication**, not **authorization**. Every successful login min
 short-lived **client-certificate kubeconfig** whose certificate *is* the identity; what
 that identity is allowed to do is decided entirely by ordinary Kubernetes **RBAC** that
 **you** (or a Krateo blueprint) bind to it. authn never creates a `Role`, `ClusterRole`,
-`RoleBinding` or `ClusterRoleBinding` — see [behavior](./behavior.md) (`spec.groups[]`
-"become the issued cert's `O=` … authn never authors RBAC").
+`RoleBinding` or `ClusterRoleBinding` for a person's access to the cluster — see [behavior](./behavior.md)
+(`spec.groups[]` "become the issued cert's `O=` … authn never authors RBAC"). The one exception is
+opt-in and narrow: with `loginTimes.namespace` set, authn gives each person a Role and RoleBinding in that
+namespace that let them `get` the one ConfigMap holding their own sign-in times, and nothing else
+([behavior](./behavior.md#sign-in-times-previouslogin-and-lastlogin)).
 
 This guide traces the bridge between the two: how the certificate encodes the user and
 their groups, how the Kubernetes apiserver reads them, and how to bind roles so those

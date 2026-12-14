@@ -1108,6 +1108,31 @@ Kyverno's `synchronize: true`, deleting the trigger deletes everything it genera
 (one installation's `tenant-namespace-on-login` generates the user's tenant namespace this way).
 Deleting it also doesn't free a name that bindings grant rights to (`name_bound`).
 
+### Sign-in times (`previousLogin` and `lastLogin`)
+With `loginTimes.namespace` set (`AUTHN_LOGIN_TIMES_NAMESPACE`; off by default), every successful sign-in of a
+person through basic, oidc, ldap or oauth, all of which end in the one issuance path, records two RFC 3339 UTC
+times in the ConfigMap `login-times-<h>` of that namespace, `<h>` being the first 16 lowercase hex characters of
+the SHA-256 of the username:
+
+- `data.lastLogin`: this sign-in.
+- `data.previousLogin`: the `lastLogin` before it; `""` at a person's first sign-in.
+
+Only a person's sign-in counts (the credential carries the human marker): a service identity's, a step-up and a
+delegated credential don't. A sign-in that is refused or fails records nothing.
+
+authn writes the ConfigMap as itself and, at the same sign-in, makes sure the person holds a Role and a RoleBinding of
+the same name in that namespace: `get` on that one ConfigMap (`resourceNames`), nothing else. They can read their own
+times as themselves and can't change them. The Role and RoleBinding are created if missing and put right if they
+drifted; a later sign-in never duplicates them. A concurrent sign-in of the same person that loses the write is
+retried against the new version, up to 5 attempts.
+
+A failed write is logged (`sign-in times not recorded`, naming no one) and **never fails the sign-in**.
+
+The chart gives authn, in that namespace only, `get`, `create` and `update` on ConfigMaps, Roles and RoleBindings
+(`TestChartLoginTimesGrantsAuthnExactlyThat` fails on anything wider). The objects are tiny and authn doesn't remove
+them: it has no event for a person being removed, and the expired-credential sweeps work on Secrets, so a removed
+person's ConfigMap, Role and RoleBinding stay until an operator deletes the namespace's objects.
+
 ### Expired credentials are stripped, never deleted
 A person's session Secret, `<username>-clientconfig`, holds the credential (the client
 certificate and key, which die with the certificate) and the person's **name claim**. The

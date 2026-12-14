@@ -33,6 +33,13 @@ data:
   {{- fail "env.AUTHN_BASIC_LISTED is set: set basic.listed instead, which renders AUTHN_BASIC_LISTED (a ConfigMap can't hold the key twice)" }}
   {{- end }}
   AUTHN_BASIC_LISTED: {{ ternary (.Values.basic).listed true (hasKey (.Values.basic | default dict) "listed") | quote }}
+  # Where each person's previous and last sign-in times are recorded: see values.yaml, loginTimes.
+  {{- if hasKey (.Values.env | default dict) "AUTHN_LOGIN_TIMES_NAMESPACE" }}
+  {{- fail "env.AUTHN_LOGIN_TIMES_NAMESPACE is set: set loginTimes.namespace instead, which renders AUTHN_LOGIN_TIMES_NAMESPACE (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if (.Values.loginTimes).namespace }}
+  AUTHN_LOGIN_TIMES_NAMESPACE: {{ .Values.loginTimes.namespace | quote }}
+  {{- end }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

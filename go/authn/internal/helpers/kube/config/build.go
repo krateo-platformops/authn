@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
@@ -161,6 +162,20 @@ func OwnedBy(owner metav1.OwnerReference) IssueOption {
 
 type GeneratorOption func(*kubeconfigGenerator)
 
+// LoginRecorder stamps a person's sign-in time (internal/logintimes).
+type LoginRecorder interface {
+	Record(ctx context.Context, username string) error
+}
+
+// LoginTimes makes Generate record each person's successful sign-in with r:
+// the time and the one before it, on an object the person can read and not
+// write. Without it nothing is recorded.
+func LoginTimes(r LoginRecorder) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.loginTimes = r
+	}
+}
+
 func CAData(v string) GeneratorOption {
 	return func(g *kubeconfigGenerator) {
 		g.caData = v
@@ -275,6 +290,8 @@ type kubeconfigGenerator struct {
 	// csrClient sends the CSRs. Nil builds one from restconfig; a test sets
 	// a fake signer.
 	csrClient kubernetes.Interface
+	// loginTimes stamps a person's sign-in; nil records nothing.
+	loginTimes LoginRecorder
 }
 
 // admit checks user's groups for `system:` ones, then asks the name guard
@@ -304,7 +321,24 @@ func (g *kubeconfigGenerator) admit(strategy storage.Strategy, user userinfo.Inf
 func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo userinfo.Info, opts ...IssueOption) (Issued, error) {
 	issued, err := g.generate(strategy, userInfo, opts...)
 	issued.Claim = verifiedClaim(strategy, userInfo)
+	if err == nil {
+		g.recordLogin(userInfo, NewIssueOptions(opts...))
+	}
 	return issued, err
+}
+
+// recordLogin stamps a person's successful sign-in (LoginTimes). A failure is
+// logged, without naming anyone, and never fails the sign-in. Only a person's
+// sign-in is stamped: a credential for a service identity carries no
+// userinfo.HumanGroup.
+func (g *kubeconfigGenerator) recordLogin(user userinfo.Info, o IssueOptions) {
+	if g.loginTimes == nil || !slices.Contains(user.GetGroups(), userinfo.HumanGroup) {
+		return
+	}
+	if err := g.loginTimes.Record(context.Background(), user.GetUserName()); err != nil {
+		log := o.logger(g.log)
+		log.Warn().Err(err).Msg("sign-in times not recorded")
+	}
 }
 
 func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo userinfo.Info, opts ...IssueOption) (Issued, error) {
