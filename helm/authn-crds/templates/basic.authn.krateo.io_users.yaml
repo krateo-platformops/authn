@@ -45,6 +45,14 @@ spec:
               avatarURL:
                 description: AvatarURL is the user avatar image url.
                 type: string
+              disabled:
+                description: |-
+                  Disabled, while true, makes /basic/login refuse the user's new
+                  sign-ins (403 UserDisabled, once the right password is given). The
+                  password Secret is kept, and setting it back to false (or removing it)
+                  restores sign-in. Credentials already issued stay valid until they
+                  expire.
+                type: boolean
               displayName:
                 description: DisplayName is the user full name.
                 type: string

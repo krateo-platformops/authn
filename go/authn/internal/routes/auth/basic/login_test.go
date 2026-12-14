@@ -340,3 +340,76 @@ func TestLoginIssuanceFailureIsRecorded(t *testing.T) {
 func (g *fakeGenerator) GenerateDelegated(storage.Strategy, userinfo.Info, string, string, time.Duration, ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
 	return kubeconfig.Issued{}, errors.New("a login never issues a delegated credential")
 }
+
+// spec.disabled refuses new sign-ins, but only to the caller who proved the
+// password: a wrong password, like an unknown user, gets the ordinary
+// InvalidCredentials, so nobody can probe which users are disabled. Setting
+// it back to false, or leaving it out, signs the user in again.
+func TestLoginUserDisabled(t *testing.T) {
+	userWith := func(disabled string) reply {
+		return reply{code: http.StatusOK, body: fmt.Sprintf(`{"apiVersion":"basic.authn.krateo.io/v1alpha1","kind":"User","metadata":{"name":"admin","namespace":"krateo-system"},
+			"spec":{"displayName":"Admin","groups":["admins"]%s,"passwordRef":{"name":"admin-password","namespace":"krateo-system","key":"password"}}}`, disabled)}
+	}
+	attempt := func(t *testing.T, user reply, password string) (*httptest.ResponseRecorder, *fakeGenerator, string) {
+		t.Helper()
+		t.Setenv("POD_NAMESPACE", "krateo-system")
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		require.NoError(t, err)
+		srv := fakeAPIServer(t, user, reply{code: 200, body: secretWith("password", "s3cret")})
+		gen := &fakeGenerator{}
+		route := Login(&rest.Config{Host: srv.URL}, LoginOptions{KubeconfigGenerator: gen, JwtDuration: time.Hour, JwtPrivateKey: key, JwtKeyID: "k"})
+		var buf bytes.Buffer
+		req := httptest.NewRequest(http.MethodGet, Path, nil)
+		req = req.WithContext(zerolog.New(&buf).WithContext(req.Context()))
+		req.SetBasicAuth("admin", password)
+		rec := httptest.NewRecorder()
+		route.Handler().ServeHTTP(rec, req)
+		return rec, gen, buf.String()
+	}
+
+	cases := []struct {
+		name     string
+		user     reply
+		password string
+		code     int
+		cause    string
+		minted   int
+	}{
+		{name: "disabled, right password", user: userWith(`,"disabled":true`), password: "s3cret", code: 403, cause: "UserDisabled"},
+		{name: "disabled, wrong password", user: userWith(`,"disabled":true`), password: "guess", code: 403, cause: "InvalidCredentials"},
+		{name: "re-enabled", user: userWith(`,"disabled":false`), password: "s3cret", code: 200, minted: 1},
+		{name: "field absent", user: userWith(``), password: "s3cret", code: 200, minted: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, gen, log := attempt(t, tc.user, tc.password)
+			require.Equal(t, tc.code, rec.Code, rec.Body.String())
+			assert.Equal(t, tc.minted, gen.calls, "nothing is minted for a refused login")
+			if tc.code == http.StatusOK {
+				assert.Contains(t, rec.Body.String(), "accessToken")
+				return
+			}
+			assert.NotContains(t, rec.Body.String(), "accessToken")
+			var out struct {
+				Details struct {
+					Causes []struct {
+						Reason string `json:"reason"`
+					} `json:"causes"`
+				} `json:"details"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out), rec.Body.String())
+			require.Len(t, out.Details.Causes, 1)
+			assert.Equal(t, tc.cause, out.Details.Causes[0].Reason)
+			assert.NotContains(t, log, "admin", "the log names no user")
+			assert.NotContains(t, rec.Body.String(), "admin")
+		})
+	}
+
+	t.Run("a wrong password is one refusal, disabled or not", func(t *testing.T) {
+		disabled, _, _ := attempt(t, userWith(`,"disabled":true`), "guess")
+		enabled, _, _ := attempt(t, userWith(``), "guess")
+		assert.Equal(t, enabled.Code, disabled.Code)
+		assert.Equal(t, enabled.Header(), disabled.Header())
+		assert.Equal(t, enabled.Body.String(), disabled.Body.String(), "byte-identical bodies")
+	})
+}

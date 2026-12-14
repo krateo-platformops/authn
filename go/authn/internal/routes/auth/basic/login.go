@@ -40,6 +40,7 @@ const (
 	// Refusals of the caller.
 	CauseMissingCredentials status.CauseType = "MissingCredentials" // 401
 	CauseInvalidCredentials status.CauseType = "InvalidCredentials" // 403: unknown user or wrong password, answered alike
+	CauseUserDisabled       status.CauseType = "UserDisabled"       // 403: the right password, but the User's spec.disabled is true
 
 	// Failures of authn (500).
 	CauseUserLookupFailed      status.CauseType = "UserLookupFailed"
@@ -51,6 +52,7 @@ const (
 var (
 	errMissingCredentials = errors.New("missing basic credentials")
 	errInvalidCredentials = errors.New("invalid credentials")
+	errUserDisabled       = errors.New("the user is disabled")
 )
 
 // invalidCredentials refuses the caller with the one InvalidCredentials body;
@@ -186,7 +188,9 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 // holding its password. An unknown user and a wrong password are the same
 // refusal, InvalidCredentials (403), with the same body, so a caller can't
 // probe which users exist; the real reason only reaches the log. A User or
-// Secret authn can't read is authn's failure (500). No error names the user,
+// Secret authn can't read is authn's failure (500). The right password of a
+// disabled User (spec.disabled) is refused apart, UserDisabled (403), after the
+// password check, so only the password's holder can tell. No error names the user,
 // the User or its Secret: the errors are logged, and no log line carries an
 // identity (the apiserver's are wrapped by kerr).
 func (r *loginRoute) validate(username, password string) (userinfo.Info, error) {
@@ -227,6 +231,12 @@ func (r *loginRoute) validate(username, password string) (userinfo.Info, error) 
 
 	if !comparePassword(password, pwd) {
 		return nil, invalidCredentials(errors.New("wrong password"))
+	}
+
+	// Only a caller who proved the password learns the User is disabled, so
+	// the refusal doesn't tell anyone else which users exist or are disabled.
+	if usr.Spec.Disabled {
+		return nil, status.Refused(CauseUserDisabled, errUserDisabled)
 	}
 
 	exts := userinfo.Extensions{}
