@@ -1,0 +1,60 @@
+{{- /*
+Where each person's previous and last sign-in times are recorded (loginTimes.namespace; see values.yaml). Rendered only
+when it is set. The namespace holds nothing else, so authn's Role below covers exactly this: the ConfigMaps
+login-times-<h>, and the Role and RoleBinding it makes for each person (get on their one ConfigMap), which own
+the other two. Namespaced only:
+nothing here is cluster-scoped.
+*/}}
+{{- $ns := (.Values.loginTimes).namespace }}
+{{- if $ns }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+  annotations:
+    # The times outlive an upgrade or an uninstall of the release.
+    helm.sh/resource-policy: keep
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "authn.fullname" . }}-login-times
+  namespace: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["get", "create", "update"]
+# A person's own Role and RoleBinding: get on their one ConfigMap. authn can grant no more than it holds here.
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles", "rolebindings"]
+  verbs: ["get", "create", "update"]
+# Only to take back a Role that a sign-in made when it could not write the person's RoleBinding.
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles"]
+  verbs: ["delete"]
+# A person's ConfigMap and Role are owned by their RoleBinding (deleting it removes them). With
+# OwnerReferencesPermissionEnforcement the API server asks for update on the owner's finalizers to set that.
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["rolebindings/finalizers"]
+  verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "authn.fullname" . }}-login-times
+  namespace: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "authn.fullname" . }}-login-times
+subjects:
+- kind: ServiceAccount
+  name: {{ include "authn.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}
+{{- end }}

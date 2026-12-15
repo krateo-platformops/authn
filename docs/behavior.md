@@ -1108,6 +1108,49 @@ Kyverno's `synchronize: true`, deleting the trigger deletes everything it genera
 (one installation's `tenant-namespace-on-login` generates the user's tenant namespace this way).
 Deleting it also doesn't free a name that bindings grant rights to (`name_bound`).
 
+### Sign-in times (`previousLogin` and `lastLogin`)
+With `loginTimes.namespace` set (`AUTHN_LOGIN_TIMES_NAMESPACE`; off by default), every successful sign-in of a
+person through basic, oidc, ldap or oauth, all of which end in the one issuance path, records two RFC 3339 UTC
+times in the ConfigMap `login-times-<h>` of that namespace, `<h>` being the first 16 lowercase hex characters of
+the SHA-256 of the username:
+
+- `data.lastLogin`: this sign-in.
+- `data.previousLogin`: the `lastLogin` before it; `""` at a person's first sign-in.
+
+Only a person's sign-in counts (the credential carries the human marker): a service identity's, a step-up and a
+delegated credential don't. A sign-in that is refused or fails records nothing.
+
+authn writes the ConfigMap as itself and, at the same sign-in, makes sure the person holds a Role and a RoleBinding of
+the same name in that namespace: `get` on that one ConfigMap (`resourceNames`), nothing else. They can read their own
+times as themselves and can't change them. The Role and RoleBinding are created if missing and put right if they
+drifted; a later sign-in never duplicates them. A concurrent sign-in of the same person that loses the write is
+retried against the new version, up to 5 attempts.
+
+A failed write is logged (`sign-in times not recorded`, naming no one) and **never fails the sign-in**.
+
+**Leaving.** The RoleBinding is a grant and the ConfigMap is personal data, so the three objects are tied together:
+
+- All three carry the label `identity.krateo.io/user=<usernames.Bounded(username, 56)>` (plumbing's frozen scheme, the
+  one `authn.krateo.io/username-label` uses), so identity lifecycle finds the person's grant, and always the annotation
+  `identity.krateo.io/username=<the exact username>`. The label is stamped only when that is a valid label value: an
+  LDAP `uid` such as `John.Smith` (an uppercase first letter) bounds to a value starting with `-`, so the label is left
+  off, one line is logged (`sign-in times kept without the user label`, naming no one) and the annotation still says
+  whose it is. authn does not normalise LDAP usernames. Identity lifecycle is a consumer of this scheme, like the
+  tenant policy (the algorithm and the bound 56 are frozen, see plumbing's `usernames.Bounded`).
+- The RoleBinding is written first; the ConfigMap and the Role carry an `ownerReference` to it with
+  `blockOwnerDeletion: true`. Deleting the RoleBinding with foreground propagation therefore removes both, and authn
+  has no deprovision logic of its own. When the RoleBinding can't be written, nothing personal is, and a Role this sign-in created is deleted again. A RoleBinding that
+  was deleted and made again has a new UID: the next sign-in points the dependents at it.
+- A person's ConfigMap records a digest (`authn.krateo.io/claim-sha256`) of the verified identity's claim (issuer and
+  subject). A different identity signing in under the same username (the old account was removed without its objects)
+  does not inherit the previous holder's `lastLogin`: its `previousLogin` is empty.
+
+The chart gives authn, in that namespace only, `get`, `create` and `update` on ConfigMaps, Roles and RoleBindings, and
+`delete` on Roles only (to take back a Role a sign-in made when it could not write the person's RoleBinding), and `update` on `rolebindings/finalizers` (what the API server asks for an owner reference with `blockOwnerDeletion` when
+`OwnerReferencesPermissionEnforcement` is on); `TestChartLoginTimesGrantsAuthnExactlyThat` fails on anything wider.
+If a person is removed some other way than by deleting their RoleBinding, their objects stay: they are tiny, and authn
+has no event for a removal.
+
 ### Expired credentials are stripped, never deleted
 A person's session Secret, `<username>-clientconfig`, holds the credential (the client
 certificate and key, which die with the certificate) and the person's **name claim**. The

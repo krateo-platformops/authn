@@ -249,6 +249,21 @@
         }
       }
     },
+    "loginTimes": {
+      "type": "object",
+      "title": "Sign-in times",
+      "additionalProperties": false,
+      "description": "Where each person's previous and last sign-in are recorded. Set a namespace and, at every successful sign-in (basic, OIDC, LDAP, OAuth), authn writes the ConfigMap login-times-<h> there (<h> = the first 16 hex characters of the SHA-256 of the username) with data.lastLogin and data.previousLogin, RFC 3339 UTC, and gives the person a Role and RoleBinding that let them get that one ConfigMap and nothing else: they read their own times and can't change them. All three carry the label identity.krateo.io/user=<usernames.Bounded(username, 56)> (when it is a valid label value) and the annotation identity.krateo.io/username=<username>, and the RoleBinding owns the ConfigMap and the Role, so deleting it removes them. The chart creates the namespace (kept on uninstall) and authn's Role in it (ConfigMaps, Roles, RoleBindings: get, create, update; update on rolebindings/finalizers; nothing cluster-scoped). A failed write is logged and never fails a sign-in. Unset or empty: nothing is recorded. Rendered as AUTHN_LOGIN_TIMES_NAMESPACE.",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "title": "Namespace",
+          "description": "The namespace for the sign-in times. A DNS-1123 label; empty records nothing.",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        }
+      }
+    },
     "basic": {
       "type": "object",
       "title": "Basic sign-in",

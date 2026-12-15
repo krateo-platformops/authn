@@ -25,6 +25,7 @@ on:
       - main
     paths:
       - go/authn/internal/helpers/kube/**
+      - go/authn/internal/logintimes/**
       - go/authn/go.mod
       - go/authn/go.sum
       - .github/workflows/storage-integration.yaml
@@ -33,6 +34,7 @@ on:
       - main
     paths:
       - go/authn/internal/helpers/kube/**
+      - go/authn/internal/logintimes/**
       - go/authn/go.mod
       - go/authn/go.sum
       - .github/workflows/storage-integration.yaml
@@ -59,5 +61,5 @@ jobs:
           go-version-file: go/authn/go.mod
           cache-dependency-path: go/authn/go.sum
 
-      - name: Storage integration suite (kind)
-        run: go test -tags integration -count=1 -v ./internal/helpers/kube/config/storage/
+      - name: Storage and sign-in times integration suites (kind)
+        run: go test -p 1 -tags integration -count=1 -v ./internal/helpers/kube/config/storage/ ./internal/logintimes/

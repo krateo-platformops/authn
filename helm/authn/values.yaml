@@ -147,6 +147,22 @@ exactUsernames:
 expiredCredentials:
   strip: false
 
+# Where each person's previous and last sign-in are recorded. Set a namespace and, at every successful
+# sign-in (basic, OIDC, LDAP, OAuth), authn writes the ConfigMap login-times-<h> there, <h> being the first
+# 16 hex characters of the SHA-256 of the username: data.lastLogin (this sign-in) and data.previousLogin (the
+# one before it, "" at a first sign-in), both RFC 3339 UTC. authn also gives the person a Role and RoleBinding
+# that let them `get` that one ConfigMap and nothing else, so they read their own times and can't change them. All three
+# carry the label identity.krateo.io/user=<usernames.Bounded(username, 56)> (when it is a valid label value) and the
+# annotation identity.krateo.io/username=<username>, and the RoleBinding owns the
+# ConfigMap and the Role: deleting it (foreground) removes them.
+# The chart creates the namespace (kept on uninstall) and authn's Role in it: ConfigMaps, Roles and
+# RoleBindings, get/create/update, plus update on rolebindings/finalizers, nothing cluster-scoped. A failed write is logged and never fails a
+# sign-in. Unset (the default): nothing is recorded and no namespace or Role is created. No schema default on
+# purpose. Set this value, never env.AUTHN_LOGIN_TIMES_NAMESPACE: the chart refuses both. The times are tiny
+# and go with the person's RoleBinding.
+loginTimes:
+  namespace: ""
+
 # Basic sign-in on GET /strategies. true (default): basic is listed whenever a
 # User exists. false: it is never listed, so a login page shows only the other
 # strategies; /basic/login keeps serving a direct call (a break-glass admin

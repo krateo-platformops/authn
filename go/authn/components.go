@@ -7,8 +7,11 @@ import (
 	"github.com/krateo-platformops/authn/internal/certrenewal"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
 	"github.com/krateo-platformops/authn/internal/identitybackfill"
+	"github.com/krateo-platformops/authn/internal/logintimes"
 	"github.com/rs/zerolog"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -26,6 +29,10 @@ type componentConfig struct {
 	KubernetesURL string
 	ClusterName   string
 	CertDuration  time.Duration
+
+	// LoginTimesNamespace is where each person's sign-in times are recorded
+	// (internal/logintimes); empty records none.
+	LoginTimesNamespace string
 
 	// authn's own identity's, for the renewer and the backfill.
 	SelfUsername        string
@@ -47,14 +54,22 @@ type components struct {
 // newComponents builds them, each with c.Naming. main calls only this, so
 // TestNewComponentsGiveEveryComponentTheNaming pins the wiring.
 func newComponents(c componentConfig) components {
+	genOpts := []kubeconfig.GeneratorOption{
+		kubeconfig.Naming(c.Naming),
+		kubeconfig.KubernetesURL(c.KubernetesURL),
+		kubeconfig.CertDuration(c.CertDuration),
+		kubeconfig.ClusterName(c.ClusterName),
+		kubeconfig.Log(c.Log),
+	}
+	if c.LoginTimesNamespace != "" {
+		if cli, err := kubernetes.NewForConfig(c.RestConfig); err != nil {
+			c.Log.Warn().Err(kerr.Wrap("building the sign-in times client", err)).Msg("sign-in times are not recorded")
+		} else {
+			genOpts = append(genOpts, kubeconfig.LoginTimes(&logintimes.Recorder{Client: cli, Namespace: c.LoginTimesNamespace, Log: c.Log}))
+		}
+	}
 	return components{
-		Generator: kubeconfig.NewGenerator(c.RestConfig,
-			kubeconfig.Naming(c.Naming),
-			kubeconfig.KubernetesURL(c.KubernetesURL),
-			kubeconfig.CertDuration(c.CertDuration),
-			kubeconfig.ClusterName(c.ClusterName),
-			kubeconfig.Log(c.Log),
-		),
+		Generator: kubeconfig.NewGenerator(c.RestConfig, genOpts...),
 		Renewer: certrenewal.Options{
 			RestConfig: c.RestConfig,
 			Namespace:  c.StorageNamespace,
