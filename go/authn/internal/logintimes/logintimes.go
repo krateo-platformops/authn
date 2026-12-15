@@ -15,6 +15,19 @@
 // no watch, no update, no patch, no delete), and a RoleBinding to them. The
 // person therefore reads their own times and can't change them.
 //
+// Leaving: the RoleBinding is a grant, and the ConfigMap is personal data. All
+// three carry the label identity.krateo.io/user=<username> (when the username is
+// a valid label value) so identity lifecycle finds the person's grant, and the
+// ConfigMap and the Role are OWNED by the RoleBinding (blockOwnerDeletion), so
+// deleting the RoleBinding with foreground propagation removes both first. (The
+// Role is created before the RoleBinding, which names it, and gets its owner once
+// the RoleBinding exists.) authn
+// needs no deprovision logic of its own.
+//
+// Re-creation: the ConfigMap records a digest of the verified identity's claim
+// (issuer and subject). A different identity signing in under the same username
+// does not inherit the previous holder's lastLogin: its previousLogin is empty.
+//
 // Nothing here may fail a sign-in: Record returns its error for the caller to
 // log, and its errors name no object and no person (kerr.Wrap).
 package logintimes
@@ -24,14 +37,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
+	"github.com/rs/zerolog"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -48,6 +64,14 @@ const (
 	MaxConflicts = 5
 
 	managedBy = "authn"
+
+	// UserLabel is the stable per-user label identity lifecycle finds a person's
+	// grants by. Its value is the exact username.
+	UserLabel = "identity.krateo.io/user"
+
+	// ClaimDigestAnnotation holds the SHA-256 (hex) of the verified identity's
+	// claim, on the ConfigMap.
+	ClaimDigestAnnotation = "authn.krateo.io/claim-sha256"
 )
 
 // Name is the name of the person's ConfigMap, Role and RoleBinding.
@@ -62,6 +86,9 @@ type Recorder struct {
 	Namespace string
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// Log receives the one notice Record makes itself (a username that is not a
+	// valid label value); it names no one. The zero Logger discards it.
+	Log zerolog.Logger
 }
 
 func (r *Recorder) now() time.Time {
@@ -71,24 +98,89 @@ func (r *Recorder) now() time.Time {
 	return time.Now().UTC()
 }
 
-// Record stamps username's sign-in and makes sure they can read it.
-func (r *Recorder) Record(ctx context.Context, username string) error {
+// Record stamps username's sign-in and makes sure they can read it. claim is the
+// verified identity's claim ("" when it has none).
+func (r *Recorder) Record(ctx context.Context, username, claim string) error {
 	if r == nil || r.Namespace == "" || username == "" {
 		return nil
 	}
 	name := Name(username)
+	lbls := r.labels(username)
+	// The API server resolves a RoleBinding's roleRef when it is created, so the Role
+	// comes first, without an owner (it holds names, nothing personal). Then the
+	// RoleBinding, which owns the Role and the ConfigMap: the Role gets its owner,
+	// and the ConfigMap, the personal data, is written only once the RoleBinding
+	// exists, so nothing personal can outlive the person's grant.
+	if err := r.ensureRole(ctx, name, lbls, nil); err != nil {
+		return err
+	}
+	owner, err := r.ensureBinding(ctx, name, username, lbls)
+	if err != nil {
+		return err
+	}
 	return errors.Join(
-		r.stamp(ctx, name),
-		r.grant(ctx, name, username),
+		r.ensureRole(ctx, name, lbls, owner),
+		r.stamp(ctx, name, lbls, owner, claim),
 	)
 }
 
-func labels() map[string]string {
-	return map[string]string{"app.kubernetes.io/managed-by": managedBy}
+// labels is what every object of the person carries.
+func (r *Recorder) labels(username string) map[string]string {
+	l := map[string]string{"app.kubernetes.io/managed-by": managedBy}
+	if len(validation.IsValidLabelValue(username)) == 0 {
+		l[UserLabel] = username
+	} else {
+		r.Log.Warn().Msg("sign-in times kept without the user label: the username is not a valid label value")
+	}
+	return l
 }
 
-// stamp rolls lastLogin into previousLogin and sets lastLogin to now.
-func (r *Recorder) stamp(ctx context.Context, name string) error {
+func ownerOf(b *rbacv1.RoleBinding) []metav1.OwnerReference {
+	yes := true
+	return []metav1.OwnerReference{{
+		APIVersion:         rbacv1.SchemeGroupVersion.String(),
+		Kind:               "RoleBinding",
+		Name:               b.Name,
+		UID:                b.UID,
+		BlockOwnerDeletion: &yes,
+	}}
+}
+
+func sameOwners(a, b []metav1.OwnerReference) bool {
+	return slices.EqualFunc(a, b, func(x, y metav1.OwnerReference) bool {
+		return x.APIVersion == y.APIVersion && x.Kind == y.Kind && x.Name == y.Name && x.UID == y.UID &&
+			x.BlockOwnerDeletion != nil && y.BlockOwnerDeletion != nil && *x.BlockOwnerDeletion == *y.BlockOwnerDeletion
+	})
+}
+
+func hasLabels(have, want map[string]string) bool {
+	for k, v := range want {
+		if have[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func merged(have, want map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range have {
+		out[k] = v
+	}
+	for k, v := range want {
+		out[k] = v
+	}
+	return out
+}
+
+func digest(claim string) string {
+	sum := sha256.Sum256([]byte(claim))
+	return hex.EncodeToString(sum[:])
+}
+
+// stamp rolls lastLogin into previousLogin and sets lastLogin to now. A ConfigMap
+// recorded for another identity (its claim digest differs) starts afresh.
+func (r *Recorder) stamp(ctx context.Context, name string, lbls map[string]string, owner []metav1.OwnerReference, claim string) error {
 	cms := r.Client.CoreV1().ConfigMaps(r.Namespace)
 	now := r.now().Format(time.RFC3339)
 	var err error
@@ -97,10 +189,14 @@ func (r *Recorder) stamp(ctx context.Context, name string) error {
 		cm, err = cms.Get(ctx, name, metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(err):
-			_, err = cms.Create(ctx, &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.Namespace, Labels: labels()},
+			fresh := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.Namespace, Labels: lbls, OwnerReferences: owner},
 				Data:       map[string]string{KeyPrevious: "", KeyLast: now},
-			}, metav1.CreateOptions{})
+			}
+			if claim != "" {
+				fresh.Annotations = map[string]string{ClaimDigestAnnotation: digest(claim)}
+			}
+			_, err = cms.Create(ctx, fresh, metav1.CreateOptions{})
 			if apierrors.IsAlreadyExists(err) {
 				continue // another sign-in created it first: roll it instead
 			}
@@ -112,8 +208,20 @@ func (r *Recorder) stamp(ctx context.Context, name string) error {
 		if next.Data == nil {
 			next.Data = map[string]string{}
 		}
-		next.Data[KeyPrevious] = cm.Data[KeyLast]
+		previous := cm.Data[KeyLast]
+		if have := cm.Annotations[ClaimDigestAnnotation]; claim != "" && have != "" && have != digest(claim) {
+			previous = "" // another identity held this username
+		}
+		next.Data[KeyPrevious] = previous
 		next.Data[KeyLast] = now
+		next.Labels = merged(cm.Labels, lbls)
+		next.OwnerReferences = owner
+		if claim != "" {
+			if next.Annotations == nil {
+				next.Annotations = map[string]string{}
+			}
+			next.Annotations[ClaimDigestAnnotation] = digest(claim)
+		}
 		_, err = cms.Update(ctx, next, metav1.UpdateOptions{})
 		if apierrors.IsConflict(err) {
 			continue
@@ -121,6 +229,20 @@ func (r *Recorder) stamp(ctx context.Context, name string) error {
 		return kerr.Wrap("recording the sign-in", err)
 	}
 	return kerr.Wrap("recording the sign-in", err)
+}
+
+// AuthnRules is what authn's own Role in the sign-in times namespace grants, and
+// the chart renders exactly this (TestChartLoginTimesGrantsAuthnExactlyThat):
+// ConfigMaps, Roles and RoleBindings, get, create and update, and update on the
+// RoleBinding finalizers subresource, which the API server asks of whoever sets an
+// ownerReference with blockOwnerDeletion to a RoleBinding when
+// OwnerReferencesPermissionEnforcement is on. Namespaced; nothing else.
+func AuthnRules() []rbacv1.PolicyRule {
+	return []rbacv1.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get", "create", "update"}},
+		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"roles", "rolebindings"}, Verbs: []string{"get", "create", "update"}},
+		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"rolebindings/finalizers"}, Verbs: []string{"update"}},
+	}
 }
 
 // RoleRules is what the person's Role grants: get on their one ConfigMap.
@@ -133,20 +255,17 @@ func RoleRules(name string) []rbacv1.PolicyRule {
 	}}
 }
 
-// grant makes the person's Role and RoleBinding exist as they should, creating
-// or updating them, never duplicating them.
-func (r *Recorder) grant(ctx context.Context, name, username string) error {
-	return errors.Join(r.ensureRole(ctx, name), r.ensureBinding(ctx, name, username))
-}
-
-func (r *Recorder) ensureRole(ctx context.Context, name string) error {
+// ensureRole makes the person's Role exist as it should, creating or updating it,
+// never duplicating it. owner, when set, becomes its owner (their RoleBinding);
+// nil leaves the owners as they are.
+func (r *Recorder) ensureRole(ctx context.Context, name string, lbls map[string]string, owner []metav1.OwnerReference) error {
 	roles := r.Client.RbacV1().Roles(r.Namespace)
 	want := RoleRules(name)
 	got, err := roles.Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
 		_, err = roles.Create(ctx, &rbacv1.Role{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.Namespace, Labels: labels()},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.Namespace, Labels: lbls, OwnerReferences: owner},
 			Rules:      want,
 		}, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
@@ -156,41 +275,60 @@ func (r *Recorder) ensureRole(ctx context.Context, name string) error {
 	case err != nil:
 		return kerr.Wrap("reading the sign-in times Role", err)
 	}
-	if slices.EqualFunc(got.Rules, want, func(a, b rbacv1.PolicyRule) bool { return equalRule(a, b) }) {
+	if slices.EqualFunc(got.Rules, want, equalRule) && hasLabels(got.Labels, lbls) && (owner == nil || sameOwners(got.OwnerReferences, owner)) {
 		return nil
 	}
 	next := got.DeepCopy()
 	next.Rules = want
+	next.Labels = merged(got.Labels, lbls)
+	if owner != nil {
+		next.OwnerReferences = owner
+	}
 	_, err = roles.Update(ctx, next, metav1.UpdateOptions{})
 	return kerr.Wrap("granting the sign-in times", err)
 }
 
-func (r *Recorder) ensureBinding(ctx context.Context, name, username string) error {
+// ensureBinding makes the person's RoleBinding exist as it should and returns the
+// owner reference its dependents carry.
+func (r *Recorder) ensureBinding(ctx context.Context, name, username string, lbls map[string]string) ([]metav1.OwnerReference, error) {
 	bindings := r.Client.RbacV1().RoleBindings(r.Namespace)
 	subject := rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: username}
 	ref := rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name}
-	got, err := bindings.Get(ctx, name, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err):
-		_, err = bindings.Create(ctx, &rbacv1.RoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.Namespace, Labels: labels()},
-			Subjects:   []rbacv1.Subject{subject},
-			RoleRef:    ref,
-		}, metav1.CreateOptions{})
-		if apierrors.IsAlreadyExists(err) {
-			return nil
+	for attempt := 0; attempt < MaxConflicts; attempt++ {
+		got, err := bindings.Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			created, err := bindings.Create(ctx, &rbacv1.RoleBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.Namespace, Labels: lbls},
+				Subjects:   []rbacv1.Subject{subject},
+				RoleRef:    ref,
+			}, metav1.CreateOptions{})
+			if apierrors.IsAlreadyExists(err) {
+				continue
+			}
+			if err != nil {
+				return nil, kerr.Wrap("granting the sign-in times", err)
+			}
+			return ownerOf(created), nil
+		case err != nil:
+			return nil, kerr.Wrap("reading the sign-in times RoleBinding", err)
 		}
-		return kerr.Wrap("granting the sign-in times", err)
-	case err != nil:
-		return kerr.Wrap("reading the sign-in times RoleBinding", err)
+		if len(got.Subjects) == 1 && got.Subjects[0] == subject && hasLabels(got.Labels, lbls) {
+			return ownerOf(got), nil
+		}
+		next := got.DeepCopy()
+		next.Subjects = []rbacv1.Subject{subject}
+		next.Labels = merged(got.Labels, lbls)
+		updated, err := bindings.Update(ctx, next, metav1.UpdateOptions{})
+		if apierrors.IsConflict(err) {
+			continue
+		}
+		if err != nil {
+			return nil, kerr.Wrap("granting the sign-in times", err)
+		}
+		return ownerOf(updated), nil
 	}
-	if len(got.Subjects) == 1 && got.Subjects[0] == subject {
-		return nil
-	}
-	next := got.DeepCopy()
-	next.Subjects = []rbacv1.Subject{subject}
-	_, err = bindings.Update(ctx, next, metav1.UpdateOptions{})
-	return kerr.Wrap("granting the sign-in times", err)
+	return nil, kerr.Wrap("granting the sign-in times", fmt.Errorf("the RoleBinding kept changing"))
 }
 
 func equalRule(a, b rbacv1.PolicyRule) bool {

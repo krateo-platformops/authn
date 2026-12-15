@@ -18,9 +18,11 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-type recorderFn func(ctx context.Context, username string) error
+type recorderFn func(ctx context.Context, username, claim string) error
 
-func (f recorderFn) Record(ctx context.Context, username string) error { return f(ctx, username) }
+func (f recorderFn) Record(ctx context.Context, username, claim string) error {
+	return f(ctx, username, claim)
+}
 
 func withLoginTimes(t *testing.T, r LoginRecorder) *kubeconfigGenerator {
 	t.Helper()
@@ -68,7 +70,7 @@ func TestEverySignInStampsTheTimes(t *testing.T) {
 // A write failure never fails the sign-in, and the line it logs names no one.
 func TestFailedStampDoesNotFailTheSignIn(t *testing.T) {
 	var asked []string
-	gen := withLoginTimes(t, recorderFn(func(_ context.Context, u string) error {
+	gen := withLoginTimes(t, recorderFn(func(_ context.Context, u, _ string) error {
 		asked = append(asked, u)
 		return errors.New("recording the sign-in: Forbidden (403)")
 	}))
@@ -87,7 +89,7 @@ func TestFailedStampDoesNotFailTheSignIn(t *testing.T) {
 // carries no human marker, is not.
 func TestOnlyPeopleAreStamped(t *testing.T) {
 	called := false
-	gen := withLoginTimes(t, recorderFn(func(context.Context, string) error { called = true; return nil }))
+	gen := withLoginTimes(t, recorderFn(func(context.Context, string, string) error { called = true; return nil }))
 	svc := userinfo.NewDefaultUser("svc", "random", []string{"devs"}, nil)
 	svc.Subject = userinfo.Subject{Issuer: "idp", ID: "svc-sub"}
 	_, err := gen.Generate(storage.StrategyServiceAccount, svc)
@@ -99,7 +101,7 @@ func TestOnlyPeopleAreStamped(t *testing.T) {
 // the option records nothing.
 func TestNoStampWithoutASignIn(t *testing.T) {
 	called := false
-	gen := withLoginTimes(t, recorderFn(func(context.Context, string) error { called = true; return nil }))
+	gen := withLoginTimes(t, recorderFn(func(context.Context, string, string) error { called = true; return nil }))
 	refuse := Admit(func(userinfo.Info) error { return errors.New("no") })
 	_, err := gen.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC), refuse)
 	require.Error(t, err)

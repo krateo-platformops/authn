@@ -1128,10 +1128,24 @@ retried against the new version, up to 5 attempts.
 
 A failed write is logged (`sign-in times not recorded`, naming no one) and **never fails the sign-in**.
 
-The chart gives authn, in that namespace only, `get`, `create` and `update` on ConfigMaps, Roles and RoleBindings
-(`TestChartLoginTimesGrantsAuthnExactlyThat` fails on anything wider). The objects are tiny and authn doesn't remove
-them: it has no event for a person being removed, and the expired-credential sweeps work on Secrets, so a removed
-person's ConfigMap, Role and RoleBinding stay until an operator deletes the namespace's objects.
+**Leaving.** The RoleBinding is a grant and the ConfigMap is personal data, so the three objects are tied together:
+
+- All three carry the label `identity.krateo.io/user=<username>` (the exact username), so identity lifecycle finds the
+  person's grant. A username that is not a valid label value (an LDAP `uid` with `@` or a space, say) is not changed:
+  the label is left off and one line is logged (`sign-in times kept without the user label`, naming no one).
+- The RoleBinding is written first; the ConfigMap and the Role carry an `ownerReference` to it with
+  `blockOwnerDeletion: true`. Deleting the RoleBinding with foreground propagation therefore removes both, and authn
+  has no deprovision logic of its own. When the RoleBinding can't be written, nothing personal is. A RoleBinding that
+  was deleted and made again has a new UID: the next sign-in points the dependents at it.
+- A person's ConfigMap records a digest (`authn.krateo.io/claim-sha256`) of the verified identity's claim (issuer and
+  subject). A different identity signing in under the same username (the old account was removed without its objects)
+  does not inherit the previous holder's `lastLogin`: its `previousLogin` is empty.
+
+The chart gives authn, in that namespace only, `get`, `create` and `update` on ConfigMaps, Roles and RoleBindings, and
+`update` on `rolebindings/finalizers` (what the API server asks for an owner reference with `blockOwnerDeletion` when
+`OwnerReferencesPermissionEnforcement` is on); `TestChartLoginTimesGrantsAuthnExactlyThat` fails on anything wider.
+If a person is removed some other way than by deleting their RoleBinding, their objects stay: they are tiny, and authn
+has no event for a removal.
 
 ### Expired credentials are stripped, never deleted
 A person's session Secret, `<username>-clientconfig`, holds the credential (the client

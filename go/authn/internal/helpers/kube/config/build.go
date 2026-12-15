@@ -164,7 +164,7 @@ type GeneratorOption func(*kubeconfigGenerator)
 
 // LoginRecorder stamps a person's sign-in time (internal/logintimes).
 type LoginRecorder interface {
-	Record(ctx context.Context, username string) error
+	Record(ctx context.Context, username, claim string) error
 }
 
 // LoginTimes makes Generate record each person's successful sign-in with r:
@@ -322,7 +322,7 @@ func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo useri
 	issued, err := g.generate(strategy, userInfo, opts...)
 	issued.Claim = verifiedClaim(strategy, userInfo)
 	if err == nil {
-		g.recordLogin(userInfo, NewIssueOptions(opts...))
+		g.recordLogin(userInfo, issued.Claim, NewIssueOptions(opts...))
 	}
 	return issued, err
 }
@@ -331,11 +331,11 @@ func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo useri
 // logged, without naming anyone, and never fails the sign-in. Only a person's
 // sign-in is stamped: a credential for a service identity carries no
 // userinfo.HumanGroup.
-func (g *kubeconfigGenerator) recordLogin(user userinfo.Info, o IssueOptions) {
+func (g *kubeconfigGenerator) recordLogin(user userinfo.Info, claim string, o IssueOptions) {
 	if g.loginTimes == nil || !slices.Contains(user.GetGroups(), userinfo.HumanGroup) {
 		return
 	}
-	if err := g.loginTimes.Record(context.Background(), user.GetUserName()); err != nil {
+	if err := g.loginTimes.Record(context.Background(), user.GetUserName(), claim); err != nil {
 		log := o.logger(g.log)
 		log.Warn().Err(err).Msg("sign-in times not recorded")
 	}

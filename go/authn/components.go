@@ -65,7 +65,7 @@ func newComponents(c componentConfig) components {
 		if cli, err := kubernetes.NewForConfig(c.RestConfig); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the sign-in times client", err)).Msg("sign-in times are not recorded")
 		} else {
-			genOpts = append(genOpts, kubeconfig.LoginTimes(&logintimes.Recorder{Client: cli, Namespace: c.LoginTimesNamespace}))
+			genOpts = append(genOpts, kubeconfig.LoginTimes(&logintimes.Recorder{Client: cli, Namespace: c.LoginTimesNamespace, Log: c.Log}))
 		}
 	}
 	return components{

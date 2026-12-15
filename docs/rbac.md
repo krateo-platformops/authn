@@ -16,7 +16,7 @@ that identity is allowed to do is decided entirely by ordinary Kubernetes **RBAC
 `RoleBinding` or `ClusterRoleBinding` for a person's access to the cluster — see [behavior](./behavior.md)
 (`spec.groups[]` "become the issued cert's `O=` … authn never authors RBAC"). The one exception is
 opt-in and narrow: with `loginTimes.namespace` set, authn gives each person a Role and RoleBinding in that
-namespace that let them `get` the one ConfigMap holding their own sign-in times, and nothing else
+namespace that let them `get` the one ConfigMap holding their own sign-in times, and nothing else; the RoleBinding owns the ConfigMap and the Role, so deleting it removes them
 ([behavior](./behavior.md#sign-in-times-previouslogin-and-lastlogin)).
 
 This guide traces the bridge between the two: how the certificate encodes the user and

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/authn/internal/logintimes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -86,10 +87,7 @@ func TestChartLoginTimesGrantsAuthnExactlyThat(t *testing.T) {
 	b, _ := yaml.Marshal(role)
 	var r rbacv1.Role
 	require.NoError(t, yaml.Unmarshal(b, &r))
-	assert.Equal(t, []rbacv1.PolicyRule{
-		{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get", "create", "update"}},
-		{APIGroups: []string{"rbac.authorization.k8s.io"}, Resources: []string{"roles", "rolebindings"}, Verbs: []string{"get", "create", "update"}},
-	}, r.Rules, "anything wider fails this")
+	assert.Equal(t, logintimes.AuthnRules(), r.Rules, "anything wider, or narrower, fails this")
 	for _, rule := range r.Rules {
 		assert.Empty(t, rule.ResourceNames)
 		assert.Empty(t, rule.NonResourceURLs)
@@ -97,6 +95,7 @@ func TestChartLoginTimesGrantsAuthnExactlyThat(t *testing.T) {
 		assert.NotContains(t, rule.Verbs, "delete")
 		assert.NotContains(t, rule.Verbs, "list")
 		assert.NotContains(t, rule.Verbs, "escalate")
+		assert.NotContains(t, rule.Verbs, "patch")
 		assert.NotContains(t, rule.Verbs, "bind")
 		assert.NotContains(t, rule.Resources, "secrets")
 	}
