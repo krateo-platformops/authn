@@ -152,7 +152,8 @@ expiredCredentials:
 # 16 hex characters of the SHA-256 of the username: data.lastLogin (this sign-in) and data.previousLogin (the
 # one before it, "" at a first sign-in), both RFC 3339 UTC. authn also gives the person a Role and RoleBinding
 # that let them `get` that one ConfigMap and nothing else, so they read their own times and can't change them. All three
-# carry the label identity.krateo.io/user=<username> (when it is a valid label value), and the RoleBinding owns the
+# carry the label identity.krateo.io/user=<usernames.Bounded(username, 56)> (when it is a valid label value) and the
+# annotation identity.krateo.io/username=<username>, and the RoleBinding owns the
 # ConfigMap and the Role: deleting it (foreground) removes them.
 # The chart creates the namespace (kept on uninstall) and authn's Role in it: ConfigMaps, Roles and
 # RoleBindings, get/create/update, plus update on rolebindings/finalizers, nothing cluster-scoped. A failed write is logged and never fails a

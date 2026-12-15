@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/logtest"
+	"github.com/krateo-platformops/plumbing/usernames"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -292,8 +293,9 @@ func TestObjectsAreLabelledAndOwnedByTheBinding(t *testing.T) {
 	assert.Empty(t, b.OwnerReferences, "the RoleBinding is the owner, owned by nothing")
 	assert.Equal(t, want, role.OwnerReferences)
 	assert.Equal(t, want, cm.OwnerReferences)
-	for _, l := range []map[string]string{b.Labels, role.Labels, cm.Labels} {
-		assert.Equal(t, "alice.smith", l[UserLabel])
+	for _, o := range []metav1.Object{b, role, cm} {
+		assert.Equal(t, usernames.Bounded("alice.smith", 56), o.GetLabels()[UserLabel])
+		assert.Equal(t, "alice.smith", o.GetAnnotations()[UsernameAnnotation], "the exact username")
 	}
 }
 
@@ -354,38 +356,67 @@ func TestOlderObjectsGainLabelAndOwner(t *testing.T) {
 	cm, _ := c.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{})
 	role, _ := c.RbacV1().Roles(ns).Get(ctx, name, metav1.GetOptions{})
 	b, _ := c.RbacV1().RoleBindings(ns).Get(ctx, name, metav1.GetOptions{})
-	for _, l := range []map[string]string{cm.Labels, role.Labels, b.Labels} {
-		assert.Equal(t, "alice", l[UserLabel])
+	for _, o := range []metav1.Object{cm, role, b} {
+		assert.Equal(t, "alice", o.GetLabels()[UserLabel])
+		assert.Equal(t, "alice", o.GetAnnotations()[UsernameAnnotation])
 	}
 	assert.Len(t, cm.OwnerReferences, 1)
 	assert.Len(t, role.OwnerReferences, 1)
 	assert.Equal(t, "2026-12-01T00:00:00Z", cm.Data[KeyPrevious], "the history is kept")
 }
 
-// A username that is not a valid label value is not mangled: the label is left
-// off (the owners still apply) and the notice names no one.
-func TestUnsafeUsernameGetsNoLabel(t *testing.T) {
-	buf, log := logtest.Capture()
-	c := newFake()
-	clk := &clock{}
-	r := newRecorder(c, clk)
-	r.Log = log
-	user := logtest.Marker + "@example.test" // '@' is not allowed in a label value
-	require.NoError(t, r.Record(context.Background(), user, ""))
-	name := Name(user)
-	b, _ := c.RbacV1().RoleBindings(ns).Get(context.Background(), name, metav1.GetOptions{})
-	cm, _ := c.CoreV1().ConfigMaps(ns).Get(context.Background(), name, metav1.GetOptions{})
-	assert.NotContains(t, b.Labels, UserLabel)
-	assert.NotContains(t, cm.Labels, UserLabel)
-	assert.Len(t, cm.OwnerReferences, 1, "still owned by the binding")
-	assert.Contains(t, buf.String(), "without the user label")
-	logtest.NoIdentity(t, buf)
-	for _, bad := range []string{"has space", "-lead", "trail-", "a/b", string(make([]byte, 64))} {
-		assert.NotEmpty(t, validationErrors(bad), bad)
+// The label is usernames.Bounded(username, 56) when that is a valid label value; the
+// annotation is the exact username, always. An LDAP uid like John.Smith (an uppercase
+// first letter) bounds to a value starting with '-', which is no label: it is left off,
+// the annotation stays, the owners still apply, and the notice names no one.
+func TestLabelIsBoundedAndTheAnnotationAlwaysExact(t *testing.T) {
+	for _, tc := range []struct {
+		name, user string
+		label      bool
+	}{
+		{"plain", "alice", true},
+		{"with a dot", "alice.smith", true},
+		{"an email-shaped name that starts lowercase", logtest.Marker + "@example.test", true},
+		{"a long name", "a" + string(bytesOf('b', 100)), true},
+		{"an LDAP uid with an uppercase first letter", "John.Smith", false},
+		{"an LDAP uid starting with a symbol", "_svc.account", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf, log := logtest.Capture()
+			c := newFake()
+			r := newRecorder(c, &clock{})
+			r.Log = log
+			require.NoError(t, r.Record(context.Background(), tc.user, ""))
+			name := Name(tc.user)
+			b, _ := c.RbacV1().RoleBindings(ns).Get(context.Background(), name, metav1.GetOptions{})
+			role, _ := c.RbacV1().Roles(ns).Get(context.Background(), name, metav1.GetOptions{})
+			cm, _ := c.CoreV1().ConfigMaps(ns).Get(context.Background(), name, metav1.GetOptions{})
+			for _, o := range []metav1.Object{b, role, cm} {
+				assert.Equal(t, tc.user, o.GetAnnotations()[UsernameAnnotation], "the annotation is always the exact username")
+				if tc.label {
+					v := usernames.Bounded(tc.user, 56)
+					assert.Equal(t, v, o.GetLabels()[UserLabel])
+					assert.Empty(t, validation.IsValidLabelValue(v))
+				} else {
+					assert.NotContains(t, o.GetLabels(), UserLabel)
+				}
+			}
+			assert.Len(t, cm.OwnerReferences, 1, "still owned by the binding")
+			if !tc.label {
+				assert.Contains(t, buf.String(), "without the user label")
+			}
+			logtest.NoIdentityIfAny(t, buf)
+		})
 	}
 }
 
-func validationErrors(v string) []string { return validation.IsValidLabelValue(v) }
+func bytesOf(c byte, n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = c
+	}
+	return b
+}
 
 // Another identity under the same username does not inherit the previous
 // holder's lastLogin.

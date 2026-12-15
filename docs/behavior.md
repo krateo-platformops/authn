@@ -1130,9 +1130,13 @@ A failed write is logged (`sign-in times not recorded`, naming no one) and **nev
 
 **Leaving.** The RoleBinding is a grant and the ConfigMap is personal data, so the three objects are tied together:
 
-- All three carry the label `identity.krateo.io/user=<username>` (the exact username), so identity lifecycle finds the
-  person's grant. A username that is not a valid label value (an LDAP `uid` with `@` or a space, say) is not changed:
-  the label is left off and one line is logged (`sign-in times kept without the user label`, naming no one).
+- All three carry the label `identity.krateo.io/user=<usernames.Bounded(username, 56)>` (plumbing's frozen scheme, the
+  one `authn.krateo.io/username-label` uses), so identity lifecycle finds the person's grant, and always the annotation
+  `identity.krateo.io/username=<the exact username>`. The label is stamped only when that is a valid label value: an
+  LDAP `uid` such as `John.Smith` (an uppercase first letter) bounds to a value starting with `-`, so the label is left
+  off, one line is logged (`sign-in times kept without the user label`, naming no one) and the annotation still says
+  whose it is. authn does not normalise LDAP usernames. Identity lifecycle is a consumer of this scheme, like the
+  tenant policy (the algorithm and the bound 56 are frozen, see plumbing's `usernames.Bounded`).
 - The RoleBinding is written first; the ConfigMap and the Role carry an `ownerReference` to it with
   `blockOwnerDeletion: true`. Deleting the RoleBinding with foreground propagation therefore removes both, and authn
   has no deprovision logic of its own. When the RoleBinding can't be written, nothing personal is. A RoleBinding that
