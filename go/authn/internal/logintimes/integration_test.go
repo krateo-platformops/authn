@@ -6,6 +6,7 @@ package logintimes
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -32,11 +33,27 @@ var (
 
 const loginsNS = "logins"
 
+const kindConfig = `kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+kubeadmConfigPatches:
+- |
+  kind: ClusterConfiguration
+  apiServer:
+    extraArgs:
+      enable-admission-plugins: OwnerReferencesPermissionEnforcement
+`
+
 func TestMain(m *testing.M) {
 	restore := e2e.PinKubeconfig("authn-logintimes")
+	// OwnerReferencesPermissionEnforcement on, as a hardened cluster has it: setting an
+	// ownerReference with blockOwnerDeletion then asks for update on the owner's finalizers.
+	cfgFile := filepath.Join(os.TempDir(), "authn-logintimes-kind.yaml")
+	if err := os.WriteFile(cfgFile, []byte(kindConfig), 0o600); err != nil {
+		panic(err)
+	}
 	testenv = env.New()
 	testenv.Setup(
-		envfuncs.CreateCluster(kind.NewProvider(), clusterName),
+		envfuncs.CreateClusterWithConfig(kind.NewProvider(), clusterName, cfgFile),
 		e2e.CreateNamespace(loginsNS),
 	).Finish(
 		envfuncs.DestroyCluster(clusterName),
@@ -115,6 +132,49 @@ func TestAgainstARealAPIServer(t *testing.T) {
 		assert.True(t, apierrors.IsForbidden(err))
 		_, err = authn.CoreV1().Secrets(loginsNS).List(ctx, metav1.ListOptions{})
 		assert.True(t, apierrors.IsForbidden(err))
+
+		// Control: the same authn Role WITHOUT update on rolebindings/finalizers cannot make the
+		// ownership (the plugin is on), so that grant is what lets the flow work.
+		var noFin []rbacv1.PolicyRule
+		for _, r := range AuthnRules() {
+			if len(r.Resources) == 1 && r.Resources[0] == "rolebindings/finalizers" {
+				continue
+			}
+			noFin = append(noFin, r)
+		}
+		_, err = admin.RbacV1().Roles(loginsNS).Create(ctx, &rbacv1.Role{
+			ObjectMeta: metav1.ObjectMeta{Name: "authn-nofinalizers"}, Rules: noFin}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		_, err = admin.RbacV1().RoleBindings(loginsNS).Create(ctx, &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "authn-nofinalizers"},
+			Subjects:   []rbacv1.Subject{{Kind: "User", APIGroup: rbacv1.GroupName, Name: "authn-nofin"}},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "authn-nofinalizers"}}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		noFin2 := as(rc, "authn-nofin")
+		// Until the authorizer has seen the grant a get is Forbidden; once it has, it is NotFound.
+		require.NoError(t, wait.PollUntilContextTimeout(ctx, time.Second, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+			_, err := noFin2.CoreV1().ConfigMaps(loginsNS).Get(ctx, "x", metav1.GetOptions{})
+			return apierrors.IsNotFound(err), nil
+		}))
+		noFinRec := &Recorder{Client: noFin2, Namespace: loginsNS}
+		ctlErr := noFinRec.Record(ctx, "carol", "oidc|idp|c")
+		require.Error(t, ctlErr, "without update on rolebindings/finalizers the ownership is refused")
+		assert.True(t, apierrors.IsForbidden(ctlErr), "forbidden, got %v", ctlErr)
+		_, err = admin.CoreV1().ConfigMaps(loginsNS).Get(ctx, Name("carol"), metav1.GetOptions{})
+		assert.True(t, apierrors.IsNotFound(err), "no personal ConfigMap was written for carol")
+		_, err = admin.RbacV1().Roles(loginsNS).Get(ctx, Name("carol"), metav1.GetOptions{})
+		assert.True(t, apierrors.IsNotFound(err) || err == nil, "whatever remains is only a Role") // best effort
+
+		// ... and with the finalizers rule added, the same call works.
+		withFin, _ := admin.RbacV1().Roles(loginsNS).Get(ctx, "authn-nofinalizers", metav1.GetOptions{})
+		withFin.Rules = AuthnRules()
+		_, err = admin.RbacV1().Roles(loginsNS).Update(ctx, withFin, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		var okErr error
+		require.NoError(t, wait.PollUntilContextTimeout(ctx, time.Second, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+			okErr = noFinRec.Record(ctx, "carol", "oidc|idp|c")
+			return okErr == nil, nil
+		}), "with the rule added it works: %v", okErr)
 
 		// Leaver flow: identity lifecycle deletes the RoleBinding, foreground.
 		fg := metav1.DeletePropagationForeground

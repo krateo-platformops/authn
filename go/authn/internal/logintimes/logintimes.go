@@ -123,15 +123,23 @@ func (r *Recorder) Record(ctx context.Context, username, claim string) error {
 	// RoleBinding, which owns the Role and the ConfigMap: the Role gets its owner,
 	// and the ConfigMap, the personal data, is written only once the RoleBinding
 	// exists, so nothing personal can outlive the person's grant.
-	if err := r.ensureRole(ctx, name, lbls, anns, nil); err != nil {
+	created, err := r.ensureRole(ctx, name, lbls, anns, nil)
+	if err != nil {
 		return err
 	}
 	owner, err := r.ensureBinding(ctx, name, username, lbls, anns)
 	if err != nil {
+		if created {
+			// This call made the Role and its RoleBinding can't be written: leave no stray
+			// object. Best effort; the next sign-in makes both.
+			if derr := r.Client.RbacV1().Roles(r.Namespace).Delete(ctx, name, metav1.DeleteOptions{}); derr != nil && !apierrors.IsNotFound(derr) {
+				r.Log.Warn().Err(kerr.Wrap("removing the unused sign-in times Role", derr)).Msg("sign-in times Role left behind")
+			}
+		}
 		return err
 	}
 	return errors.Join(
-		r.ensureRole(ctx, name, lbls, anns, owner),
+		func() error { _, err := r.ensureRole(ctx, name, lbls, anns, owner); return err }(),
 		r.stamp(ctx, name, lbls, anns, owner, claim),
 	)
 }
@@ -255,7 +263,8 @@ func (r *Recorder) stamp(ctx context.Context, name string, lbls, anns map[string
 
 // AuthnRules is what authn's own Role in the sign-in times namespace grants, and
 // the chart renders exactly this (TestChartLoginTimesGrantsAuthnExactlyThat):
-// ConfigMaps, Roles and RoleBindings, get, create and update, and update on the
+// ConfigMaps, Roles and RoleBindings, get, create and update, delete on Roles (to undo a
+// half-made grant), and update on the
 // RoleBinding finalizers subresource, which the API server asks of whoever sets an
 // ownerReference with blockOwnerDeletion to a RoleBinding when
 // OwnerReferencesPermissionEnforcement is on. Namespaced; nothing else.
@@ -263,6 +272,8 @@ func AuthnRules() []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
 		{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get", "create", "update"}},
 		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"roles", "rolebindings"}, Verbs: []string{"get", "create", "update"}},
+		// Only to take back a Role this very sign-in created when its RoleBinding can't be written.
+		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"roles"}, Verbs: []string{"delete"}},
 		{APIGroups: []string{rbacv1.GroupName}, Resources: []string{"rolebindings/finalizers"}, Verbs: []string{"update"}},
 	}
 }
@@ -280,7 +291,7 @@ func RoleRules(name string) []rbacv1.PolicyRule {
 // ensureRole makes the person's Role exist as it should, creating or updating it,
 // never duplicating it. owner, when set, becomes its owner (their RoleBinding);
 // nil leaves the owners as they are.
-func (r *Recorder) ensureRole(ctx context.Context, name string, lbls, anns map[string]string, owner []metav1.OwnerReference) error {
+func (r *Recorder) ensureRole(ctx context.Context, name string, lbls, anns map[string]string, owner []metav1.OwnerReference) (created bool, _ error) {
 	roles := r.Client.RbacV1().Roles(r.Namespace)
 	want := RoleRules(name)
 	got, err := roles.Get(ctx, name, metav1.GetOptions{})
@@ -291,14 +302,14 @@ func (r *Recorder) ensureRole(ctx context.Context, name string, lbls, anns map[s
 			Rules:      want,
 		}, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
-			return nil
+			return false, nil
 		}
-		return kerr.Wrap("granting the sign-in times", err)
+		return err == nil, kerr.Wrap("granting the sign-in times", err)
 	case err != nil:
-		return kerr.Wrap("reading the sign-in times Role", err)
+		return false, kerr.Wrap("reading the sign-in times Role", err)
 	}
 	if slices.EqualFunc(got.Rules, want, equalRule) && hasLabels(got.Labels, lbls) && hasLabels(got.Annotations, anns) && (owner == nil || sameOwners(got.OwnerReferences, owner)) {
-		return nil
+		return false, nil
 	}
 	next := got.DeepCopy()
 	next.Rules = want
@@ -308,7 +319,7 @@ func (r *Recorder) ensureRole(ctx context.Context, name string, lbls, anns map[s
 		next.OwnerReferences = owner
 	}
 	_, err = roles.Update(ctx, next, metav1.UpdateOptions{})
-	return kerr.Wrap("granting the sign-in times", err)
+	return false, kerr.Wrap("granting the sign-in times", err)
 }
 
 // ensureBinding makes the person's RoleBinding exist as it should and returns the

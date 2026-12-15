@@ -320,6 +320,8 @@ func TestBindingFirstAndNothingWithoutIt(t *testing.T) {
 	require.Error(t, newRecorder(c2, clk).Record(context.Background(), "alice", ""))
 	cms, _ := c2.CoreV1().ConfigMaps(ns).List(context.Background(), metav1.ListOptions{})
 	assert.Empty(t, cms.Items)
+	roles, _ := c2.RbacV1().Roles(ns).List(context.Background(), metav1.ListOptions{})
+	assert.Empty(t, roles.Items, "the Role this call made is taken back: no stray object")
 }
 
 // A RoleBinding that was deleted and made again has a new UID: the dependents
@@ -447,4 +449,19 @@ func TestAnotherIdentityDoesNotInheritTheLastLogin(t *testing.T) {
 	cm, _ := c.CoreV1().ConfigMaps(ns).Get(ctx, Name("alice"), metav1.GetOptions{})
 	assert.NotEmpty(t, cm.Annotations[ClaimDigestAnnotation])
 	assert.NotContains(t, cm.Annotations[ClaimDigestAnnotation], "sub-2", "a digest, not the claim")
+}
+
+// A Role that already existed (made by an earlier sign-in) is not deleted when the
+// RoleBinding can't be written: only what this call created is taken back.
+func TestOnlyAFreshRoleIsTakenBack(t *testing.T) {
+	c := newFake()
+	clk := &clock{}
+	require.NoError(t, newRecorder(c, clk).Record(context.Background(), "alice", ""))
+	require.NoError(t, c.RbacV1().RoleBindings(ns).Delete(context.Background(), Name("alice"), metav1.DeleteOptions{}))
+	c.PrependReactor("create", "rolebindings", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "rolebindings"}, "x", errors.New("no"))
+	})
+	require.Error(t, newRecorder(c, clk).Record(context.Background(), "alice", ""))
+	_, err := c.RbacV1().Roles(ns).Get(context.Background(), Name("alice"), metav1.GetOptions{})
+	assert.NoError(t, err, "the earlier Role stays")
 }

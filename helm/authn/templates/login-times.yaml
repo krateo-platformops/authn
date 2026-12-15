@@ -32,6 +32,10 @@ rules:
 - apiGroups: ["rbac.authorization.k8s.io"]
   resources: ["roles", "rolebindings"]
   verbs: ["get", "create", "update"]
+# Only to take back a Role that a sign-in made when it could not write the person's RoleBinding.
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles"]
+  verbs: ["delete"]
 # A person's ConfigMap and Role are owned by their RoleBinding (deleting it removes them). With
 # OwnerReferencesPermissionEnforcement the API server asks for update on the owner's finalizers to set that.
 - apiGroups: ["rbac.authorization.k8s.io"]

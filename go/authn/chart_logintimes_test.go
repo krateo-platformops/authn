@@ -92,7 +92,9 @@ func TestChartLoginTimesGrantsAuthnExactlyThat(t *testing.T) {
 		assert.Empty(t, rule.ResourceNames)
 		assert.Empty(t, rule.NonResourceURLs)
 		assert.NotContains(t, rule.Verbs, "*")
-		assert.NotContains(t, rule.Verbs, "delete")
+		if !(len(rule.Resources) == 1 && rule.Resources[0] == "roles") {
+			assert.NotContains(t, rule.Verbs, "delete", "delete only on roles, to undo a half-made grant")
+		}
 		assert.NotContains(t, rule.Verbs, "list")
 		assert.NotContains(t, rule.Verbs, "escalate")
 		assert.NotContains(t, rule.Verbs, "patch")
