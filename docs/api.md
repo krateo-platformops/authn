@@ -24,7 +24,7 @@ operator namespace** (`POD_NAMESPACE`).
 
 | CRD | Kind | Configures |
 |---|---|---|
-| `users.basic.authn.krateo.io` | `User` | A basic-auth user: `spec.passwordRef` (Secret selector, required), `displayName`, `avatarURL`, `groups[]`. `metadata.name` is the username. |
+| `users.basic.authn.krateo.io` | `User` | A basic-auth user: `spec.passwordRef` (Secret selector, required), `displayName`, `avatarURL`, `groups[]`, `disabled` (optional, see below). `metadata.name` is the username. |
 | `serviceaccounts.serviceaccount.authn.krateo.io` | `ServiceAccount` | The intra-service exchange **allowlist**: `spec.serviceAccountRef {namespace,name}` (required — the k8s SA allowed to exchange its token), `groups[]` (→ issued cert `O=`), `displayName`, optional `delegation` {`allowed`, `maxDepth` (3, 1–8), `subjectTokens[]` {`oidcConfig`, `audiences[]`}, `audiences[]`, `audienceRequired`, `subjectAudiences[]`} lets the service use `POST /delegate`, exchange an identity provider's access tokens from the listed OIDCConfigs (#155), ask for the listed token audiences (and, with `audienceRequired`, for nothing else), and exchange authn tokens that are for one of its own `subjectAudiences`, optional `clientAssertion` {`certificateSecretName`} lets it authenticate at the internal `POST /delegate/token` with a JWT it signs (RFC 7523), optional `principal` (`agent`, `controller` or `service`, the default) is signed into its tokens as the `principal` claim, optional `usernameCheck` {`allowed`} lets the service use the internal `POST /usernames/check`. `metadata.name` is the issued username. |
 | `ldapconfigs.ldap.authn.krateo.io` | `LDAPConfig` | An LDAP server: `dialURL` + `baseDN` (required), optional `bindDN`/`bindSecret` (anonymous bind if omitted), `tls` (StartTLS) and `tlsCA` (a Secret key with the server's CA; the server's certificate is always verified, #160), `graphics`; optional `groupSearch` {`baseDN` (`spec.baseDN`), `filter` (`(\|(member={{.DN}})(uniqueMember={{.DN}}))`), `nameAttribute` (`cn`)} finds the user's groups (#72, [below](#ldap-group-search)). |
 | `oauthconfigs.oauth.authn.krateo.io` | `OAuthConfig` | An OAuth2 provider: `clientID`, `clientSecretRef`, `authURL`, `tokenURL`, `redirectURL`, `scopes[]` (all required), optional `authStyle`, `restActionRef`, `graphics`. Sign-in needs `restActionRef`: its answer names the user, and must carry `subject`, the provider's stable user id (since 0.41.0). |
@@ -369,6 +369,7 @@ warn line). An unknown LDAP user was a `404` before; it is now this `403`.
 |---|---|---|---|
 | `MissingCredentials` | 401 | No `Authorization: Basic` header (also sets `WWW-Authenticate`) | Send credentials |
 | `InvalidCredentials` | 403 | Unknown user, unusable user name or wrong password, answered alike | Retype credentials |
+| `UserDisabled` | 403 | The password is right but the `User`'s `spec.disabled` is true. Only a caller holding the password gets it; a wrong password to a disabled `User` is `InvalidCredentials`. Nothing is issued | Tell an administrator |
 | `UserLookupFailed` | 500 | authn could not read the `User` | Retry later |
 | `PasswordSecretMissing` | 500 | The `User` has no `passwordRef`, or its Secret or key doesn't exist | Tell an administrator |
 | `PasswordLookupFailed` | 500 | authn could not read the password Secret | Retry later |

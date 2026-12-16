@@ -197,7 +197,11 @@ branches they drive, not every line authn can log.
   `WWW-Authenticate` if absent. Password compared in constant time (SHA-256 digests, `subtle.ConstantTimeCompare`) against the plaintext in the Secret
   keyed by `User.spec.passwordRef` (`validate`, `basic/login.go`). An unknown user and
   a wrong password are the same refusal, `403` `InvalidCredentials`, with a
-  byte-identical body; the real reason is logged only (`status.RefusedPrivately`). A
+  byte-identical body; the real reason is logged only (`status.RefusedPrivately`). The
+  password is checked first: the right password of a `User` with `spec.disabled: true`
+  is `403` `UserDisabled` (nothing issued, no Secret written), a wrong one stays
+  `InvalidCredentials`, so a disabled user can't be told from an enabled one without
+  the password. A
   User or Secret authn can't read, or a Secret that is missing or lacks the key, is a
   `500` with its
   cause (`UserLookupFailed`, `PasswordLookupFailed`, `PasswordSecretMissing`). Every
@@ -319,6 +323,11 @@ controller that writes status — and it resolves them **in its operator namespa
 - `spec.passwordRef` (`SecretKeySelector`, required) — Secret holding the password.
 - `spec.displayName`, `spec.avatarURL` (both required by the CRD schema),
   `spec.groups[]` (optional).
+- `spec.disabled` (`bool`, optional, default false) — while true, `/basic/login`
+  refuses the user's new sign-ins (`403` `UserDisabled`); the password Secret is kept,
+  and setting it back to false (or removing it) restores sign-in. It stops **new**
+  sign-ins only: credentials already issued stay valid until they expire (revocation
+  is tracked in #192). SSO users are disabled at their identity provider, not here.
 
 ### `ServiceAccount` (`serviceaccount.authn.krateo.io`) — `apis/authn/serviceaccount/v1alpha1/types.go`
 The intra-service-auth exchange allowlist; `metadata.name` is the issued username

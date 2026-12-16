@@ -17,6 +17,14 @@ type UserSpec struct {
 
 	// Groups the groups user belongs to.
 	Groups []string `json:"groups,omitempty"`
+
+	// Disabled, while true, makes /basic/login refuse the user's new
+	// sign-ins (403 UserDisabled, once the right password is given). The
+	// password Secret is kept, and setting it back to false (or removing it)
+	// restores sign-in. Credentials already issued stay valid until they
+	// expire.
+	// +optional
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // +kubebuilder:object:root=true
