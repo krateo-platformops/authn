@@ -158,10 +158,10 @@ func TestScopedGrant(t *testing.T) {
 func TestScopedCallersAndTTL(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(""))
-	byName := `{"reservedPrefixes":["acme:p:"],"policies":[{"name":"p","callers":{"usernames":["kagent"]},"audience":"acme-p","groupPrefix":"acme:p:","namespaces":["tenant-a"]}]}`
+	byName := `{"reservedPrefixes":["krateo:p:"],"policies":[{"name":"p","callers":{"usernames":["kagent"]},"audience":"acme-p","groupPrefix":"krateo:p:","namespaces":["tenant-a"]}]}`
 	h, _ := k.scopedRoute(t, rc, byName, clusterWith("tenant-a"), &fakeGenerator{})
 	out, nfo := issued(t, k, exchange(h, "sa", scopedForm("p", "tenant-a", "ttl", "2m")))
-	assert.Equal(t, []string{"acme:p:tenant-a"}, nfo.Groups)
+	assert.Equal(t, []string{"krateo:p:tenant-a"}, nfo.Groups)
 	assert.InDelta(t, (2 * time.Minute).Seconds(), out.ExpiresIn, 2)
 
 	// With no ttl, the policy's default (10m) applies (this policy sets none).

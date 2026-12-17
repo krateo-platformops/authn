@@ -22,11 +22,14 @@ group `<groupPrefix><namespace>`, `act.sub` = the caller, principal `service`. N
 The credential is minted by `GenerateDelegated` with `ScopedDelegation(group)`, stored per (username, actor,
 groups) like any delegated credential.
 
-Order of checks (a caller a policy doesn't name learns nothing about namespaces): policy exists and names the
+Order of checks (a caller a policy doesn't name learns nothing about which namespaces exist: it is refused at the first check, before any namespace is read): policy exists and names the
 caller (one answer for both), per-caller rate limit (429), namespace matches a pattern, ttl within the policy's,
 namespace exists and is not terminating. A namespace the policy refuses and one that doesn't exist (or is
 terminating) get ONE identical 403 `NamespaceNotAllowed`, same bytes, so a caller can't probe which exist; only
-the audit record and the log tell them apart. The existence check is a `get namespaces`, which the chart grants only when a policy
+the audit record and the log tell them apart. This is not "learns nothing": a caller a policy names does learn
+that a namespace is allowed or not when an over-long `ttl` answers `TTLExceedsPolicy` for a namespace the
+patterns match and `NamespaceNotAllowed` for one they don't. That says what the patterns are, not whether the
+namespace exists. The existence check is a `get namespaces`, which the chart grants only when a policy
 is declared.
 
 ## Why /delegate and not a new endpoint
@@ -55,7 +58,11 @@ under a configured prefix with a delegated username. The prefixes live in a sepa
 must be in it (authn refuses to start otherwise): removing or renaming a policy never un-reserves a prefix, so a
 RoleBinding left behind can't be claimed by an IdP or LDAP group of that name. Remove an entry only after every
 binding for it is gone. Tokens already issued stay valid until `exp`: there is no revocation list. Prefixes may not overlap each other,
-`krateo:loa:`, `krateo:principal:human` or `system:`. OAuth clients whose groups fall under a prefix make
+`krateo:loa:`, `krateo:pam:`, `krateo:principal:human` or `system:`. A prefix must have the form
+`krateo:<name>:` (`<name>` a lowercase DNS-1123 label), checked at start and in the chart schema. Policies declare the
+platform's own groups, and identity sources can never assert `krateo:`; a prefix outside it, such as `cluster-`
+with the namespace `admins`, would build the name of a group that exists, and a scoped token would carry whatever
+that group is bound to. OAuth clients whose groups fall under a prefix make
 authn refuse to start.
 
 ## Audit
@@ -70,6 +77,22 @@ need, to be requested from the audit schema, map as: `namespace_not_allowed` (th
 namespace), `namespace_unavailable` (it doesn't exist or is terminating) and `ttl_exceeds_policy`; until then
 the first two are `invalid_request`.
 
+## Scoping is a binding convention
+
+authn enforces what a token's group is (`<groupPrefix><namespace>`, one group, no inherited ones), not what the
+group may do. A ClusterRoleBinding, or a RoleBinding in another namespace, that names `<groupPrefix><namespace>`
+gives the token cluster-wide or cross-namespace rights. Create a RoleBinding for the group in that namespace only.
+Refusing issuance when a ClusterRoleBinding names a group under a reserved prefix is possible (authn already lists
+bindings for the username guard) and is not done.
+
+## The credential outlives the token
+
+The stored certificate lasts at least `MinCertDuration` (10 minutes) and can be an earlier, longer one
+([#181](https://github.com/krateo-platformops/authn/issues/181)); the token is capped by the certificate, not the
+reverse. A policy `ttl` under 10 minutes shortens the token, not the credential, and editing or removing a policy
+doesn't shorten certificates already issued or revoke tokens (they are valid to `exp`). Deleting a namespace and
+creating another of the same name lets a live token carry its group into the new one, for at most its ttl.
+
 ## Audience, callers, rate limit and ttl
 
 Each policy has a required `audience`, which is the token's `aud`; a request can't choose it (`audience` is a
@@ -77,6 +100,7 @@ Each policy has a required `audience`, which is the token's `aud`; a request can
 anywhere that accepts authn tokens. Callers are matched by ServiceAccount mapping name only: matching by
 `spec.groups` would let whoever can write a mapping choose which policies it uses. Scoped issuance is rate
 limited per caller (token bucket, default 30 a minute, burst 10) because every grant costs a certificate
-signing request. There is no refresh: the policy's max ttl should be at least the caller's overall task
+signing request. The bucket is per route instance and per pod: the bearer route and `/delegate/token` have separate
+buckets, so with N replicas the effective limit is up to 2 x N times the configured rate. There is no refresh: the policy's max ttl should be at least the caller's overall task
 deadline plus 2 minutes (the canonical example: `incident-analysis`, audience `krateo-incident-analysis`,
 prefix `krateo:incident-analysis:`, `30m`), and the caller asks for a `ttl` covering its whole task.

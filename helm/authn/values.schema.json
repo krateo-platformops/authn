@@ -415,9 +415,9 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[^\\s,]+$"
+            "pattern": "^krateo:[a-z0-9]([-a-z0-9]*[a-z0-9])?:$"
           },
-          "description": "Group prefixes reserved on every path whether or not a policy uses them. Every policy's groupPrefix must be listed. Removing a policy never un-reserves its prefix: remove an entry only once every RoleBinding for it is gone. Issued tokens stay valid until exp."
+          "description": "Group prefixes reserved on every path whether or not a policy uses them, each of the form krateo:<name>: (<name> a lowercase DNS-1123 label). authn itself reserves krateo:pam:, krateo:loa: and krateo:principal:human, which a prefix may not overlap. Every policy's groupPrefix must be listed. Removing a policy never un-reserves its prefix: remove an entry only once every RoleBinding for it is gone. Issued tokens stay valid until exp."
         },
         "rateLimit": {
           "type": "object",
@@ -480,8 +480,8 @@
               "groupPrefix": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[^\\s,]+$",
-                "description": "What the issued group starts with, such as krateo:incident-analysis:. Must also be listed in delegation.reservedPrefixes. Must not overlap another policy's prefix, krateo:loa:, krateo:principal:human or system:."
+                "pattern": "^krateo:[a-z0-9]([-a-z0-9]*[a-z0-9])?:$",
+                "description": "What the issued group starts with, such as krateo:incident-analysis:. Must have the form krateo:<name>: (<name> a lowercase DNS-1123 label), so that it can never build the name of an existing group; must also be listed in delegation.reservedPrefixes; must not overlap another policy's prefix, krateo:loa:, krateo:principal:human, krateo:pam: or system:."
               },
               "namespaces": {
                 "type": "array",
@@ -495,8 +495,11 @@
               "ttl": {
                 "type": "string",
                 "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+                "not": {
+                  "pattern": "^(0+(\\.0+)?(ns|us|µs|ms|s|m|h))+$"
+                },
                 "default": "10m",
-                "description": "The longest a token lives, a Go duration (default 10m). A request may ask for less. There is no refresh: set it to at least the caller's overall task deadline plus 2 minutes."
+                "description": "The longest a token lives, a positive Go duration (default 10m; 0s is refused, as authn refuses to start with it). A request may ask for less. There is no refresh: set it to at least the caller's overall task deadline plus 2 minutes. The stored certificate lasts at least 10 minutes (and an earlier one may last longer), so a short ttl bounds the TOKEN, not the credential, and editing a policy does not shorten certificates already issued."
               },
               "audience": {
                 "type": "string",

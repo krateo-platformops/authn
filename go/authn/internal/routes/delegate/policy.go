@@ -207,11 +207,19 @@ func ParsePolicies(b []byte) (*PolicyConfig, error) {
 	return &cfg, nil
 }
 
-// checkPrefix refuses a prefix that is empty, holds whitespace or a comma, or
-// takes over what authn or Kubernetes grants.
+// prefixShape is what a delegation group prefix looks like: krateo:<name>:,
+// the platform's own namespace of groups. Policies declare platform groups,
+// and identity sources can never assert anything under krateo:, so a prefix
+// outside it could be built into the name of a group that exists, such as
+// "cluster-" with the namespace "admins" making "cluster-admins".
+var prefixShape = regexp.MustCompile(`^krateo:[a-z0-9]([-a-z0-9]*[a-z0-9])?:$`)
+
+// checkPrefix refuses a prefix that isn't of the form krateo:<name>: (a
+// lowercase DNS-1123 label between the colons), or that takes over what authn
+// or Kubernetes grants.
 func checkPrefix(g string) error {
-	if g == "" || strings.ContainsAny(g, " \t\n\r,") {
-		return errors.New("a group prefix must be set and hold no whitespace or comma")
+	if !prefixShape.MatchString(g) {
+		return fmt.Errorf("a group prefix must have the form krateo:<name>: (for example krateo:incident-analysis:), where <name> is a lowercase DNS-1123 label: it starts with krateo: so no existing group's name can be built from it, and ends in a colon so it can't run into the namespace; got %q", g)
 	}
 	for _, owned := range groupsOwnedByAuthn {
 		if strings.HasPrefix(g, owned) || strings.HasPrefix(owned, g) {

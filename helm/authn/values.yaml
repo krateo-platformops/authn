@@ -234,17 +234,35 @@ oauthClients:
 #                ONLY (never by its spec.groups, which whoever can write a mapping chooses). At least one
 #   audience:    required: the aud of every token the policy issues. A request can't choose it. The hop that
 #                accepts the token MUST check it
-#   groupPrefix: what the group starts with, such as "krateo:incident-analysis:". Prefixes of different
-#                policies don't overlap, and don't overlap krateo:loa:, krateo:principal:human or system:
+#   groupPrefix: what the group starts with: it MUST have the form krateo:<name>: (<name> a lowercase DNS-1123
+#                label), such as "krateo:incident-analysis:". Any other shape could build the name of a group that
+#                exists ("cluster-" with the namespace "admins" is "cluster-admins"), so authn refuses to start and
+#                the schema refuses to install. Prefixes of different policies don't overlap, and don't overlap
+#                krateo:loa:, krateo:pam:, krateo:principal:human or system:
 #   namespaces:  an allowlist of RE2 patterns, each matched against the whole namespace name and each
 #                compiling on its own; at least one
-#   ttl:         the longest a token lives, a Go duration (default 10m). A request may ask for less. THERE IS NO
-#                REFRESH: set it to at least the caller's overall task deadline plus 2 minutes, and have the
-#                caller ask for a ttl that covers its whole task
+#   ttl:         the longest a token lives, a positive Go duration (default 10m; 0s is refused). A request may ask
+#                for less. THERE IS NO REFRESH: set it to at least the caller's overall task deadline plus 2
+#                minutes, and have the caller ask for a ttl that covers its whole task. The TOKEN is capped by
+#                the credential, not the reverse: the stored certificate lasts at least 10 minutes (and can be an
+#                earlier, longer one), so a short ttl does not shorten the credential, and editing a policy does
+#                not shorten certificates already issued
 #
 # A namespace the policy doesn't allow and one that doesn't exist (or is terminating) get the same 403
 # NamespaceNotAllowed, so a caller can't probe which exist. The chart grants authn "get" on namespaces for the check.
 # rateLimit bounds scoped issuance per caller (each grant costs a certificate signing request): over it, 429.
+# The bucket lives in memory per route instance and per pod: the bearer route and /delegate/token each have
+# their own, so with N replicas a caller's effective rate is up to 2 x N times perMinute.
+#
+# NAMESPACE SCOPING IS A BINDING CONVENTION, NOT SOMETHING AUTHN ENFORCES. authn only mints a token whose one
+# group is <groupPrefix><namespace>; what that group may do is whatever RoleBindings name it. A ClusterRoleBinding
+# naming it, or a RoleBinding for it in ANOTHER namespace, gives cluster-wide or cross-namespace rights to the
+# token. Bind <groupPrefix><namespace> with a RoleBinding in <namespace> only, and review bindings under a
+# reserved prefix when you add them.
+#
+# Deleting a namespace and creating another with the same name lets a live token (at most its ttl old) carry
+# its group into the new namespace; the RoleBindings are what the new namespace holds, so keep ttl short.
+# Tokens already issued stay valid until exp: removing a policy or a caller does not revoke them.
 # Example:
 #   delegation:
 #     reservedPrefixes: ["krateo:incident-analysis:"]
