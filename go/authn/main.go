@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"net/http"
 	"net/url"
@@ -266,6 +267,18 @@ func main() {
 	}
 	if err := checkClientsAgainstPolicies(oauthClients.Clients, delegationPolicies.Prefixes()); err != nil {
 		log.Fatal().Err(err).Msg("OAuth clients and delegation policies")
+	}
+	// The mappings known now are checked the same way. They are read per login
+	// afterwards, so one created later is refused at its login instead.
+	if mappings, err := resolvers.ServiceAccountMappings(context.Background(), cfg); err != nil {
+		log.Warn().Err(err).Msg("listing the ServiceAccount mappings to check them against the reserved prefixes: skipped; the login-time refusal still applies")
+	} else {
+		// Cluster data, created at any time by whoever may create a mapping: one bad one
+		// must not stop every pod at its next restart. The login-time refusal already
+		// stops it, so say so once per mapping and start.
+		for _, err := range checkMappingsAgainstPolicies(mappings, delegationPolicies.Prefixes()) {
+			log.Error().Err(err).Msg("ServiceAccount mapping under a reserved prefix: its logins are refused; starting anyway")
+		}
 	}
 	if n := len(delegationPolicies.Policies); n > 0 {
 		log.Info().Int("policies", n).Msg("namespace-scoped delegation policies loaded; their group prefixes are reserved")
@@ -560,4 +573,31 @@ func checkClientsAgainstPolicies(clients []token.Client, prefixes []string) erro
 		}
 	}
 	return nil
+}
+
+// checkMappingsAgainstPolicies returns one error per ServiceAccount mapping
+// that holds a group under a reserved group prefix (a delegation prefix or a
+// built-in one), or is named under a reserved username prefix (the mapping's
+// name is the identity's username): the generator refuses every login of that
+// mapping. Unlike the OAuth clients, mappings are cluster data, so the caller
+// logs these and starts: exiting would crash-loop every pod on one bad object.
+// Platform families such as krateo:cdc: pass the prefix's shape check, so an
+// operator who reserves one finds out here, once, instead of from the first
+// refused login.
+func checkMappingsAgainstPolicies(mappings []sav1alpha1.ServiceAccount, prefixes []string) []error {
+	prefixes = append(append([]string{}, userinfo.BuiltinReservedGroupPrefixes...), prefixes...)
+	var errs []error
+	for _, m := range mappings {
+		if p, ok := userinfo.ReservedUsername(m.Name); ok {
+			errs = append(errs, fmt.Errorf("ServiceAccount mapping %q is named under the reserved prefix %q, which only the exchange that grants it may issue", m.Name, p))
+		}
+		for _, g := range m.Spec.Groups {
+			for _, p := range prefixes {
+				if strings.HasPrefix(g, p) {
+					errs = append(errs, fmt.Errorf("ServiceAccount mapping %q has the group %q under the reserved prefix %q, which only the exchange that grants it may issue; change the mapping's groups or remove the prefix from delegation.reservedPrefixes", m.Name, g, p))
+				}
+			}
+		}
+	}
+	return errs
 }

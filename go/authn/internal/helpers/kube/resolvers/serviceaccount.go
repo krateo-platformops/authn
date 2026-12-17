@@ -88,3 +88,25 @@ func ServiceAccountMappingGet(rc *rest.Config, name string) (*sav1alpha1.Service
 	// A mapping is named after its identity: the error's text names neither.
 	return res, kerr.Wrap("reading the ServiceAccount mapping", err)
 }
+
+// ServiceAccountMappings lists every ServiceAccount mapping in the operator
+// namespace as stored. authn reads them per login; this is for the one check
+// at start (a reserved prefix a mapping's group already falls under).
+func ServiceAccountMappings(ctx context.Context, rc *rest.Config) ([]sav1alpha1.ServiceAccount, error) {
+	ns, err := util.GetOperatorNamespace()
+	if err != nil {
+		return nil, fmt.Errorf("unable to resolve service namespace: %w", err)
+	}
+	cli, err := client.New(rc, schema.GroupVersion{
+		Group:   sav1alpha1.Group,
+		Version: sav1alpha1.Version,
+	})
+	if err != nil {
+		return nil, err
+	}
+	res := &sav1alpha1.ServiceAccountList{}
+	if err := cli.Get().Resource("serviceaccounts").Namespace(ns).Do(ctx).Into(res); err != nil {
+		return nil, kerr.Wrap("listing the ServiceAccount mappings", err)
+	}
+	return res.Items, nil
+}
