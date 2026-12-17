@@ -26,6 +26,9 @@ func TestLoginRefusesTheReservedPrefix(t *testing.T) {
 	}{
 		{`["admins","krateo:incident-analysis:tenant-a"]`, http.StatusForbidden},
 		{`["admins","krateo:incident-analysis"]`, http.StatusOK},
+		// The built-in reserved prefix holds with or without a policy for it.
+		{`["admins","krateo:pam:ops"]`, http.StatusForbidden},
+		{`["admins","krateo:pamx"]`, http.StatusOK},
 	} {
 		user := strings.Replace(userAdmin, `["admins"]`, tc.groups, 1)
 		srv := fakeAPIServer(t, reply{code: 200, body: user}, reply{code: 200, body: secretWith("password", "s3cret")})

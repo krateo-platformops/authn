@@ -25,6 +25,7 @@ func TestLoginRefusesTheReservedPrefix(t *testing.T) {
 	}{
 		{"krateo: prefix asserted", reservedPrefix, []any{"devs", reservedPrefix + "tenant-a"}, http.StatusForbidden},
 		{"other prefix asserted", "acme:ia:", []any{"devs", "acme:ia:tenant-a"}, http.StatusForbidden},
+		{"built-in krateo:pam: group asserted", reservedPrefix, []any{"devs", "krateo:pam:ops"}, http.StatusForbidden},
 		{"control: nothing under the prefix", reservedPrefix, []any{"devs"}, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

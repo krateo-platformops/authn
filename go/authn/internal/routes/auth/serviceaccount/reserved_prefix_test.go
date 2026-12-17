@@ -25,6 +25,8 @@ func TestLoginRefusesTheReservedPrefix(t *testing.T) {
 	}{
 		{`"groups":["krateo:cdc","krateo:incident-analysis:tenant-a"]`, http.StatusForbidden},
 		{`"groups":["krateo:cdc"]`, http.StatusOK},
+		{`"groups":["krateo:cdc","krateo:pam:ops"]`, http.StatusForbidden}, // built-in reserved prefix
+		{`"groups":["krateo:cdc","krateo:pamx"]`, http.StatusOK},
 	} {
 		mapping := strings.Replace(mappingCdc, `"groups":["krateo:cdc"]`, tc.groups, 1)
 		srv := fakeAPIServer(t, apiReplies{tokenReviewCode: 200, tokenReview: reviewOK, mappingsCode: 200, mappings: mappingList(mapping)})

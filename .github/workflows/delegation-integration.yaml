@@ -4,7 +4,7 @@
 # reserved group is refused.
 #
 # No kind setup action: the suite creates and destroys its OWN cluster through e2e-framework (cluster
-# "authn-delegation-test"), as storage-integration does. Not a required check; if it fails with
+# "authn-delegation-test"), as storage-integration does. Runs on every PR that touches go/authn/** or helm/authn/**, so a maintainer can mark it a required check in branch protection; until then it is not one; if it fails with
 # `failed to create cluster`, it is the runner's capacity, not the code.
 name: delegation-integration
 
@@ -13,15 +13,8 @@ on:
     branches:
       - main
     paths:
-      - go/authn/internal/routes/delegate/**
-      - go/authn/internal/helpers/kube/config/**
-      - go/authn/internal/helpers/userinfo/**
-      - go/authn/crds/**
-      - go/authn/*.go
-      - go/authn/internal/status/**
+      - go/authn/**
       - helm/authn/**
-      - go/authn/go.mod
-      - go/authn/go.sum
       - .github/workflows/delegation-integration.yaml
   push:
     branches:

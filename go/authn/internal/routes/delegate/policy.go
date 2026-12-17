@@ -223,7 +223,7 @@ func checkPrefix(g string) error {
 
 // groupsOwnedByAuthn are the prefixes and names authn itself grants or
 // Kubernetes reserves: a policy may not take them over.
-var groupsOwnedByAuthn = []string{userinfo.ReservedGroupPrefix, userinfo.HumanGroup, "system:"}
+var groupsOwnedByAuthn = []string{userinfo.ReservedGroupPrefix, userinfo.HumanGroup, userinfo.PAMPrefix, "system:"}
 
 func (p *Policy) validate() error {
 	if len(validation.IsDNS1123Label(p.Name)) > 0 {

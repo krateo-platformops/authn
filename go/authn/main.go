@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"net/http"
 	"os"
 	"os/signal"
@@ -516,15 +517,21 @@ func leaderIdentity() string {
 }
 
 // checkClientsAgainstPolicies refuses to start when a declared OAuth client
-// holds a group under a delegation policy's prefix: the identity is reserved
-// to the delegation endpoint, and the generator would refuse every token of
-// that client at request time. Failing at start says so once, early.
+// holds a group under a reserved group prefix (a delegation prefix or a
+// built-in one), or a username under a reserved username prefix
+// (krateo:delegated:, krateo:pam:): the identity is reserved to the exchange
+// that grants it, and the generator would refuse every token of that client at
+// request time. Failing at start says so once, early.
 func checkClientsAgainstPolicies(clients []token.Client, prefixes []string) error {
+	prefixes = append(append([]string{}, userinfo.BuiltinReservedGroupPrefixes...), prefixes...)
 	for _, c := range clients {
+		if p, ok := userinfo.ReservedUsername(c.Username); ok {
+			return fmt.Errorf("OAuth client %q has a username under the reserved prefix %q, which only the exchange that grants it may issue", c.ClientID, p)
+		}
 		for _, g := range c.Groups {
 			for _, p := range prefixes {
 				if strings.HasPrefix(g, p) {
-					return fmt.Errorf("OAuth client %q has a group under the delegation prefix %q, which only POST /delegate may grant", c.ClientID, p)
+					return fmt.Errorf("OAuth client %q has a group under the reserved prefix %q, which only the exchange that grants it may issue", c.ClientID, p)
 				}
 			}
 		}

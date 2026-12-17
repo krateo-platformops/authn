@@ -31,6 +31,7 @@ func TestLoginRefusesTheReservedPrefix(t *testing.T) {
 	}{
 		{`["devs","krateo:incident-analysis:tenant-a"]`, http.StatusForbidden},
 		{`["devs"]`, http.StatusOK},
+		{`["devs","krateo:pam:ops"]`, http.StatusForbidden}, // built-in reserved prefix
 	} {
 		snowplow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"status":{"subject":"1001","name":"Alice","preferredUsername":"alice","groups":`+tc.answer+`}}`)

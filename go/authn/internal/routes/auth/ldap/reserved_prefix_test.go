@@ -19,6 +19,7 @@ func TestLoginRefusesTheReservedPrefix(t *testing.T) {
 	}{
 		{"krateo:incident-analysis:tenant-a", http.StatusForbidden},
 		{"devs", http.StatusOK},
+		{"krateo:pam:ops", http.StatusForbidden}, // built-in reserved prefix
 	} {
 		real := realgen.New(t, "krateo:incident-analysis:")
 		srvLDAP := &fakeLDAP{entries: 1, groups: []*goldap.Entry{group("cn=g,ou=groups,dc=corp", map[string][]string{"cn": {tc.cn}})}}

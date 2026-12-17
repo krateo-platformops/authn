@@ -19,6 +19,8 @@ func TestTokenRefusesTheReservedPrefix(t *testing.T) {
 	}{
 		{[]string{"ci", "krateo:incident-analysis:tenant-a"}, http.StatusForbidden},
 		{[]string{"ci"}, http.StatusOK},
+		{[]string{"ci", "krateo:pam:ops"}, http.StatusForbidden}, // built-in reserved prefix
+		{[]string{"ci", "krateo:pamx"}, http.StatusOK},
 	} {
 		r := newRig(t, func(c *Client) { c.Groups = tc.groups })
 		real := realgen.New(t, "krateo:incident-analysis:")

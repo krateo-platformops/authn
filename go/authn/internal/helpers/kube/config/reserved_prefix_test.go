@@ -158,3 +158,36 @@ func TestScopedDelegationIsTheOnlyExemption(t *testing.T) {
 		})
 	}
 }
+
+// krateo:pam: is a built-in: reserved as a group AND as a username on every
+// strategy and kind of credential, with no policy and no configuration. A
+// look-alike is no one's.
+func TestPAMPrefixIsReservedEverywhereByDefault(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	for _, strategy := range []storage.Strategy{storage.StrategyBasic, storage.StrategyLDAP, storage.StrategyOAuth, storage.StrategyOIDC, storage.StrategyServiceAccount} {
+		t.Run(string(strategy), func(t *testing.T) {
+			for name, u := range map[string]*userinfo.DefaultUser{
+				"a group":    person("alice", "devs", "krateo:pam:ops"),
+				"a username": person("krateo:pam:alice", "devs"),
+			} {
+				gen := realgen.New(t) // nothing configured
+				_, err := gen.Generate(strategy, u)
+				requireReserved(t, err)
+				assert.Zero(t, gen.CSRs(), name)
+				assert.Empty(t, gen.Stored(), name)
+			}
+			ok := realgen.New(t)
+			_, err := ok.Generate(strategy, person("krateo-pam-alice", "devs", "pam:ops", "xkrateo:pam:ops"))
+			require.NoError(t, err, "control: look-alikes are issued")
+		})
+	}
+	gen := realgen.New(t)
+	_, err := gen.GenerateStepUp(storage.StrategyOIDC, userinfo.NewStepUpUser(person("alice", "krateo:pam:ops"), 2), 15*time.Minute)
+	requireReserved(t, err)
+	_, err = gen.GenerateDelegated(storage.StrategyOIDC, person("krateo:pam:alice"), "dispatcher", "c", time.Minute)
+	requireReserved(t, err)
+	// The scoped exemption can't be used to mint a pam group.
+	_, err = gen.GenerateDelegated(storage.StrategyServiceAccount, person("krateo:delegated:p:ns", "krateo:pam:ops"), "dispatcher", "", time.Minute, kubeconfig.ScopedDelegation("krateo:pam:ops"))
+	require.Error(t, err)
+	assert.Zero(t, gen.CSRs())
+}

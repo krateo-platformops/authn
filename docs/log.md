@@ -30,7 +30,10 @@ which exist. Every grant and refusal is audited. Group prefixes are reserved in 
 `delegation.reservedPrefixes` (every policy's `groupPrefix` must be in it; removing a policy never
 un-reserves it): the generator, which every path issues through, refuses any identity with a group
 under one (`ReservedGroupNotAllowed`), so only this endpoint can mint one. A namespace pattern must compile
-on its own, so a stray `)` can't widen the allowlist. Upgrade note: if an existing login already carries a group you now
+on its own, so a stray `)` can't widen the allowlist. `krateo:pam:` is reserved now, as a group prefix and a
+username prefix, on every path and with no configuration (a built-in, next to `krateo:delegated:`), so the
+exchange that will grant it finds it unclaimed; an OAuth client under any reserved username or group prefix
+refuses start. Upgrade note: if an existing login already carries a group you now
 choose as a prefix, that login is refused: pick an unused prefix.
 
 ## 2026-12-17 (unreleased) — `POST /token`, discovery and an OpenAPI document for non-browser clients

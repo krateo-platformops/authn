@@ -336,11 +336,11 @@ func (g *kubeconfigGenerator) checkReserved(user userinfo.Info, scoped string) e
 			fmt.Errorf("%s is reserved to the namespace-scoped identities a delegation policy grants; no login, mapping or client may assert it", what)))
 	}
 	if scoped == "" {
-		if strings.HasPrefix(user.GetUserName(), userinfo.ScopedUsernamePrefix) {
-			return refuse("a username starting " + userinfo.ScopedUsernamePrefix)
+		if p, ok := userinfo.ReservedUsername(user.GetUserName()); ok {
+			return refuse("a username starting " + p)
 		}
 		for _, grp := range user.GetGroups() {
-			for _, p := range g.reservedPrefixes {
+			for _, p := range append(append([]string{}, userinfo.BuiltinReservedGroupPrefixes...), g.reservedPrefixes...) {
 				if strings.HasPrefix(grp, p) {
 					return refuse("a group under the prefix " + p)
 				}
