@@ -408,6 +408,35 @@
       "additionalProperties": false,
       "description": "Policies that let a trusted caller ask POST /delegate for the identity of one namespace: a delegated user whose only group is <groupPrefix><namespace>. Off by default: no policy, POST /delegate answers only a person's exchange. Each groupPrefix is RESERVED: authn refuses to issue a credential to any identity with a group under it, on every other path. Rendered as a ConfigMap read at start.",
       "properties": {
+        "reservedPrefixes": {
+          "type": "array",
+          "title": "Reserved group prefixes",
+          "default": [],
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\s,]+$"
+          },
+          "description": "Group prefixes reserved on every path whether or not a policy uses them. Every policy's groupPrefix must be listed. Removing a policy never un-reserves its prefix: remove an entry only once every RoleBinding for it is gone. Issued tokens stay valid until exp."
+        },
+        "rateLimit": {
+          "type": "object",
+          "title": "Rate limit",
+          "additionalProperties": false,
+          "description": "Per-caller token bucket on scoped issuance; over it, 429 RateLimited.",
+          "properties": {
+            "perMinute": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 30
+            },
+            "burst": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 10
+            }
+          }
+        },
         "policies": {
           "type": "array",
           "title": "Policies",
@@ -418,6 +447,7 @@
             "required": [
               "name",
               "callers",
+              "audience",
               "groupPrefix",
               "namespaces"
             ],
@@ -432,7 +462,7 @@
                 "type": "object",
                 "additionalProperties": false,
                 "minProperties": 1,
-                "description": "Who may ask: ServiceAccount mappings, by name (their username) or by one of their spec.groups. At least one entry.",
+                "description": "Who may ask: ServiceAccount mappings, by name (their username) ONLY. At least one.",
                 "properties": {
                   "usernames": {
                     "type": "array",
@@ -441,22 +471,17 @@
                       "type": "string",
                       "minLength": 1
                     }
-                  },
-                  "groups": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {
-                      "type": "string",
-                      "minLength": 1
-                    }
                   }
-                }
+                },
+                "required": [
+                  "usernames"
+                ]
               },
               "groupPrefix": {
                 "type": "string",
                 "minLength": 1,
                 "pattern": "^[^\\s,]+$",
-                "description": "What the issued group starts with, such as krateo:incident-analysis:. Reserved: no other path may issue a group under it. Must not overlap another policy's prefix, krateo:loa:, krateo:principal:human or system:."
+                "description": "What the issued group starts with, such as krateo:incident-analysis:. Must also be listed in delegation.reservedPrefixes. Must not overlap another policy's prefix, krateo:loa:, krateo:principal:human or system:."
               },
               "namespaces": {
                 "type": "array",
@@ -471,7 +496,13 @@
                 "type": "string",
                 "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
                 "default": "10m",
-                "description": "The longest a token lives, a Go duration. A request may ask for less."
+                "description": "The longest a token lives, a Go duration (default 10m). A request may ask for less. There is no refresh: set it to at least the caller's overall task deadline plus 2 minutes."
+              },
+              "audience": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\s]+$",
+                "description": "Required. The aud of every token the policy issues; a request can't choose it, and the hop that accepts the token must check it."
               }
             }
           }

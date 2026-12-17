@@ -56,7 +56,7 @@ data:
   {{- if hasKey ($.Values.env | default dict) "AUTHN_DELEGATION_POLICIES_FILE" }}
   {{- fail "env.AUTHN_DELEGATION_POLICIES_FILE is set: set delegation.policies instead, which renders it (a ConfigMap can't hold the key twice)" }}
   {{- end }}
-  {{- if (.Values.delegation).policies }}
+  {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
   AUTHN_DELEGATION_POLICIES_FILE: /etc/authn/delegation/policies.json
   {{- end }}
   {{- range $key, $value := .Values.env }}

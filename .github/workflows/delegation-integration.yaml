@@ -17,6 +17,9 @@ on:
       - go/authn/internal/helpers/kube/config/**
       - go/authn/internal/helpers/userinfo/**
       - go/authn/crds/**
+      - go/authn/*.go
+      - go/authn/internal/status/**
+      - helm/authn/**
       - go/authn/go.mod
       - go/authn/go.sum
       - .github/workflows/delegation-integration.yaml

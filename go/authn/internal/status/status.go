@@ -304,6 +304,12 @@ func RefusedPrivately(cause CauseType, public, private error) CauseError {
 	return CauseError{Code: http.StatusForbidden, Cause: cause, Err: public, Private: private}
 }
 
+// RateLimited is a refusal (429) of a caller who asked too fast; retry says
+// when to ask again (Retry-After).
+func RateLimited(cause CauseType, retry time.Duration, err error) CauseError {
+	return CauseError{Code: http.StatusTooManyRequests, Cause: cause, Err: err, RetryAfter: retry}
+}
+
 // Failed is a failure on authn's side (500).
 func Failed(cause CauseType, err error) CauseError {
 	return CauseError{Code: http.StatusInternalServerError, Cause: cause, Err: err}

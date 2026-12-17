@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -30,8 +31,13 @@ type Policy struct {
 	// Callers are the identities that may ask. A caller is a ServiceAccount
 	// mapping (the service authenticates as it, with its ServiceAccount token
 	// or its client assertion): it matches by the mapping's name (its
-	// username), or by one of the mapping's spec.groups. At least one.
+	// username) ONLY, never by the mapping's spec.groups, which whoever may
+	// write a mapping chooses. At least one.
 	Callers Callers `json:"callers"`
+
+	// Audience is the aud of every token the policy issues: the one hop that
+	// may accept it. A request can't choose it. Required.
+	Audience string `json:"audience"`
 
 	// GroupPrefix is what every issued group starts with, such as
 	// "krateo:incident-analysis:". The group is GroupPrefix+<namespace>. The
@@ -56,9 +62,6 @@ type Policy struct {
 type Callers struct {
 	// Usernames are mapping names (metadata.name of a ServiceAccount mapping).
 	Usernames []string `json:"usernames,omitempty"`
-	// Groups are mapping spec.groups entries: a mapping with any of them may
-	// ask.
-	Groups []string `json:"groups,omitempty"`
 }
 
 // MaxTTL is the validated TTL.
@@ -71,19 +74,11 @@ func (p *Policy) Group(namespace string) string { return p.GroupPrefix + namespa
 // can have (userinfo.ScopedUsernamePrefix).
 func (p *Policy) Username(namespace string) string { return userinfo.ScopedUsername(p.Name, namespace) }
 
-// AllowsCaller reports whether the mapping named username, with groups, may
-// use the policy.
-func (p *Policy) AllowsCaller(username string, groups []string) bool {
+// AllowsCaller reports whether the mapping named username may use the policy.
+func (p *Policy) AllowsCaller(username string) bool {
 	for _, u := range p.Callers.Usernames {
 		if u == username {
 			return true
-		}
-	}
-	for _, g := range p.Callers.Groups {
-		for _, have := range groups {
-			if g == have {
-				return true
-			}
 		}
 	}
 	return false
@@ -99,18 +94,36 @@ func (p *Policy) AllowsNamespace(namespace string) bool {
 	return false
 }
 
-// PolicyConfig is the file of declared policies.
-type PolicyConfig struct {
-	Policies []Policy `json:"policies"`
+// RateLimit bounds how fast one caller may be issued scoped tokens: a token
+// bucket per caller. Defaults: 30 a minute, a burst of 10.
+type RateLimit struct {
+	PerMinute int `json:"perMinute,omitempty"`
+	Burst     int `json:"burst,omitempty"`
 }
 
-// Prefixes are the policies' group prefixes, which the generator reserves.
+// Default rate limit of scoped issuance, per caller.
+const (
+	DefaultRatePerMinute = 30
+	DefaultRateBurst     = 10
+)
+
+// PolicyConfig is the file of delegation settings.
+type PolicyConfig struct {
+	// ReservedPrefixes are group prefixes reserved on every path whether or
+	// not a policy uses one, and for as long as they are listed. Every
+	// policy's GroupPrefix is among them: removing a policy never un-reserves
+	// its prefix, so a RoleBinding left behind can't be claimed by another
+	// identity. Removing an entry is a decision to make once every binding
+	// for it is gone.
+	ReservedPrefixes []string  `json:"reservedPrefixes,omitempty"`
+	RateLimit        RateLimit `json:"rateLimit,omitempty"`
+	Policies         []Policy  `json:"policies"`
+}
+
+// Prefixes are the group prefixes the generator reserves: the sticky list
+// (which holds every policy's prefix).
 func (c *PolicyConfig) Prefixes() []string {
-	out := make([]string, 0, len(c.Policies))
-	for _, p := range c.Policies {
-		out = append(out, p.GroupPrefix)
-	}
-	return out
+	return append([]string{}, c.ReservedPrefixes...)
 }
 
 // Find returns the policy named name.
@@ -161,7 +174,51 @@ func ParsePolicies(b []byte) (*PolicyConfig, error) {
 			}
 		}
 	}
+	for _, rp := range cfg.ReservedPrefixes {
+		if err := checkPrefix(rp); err != nil {
+			return nil, fmt.Errorf("delegation reservedPrefixes %q: %w", rp, err)
+		}
+	}
+	for i, rp := range cfg.ReservedPrefixes {
+		for _, other := range cfg.ReservedPrefixes[:i] {
+			if strings.HasPrefix(rp, other) || strings.HasPrefix(other, rp) {
+				return nil, fmt.Errorf("delegation reservedPrefixes %q and %q overlap", other, rp)
+			}
+		}
+	}
+	for _, p := range cfg.Policies {
+		found := false
+		for _, rp := range cfg.ReservedPrefixes {
+			found = found || rp == p.GroupPrefix
+		}
+		if !found {
+			return nil, fmt.Errorf("delegation policy %q: its groupPrefix %q must be listed in delegation.reservedPrefixes, which stays reserved when a policy is removed", p.Name, p.GroupPrefix)
+		}
+	}
+	if cfg.RateLimit.PerMinute < 0 || cfg.RateLimit.Burst < 0 {
+		return nil, errors.New("delegation rateLimit: perMinute and burst may not be negative")
+	}
+	if cfg.RateLimit.PerMinute == 0 {
+		cfg.RateLimit.PerMinute = DefaultRatePerMinute
+	}
+	if cfg.RateLimit.Burst == 0 {
+		cfg.RateLimit.Burst = DefaultRateBurst
+	}
 	return &cfg, nil
+}
+
+// checkPrefix refuses a prefix that is empty, holds whitespace or a comma, or
+// takes over what authn or Kubernetes grants.
+func checkPrefix(g string) error {
+	if g == "" || strings.ContainsAny(g, " \t\n\r,") {
+		return errors.New("a group prefix must be set and hold no whitespace or comma")
+	}
+	for _, owned := range groupsOwnedByAuthn {
+		if strings.HasPrefix(g, owned) || strings.HasPrefix(owned, g) {
+			return fmt.Errorf("the prefix overlaps %q, which authn or Kubernetes grants", owned)
+		}
+	}
+	return nil
 }
 
 // groupsOwnedByAuthn are the prefixes and names authn itself grants or
@@ -172,28 +229,31 @@ func (p *Policy) validate() error {
 	if len(validation.IsDNS1123Label(p.Name)) > 0 {
 		return errors.New("name must be a DNS-1123 label")
 	}
-	if len(p.Callers.Usernames)+len(p.Callers.Groups) == 0 {
-		return fmt.Errorf("policy %q: callers needs at least one username or group: a policy nobody may use is a mistake", p.Name)
+	if len(p.Callers.Usernames) == 0 {
+		return fmt.Errorf("policy %q: callers.usernames needs at least one mapping name: a policy nobody may use is a mistake", p.Name)
 	}
-	for _, c := range append(append([]string{}, p.Callers.Usernames...), p.Callers.Groups...) {
+	for _, c := range p.Callers.Usernames {
 		if c == "" || strings.ContainsAny(c, "\n\r") {
 			return fmt.Errorf("policy %q: a caller is empty or has a newline", p.Name)
 		}
 	}
-	g := p.GroupPrefix
-	if g == "" || strings.ContainsAny(g, " \t\n\r,") {
-		return fmt.Errorf("policy %q: groupPrefix must be set and hold no whitespace or comma", p.Name)
+	if err := checkPrefix(p.GroupPrefix); err != nil {
+		return fmt.Errorf("policy %q: groupPrefix: %w", p.Name, err)
 	}
-	for _, owned := range groupsOwnedByAuthn {
-		if strings.HasPrefix(g, owned) || strings.HasPrefix(owned, g) {
-			return fmt.Errorf("policy %q: groupPrefix %q overlaps %q, which authn or Kubernetes grants", p.Name, g, owned)
-		}
+	if p.Audience == "" || !audit.ValidTokenAudience(p.Audience) {
+		return fmt.Errorf("policy %q: audience must be set, in the format of a token audience", p.Name)
 	}
 	if len(p.Namespaces) == 0 {
 		return fmt.Errorf("policy %q: namespaces needs at least one pattern: a policy with no namespace is a mistake, and one for every namespace must say so (.*)", p.Name)
 	}
 	p.res = p.res[:0]
 	for _, pat := range p.Namespaces {
+		// Alone first: a pattern that doesn't compile by itself, such as one
+		// with an unbalanced ")", could otherwise close the anchoring group
+		// below and widen the allowlist.
+		if _, err := regexp.Compile(pat); err != nil {
+			return fmt.Errorf("policy %q: namespaces pattern %q: %w", p.Name, pat, err)
+		}
 		re, err := regexp.Compile(`^(?:` + pat + `)$`)
 		if err != nil {
 			return fmt.Errorf("policy %q: namespaces pattern %q: %w", p.Name, pat, err)

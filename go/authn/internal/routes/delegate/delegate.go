@@ -90,11 +90,13 @@ const (
 	// no such policy exists. The answer is the same for both, so it doesn't
 	// say which policies exist.
 	CausePolicyNotAllowed status.CauseType = "PolicyNotAllowed" // 403
-	// CauseNamespaceNotAllowed: no pattern of the policy's namespaces matches.
+	// CauseNamespaceNotAllowed: no pattern of the policy's namespaces
+	// matches, or the namespace doesn't exist or is being deleted. One cause
+	// and one text for both, so a caller can't tell which namespaces exist.
 	CauseNamespaceNotAllowed status.CauseType = "NamespaceNotAllowed" // 403
-	// CauseNamespaceNotFound: the namespace doesn't exist, or is being
-	// deleted.
-	CauseNamespaceNotFound status.CauseType = "NamespaceNotFound" // 403
+	// CauseRateLimited: the caller asked for scoped tokens faster than the
+	// delegation.rateLimit allows (429, with Retry-After).
+	CauseRateLimited status.CauseType = "RateLimited" // 429
 	// CauseTTLExceedsPolicy: the requested ttl is longer than the policy's.
 	CauseTTLExceedsPolicy status.CauseType = "TTLExceedsPolicy" // 403
 )
@@ -130,6 +132,8 @@ type Options struct {
 	// Namespaces checks that a policy's namespace exists; nil reads it from
 	// the cluster through the route's rest config.
 	Namespaces NamespaceChecker
+	// Now is the clock of the scoped rate limit; nil is time.Now.
+	Now func() time.Time
 	// ClientAssertions serves AssertionPath instead of Path: the actor
 	// authenticates with a client assertion (RFC 7523), never with its
 	// ServiceAccount token. Only for the internal listener over TLS.
@@ -164,6 +168,10 @@ type route struct {
 	// its keys are fetched once and refreshed by the source (authn#155).
 	mu      sync.Mutex
 	idpKeys map[string]*jwtutil.JWKSKeySource
+
+	// rate is the per-caller rate limit of scoped issuance.
+	limitOnce sync.Once
+	rate      *limiter
 
 	// jtis are the client assertions already used.
 	jtis JTIs
@@ -418,7 +426,9 @@ func readExchange(req *http.Request) (exchangeRequest, error) {
 	if g := req.PostForm.Get("grant_type"); g != GrantType {
 		return exchangeRequest{}, status.BadRequest(CauseUnsupportedGrantType, fmt.Errorf("grant_type must be %q", GrantType))
 	}
-	if req.PostForm.Has("policy") || req.PostForm.Has("namespace") || req.PostForm.Has("ttl") {
+	// Only a policy makes a scoped request. An ordinary exchange that also
+	// sends a namespace or ttl is answered as it always was.
+	if req.PostForm.Has("policy") {
 		sc, err := readScoped(req.PostForm)
 		if err != nil {
 			return exchangeRequest{}, err

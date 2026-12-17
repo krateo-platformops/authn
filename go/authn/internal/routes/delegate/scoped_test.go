@@ -2,6 +2,8 @@ package delegate
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -30,12 +32,13 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-const scopedPolicies = `{"policies":[{
+const scopedPolicies = `{"reservedPrefixes":["krateo:incident-analysis:"],"policies":[{
 	"name":"incident-analysis",
 	"callers":{"usernames":["kagent"]},
+	"audience":"krateo-incident-analysis",
 	"groupPrefix":"krateo:incident-analysis:",
 	"namespaces":["tenant-.*","shared"],
-	"ttl":"10m"}]}`
+	"ttl":"30m"}]}`
 
 func policies(t *testing.T, doc string) *PolicyConfig {
 	t.Helper()
@@ -87,6 +90,20 @@ func (k keys) scopedRoute(t *testing.T, rc *rest.Config, doc string, ns Namespac
 	return h, records
 }
 
+// audOf is the aud claim of a token, read from its payload.
+func audOf(t *testing.T, tok string) []string {
+	t.Helper()
+	parts := strings.Split(tok, ".")
+	require.Len(t, parts, 3)
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	require.NoError(t, err)
+	var c struct {
+		Aud []string `json:"aud"`
+	}
+	require.NoError(t, json.Unmarshal(b, &c))
+	return c.Aud
+}
+
 // delegateRecords are the /delegate records among those written.
 func delegateRecords(records *audittest.Recorder) []sdklog.Record {
 	var out []sdklog.Record
@@ -113,11 +130,12 @@ func TestScopedGrant(t *testing.T) {
 	out, nfo := issued(t, k, rec)
 
 	assert.Equal(t, TokenTypeJWT, out.IssuedTokenType)
-	assert.InDelta(t, (10 * time.Minute).Seconds(), out.ExpiresIn, 2, "the policy's ttl")
+	assert.InDelta(t, (30 * time.Minute).Seconds(), out.ExpiresIn, 2, "the policy's ttl")
 	assert.Equal(t, "krateo:delegated:incident-analysis:tenant-a", nfo.Username)
 	assert.Equal(t, []string{"krateo:incident-analysis:tenant-a"}, nfo.Groups, "exactly one group: none of the caller's, no marker")
 	assert.Equal(t, &jwtutil.Actor{Sub: "kagent", Principal: jwtutil.PrincipalService}, nfo.Act, "the caller is the actor")
 	assert.Equal(t, jwtutil.PrincipalService, nfo.Principal)
+	assert.Equal(t, []string{"krateo-incident-analysis"}, audOf(t, out.AccessToken), "the policy's audience, which the request can't choose")
 
 	call, n := gen.only()
 	require.Equal(t, 1, n)
@@ -135,18 +153,18 @@ func TestScopedGrant(t *testing.T) {
 	assert.Equal(t, "krateo:delegated:incident-analysis:tenant-a", auditlogtest.String(r, "krateo.audit.on_behalf_of.user.name"))
 }
 
-// A caller is named by its mapping's name or by one of its groups, and a
-// shorter ttl than the policy's is honoured.
+// A caller is named by its mapping's name, and a shorter ttl than the
+// policy's is honoured. The caller's own spec.groups name nothing.
 func TestScopedCallersAndTTL(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(""))
-	byGroup := `{"policies":[{"name":"p","callers":{"groups":["krateo:agents"]},"groupPrefix":"acme:p:","namespaces":["tenant-a"]}]}`
-	h, _ := k.scopedRoute(t, rc, byGroup, clusterWith("tenant-a"), &fakeGenerator{})
+	byName := `{"reservedPrefixes":["acme:p:"],"policies":[{"name":"p","callers":{"usernames":["kagent"]},"audience":"acme-p","groupPrefix":"acme:p:","namespaces":["tenant-a"]}]}`
+	h, _ := k.scopedRoute(t, rc, byName, clusterWith("tenant-a"), &fakeGenerator{})
 	out, nfo := issued(t, k, exchange(h, "sa", scopedForm("p", "tenant-a", "ttl", "2m")))
 	assert.Equal(t, []string{"acme:p:tenant-a"}, nfo.Groups)
 	assert.InDelta(t, (2 * time.Minute).Seconds(), out.ExpiresIn, 2)
 
-	// With no ttl, the policy's default (10m) applies.
+	// With no ttl, the policy's default (10m) applies (this policy sets none).
 	out, _ = issued(t, k, exchange(h, "sa", scopedForm("p", "tenant-a")))
 	assert.InDelta(t, DefaultPolicyTTL.Seconds(), out.ExpiresIn, 2)
 }
@@ -185,10 +203,10 @@ func TestScopedRefusals(t *testing.T) {
 		{name: "a pattern matches the whole name, not a part of it", form: scopedForm("incident-analysis", "xtenant-a"), ns: clusterWith("xtenant-a"),
 			cause: "NamespaceNotAllowed", reason: "invalid_request"},
 		{name: "the namespace doesn't exist", form: scopedForm("incident-analysis", "tenant-gone"), ns: clusterWith("tenant-a"),
-			cause: "NamespaceNotFound", reason: "invalid_request", asked: 1},
+			cause: "NamespaceNotAllowed", reason: "invalid_request", asked: 1},
 		{name: "the namespace is being deleted", form: scopedForm("incident-analysis", "tenant-a"), ns: &namespaces{active: map[string]bool{"tenant-a": false}},
-			cause: "NamespaceNotFound", reason: "invalid_request", asked: 1},
-		{name: "the ttl exceeds the policy's", form: scopedForm("incident-analysis", "tenant-a", "ttl", "11m"), ns: clusterWith("tenant-a"),
+			cause: "NamespaceNotAllowed", reason: "invalid_request", asked: 1},
+		{name: "the ttl exceeds the policy's", form: scopedForm("incident-analysis", "tenant-a", "ttl", "31m"), ns: clusterWith("tenant-a"),
 			cause: "TTLExceedsPolicy", reason: "invalid_request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -368,6 +386,117 @@ func TestScopedTokenIsTheStoredCredentialAndCantBeExchanged(t *testing.T) {
 
 	rec := exchange(h, "sa", form(out.AccessToken))
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
-	assert.Equal(t, "ReservedGroupNotAllowed", cause(t, rec))
+	// The token's own audience stops it first (a mapping must list it in
+	// spec.delegation.subjectAudiences); the reserved prefix is the second wall,
+	// proven per path in reserved_prefix_test.go.
+	assert.Equal(t, "SubjectAudienceNotAllowed", cause(t, rec))
 	assert.Len(t, api.stored, 1, "nothing else was stored")
+}
+
+// F7: only a policy makes a scoped request. An ordinary exchange that also
+// sends a ttl or a namespace is answered exactly as it is without them.
+func TestOrdinaryExchangeIgnoresTTLAndNamespace(t *testing.T) {
+	k := newKeys(t)
+	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
+	h, _ := k.scopedRoute(t, rc, scopedPolicies, clusterWith("tenant-a"), &fakeGenerator{})
+	subject := token(t, k.current, "current", time.Hour, nil)
+	for name, extra := range map[string][]string{
+		"a ttl":                 {"ttl", "5m"},
+		"a namespace":           {"namespace", "tenant-a"},
+		"a ttl and a namespace": {"ttl", "5m", "namespace", "kube-system"},
+	} {
+		f := form(subject)
+		for i := 0; i+1 < len(extra); i += 2 {
+			f.Set(extra[i], extra[i+1])
+		}
+		out, nfo := issued(t, k, exchange(h, "sa", f))
+		assert.Equal(t, "alice", nfo.Username, name)
+		assert.Equal(t, []string{"devs"}, nfo.Groups, name)
+		assert.Empty(t, audOf(t, out.AccessToken), name)
+	}
+	// Control: with a policy named, the same extras are a scoped request.
+	f := form(subject)
+	f.Set("policy", "incident-analysis")
+	assert.Equal(t, http.StatusBadRequest, exchange(h, "sa", f).Code, "a policy makes it scoped: a subject token is then refused")
+}
+
+// The request can't choose the audience: the policy's is the only one.
+func TestScopedAudienceIsThePolicysAlone(t *testing.T) {
+	k := newKeys(t)
+	rc, _ := apiserver(t, mapping(""))
+	h, _ := k.scopedRoute(t, rc, scopedPolicies, clusterWith("tenant-a"), &fakeGenerator{})
+	rec := exchange(h, "sa", scopedForm("incident-analysis", "tenant-a", "audience", "krateo-other"))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "access_token")
+}
+
+// A caller can't tell a namespace its policy doesn't allow from one that
+// doesn't exist or is being deleted: the answer is the same, byte for byte.
+// Only the audit record and the log can tell.
+func TestScopedNamespaceRefusalsAreIdenticalToTheCaller(t *testing.T) {
+	k := newKeys(t)
+	ask := func(ns NamespaceChecker, namespace string) (*httptest.ResponseRecorder, *audittest.Recorder) {
+		rc, _ := apiserver(t, mapping(""))
+		h, records := k.scopedRoute(t, rc, scopedPolicies, ns, &fakeGenerator{})
+		return exchange(h, "sa", scopedForm("incident-analysis", namespace)), records
+	}
+	// The policy allows tenant-.*; the cluster has tenant-a only (tenant-dying is terminating).
+	cl := &namespaces{active: map[string]bool{"tenant-a": true, "tenant-dying": false, "kube-system": true}}
+	notAllowed, recA := ask(cl, "kube-system")
+	missing, recB := ask(cl, "tenant-gone")
+	dying, _ := ask(cl, "tenant-dying")
+
+	require.Equal(t, http.StatusForbidden, notAllowed.Code)
+	assert.Equal(t, "NamespaceNotAllowed", cause(t, notAllowed))
+	assert.Equal(t, notAllowed.Code, missing.Code)
+	assert.Equal(t, notAllowed.Code, dying.Code)
+	assert.Equal(t, notAllowed.Body.Bytes(), missing.Body.Bytes(), "identical bytes: allowed-by-policy-but-missing vs not allowed")
+	assert.Equal(t, notAllowed.Body.Bytes(), dying.Body.Bytes(), "identical bytes: terminating")
+	assert.Equal(t, notAllowed.Header(), missing.Header())
+	assert.NotContains(t, notAllowed.Body.String(), "kube-system", "the answer names no namespace")
+	assert.NotContains(t, notAllowed.Body.String(), "tenant-gone")
+
+	// Both are audited as denied for the namespace asked.
+	for _, r := range []*audittest.Recorder{recA, recB} {
+		rec := auditlogtest.OnlyAction(t, r, auditlog.ActionDelegate)
+		assert.Equal(t, "denied", auditlogtest.String(rec, "krateo.audit.outcome"))
+	}
+}
+
+// F6: a caller's scoped requests are rate limited; the limit is per caller and
+// answers 429 with Retry-After, minting nothing.
+func TestScopedRateLimit(t *testing.T) {
+	k := newKeys(t)
+	rc, _ := apiserver(t, mapping(""))
+	doc := strings.Replace(scopedPolicies, `{"reservedPrefixes"`, `{"rateLimit":{"perMinute":1,"burst":2},"reservedPrefixes"`, 1)
+	gen := &fakeGenerator{}
+	h, records := k.scopedRoute(t, rc, doc, clusterWith("tenant-a"), gen)
+	for i := 0; i < 2; i++ {
+		require.Equal(t, http.StatusOK, exchange(h, "sa", scopedForm("incident-analysis", "tenant-a")).Code, "within the burst")
+	}
+	rec := exchange(h, "sa", scopedForm("incident-analysis", "tenant-a"))
+	require.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
+	assert.Equal(t, "RateLimited", cause(t, rec))
+	assert.NotEmpty(t, rec.Header().Get("Retry-After"))
+	assert.Len(t, gen.calls, 2, "the refused request minted nothing")
+	last := delegateRecords(records)
+	assert.Equal(t, "denied", auditlogtest.String(last[len(last)-1], "krateo.audit.outcome"))
+
+	// The default is 30 a minute, a burst of 10.
+	cfg := policies(t, scopedPolicies)
+	assert.Equal(t, RateLimit{PerMinute: 30, Burst: 10}, cfg.RateLimit)
+
+	// The bucket refills.
+	now := time.Unix(1000, 0)
+	l := newLimiter(RateLimit{PerMinute: 60, Burst: 1}, func() time.Time { return now })
+	ok, _ := l.allow("a")
+	assert.True(t, ok)
+	ok, wait := l.allow("a")
+	assert.False(t, ok)
+	assert.InDelta(t, time.Second.Seconds(), wait.Seconds(), 0.01)
+	ok, _ = l.allow("b")
+	assert.True(t, ok, "another caller has its own bucket")
+	now = now.Add(time.Second)
+	ok, _ = l.allow("a")
+	assert.True(t, ok)
 }

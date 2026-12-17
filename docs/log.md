@@ -20,11 +20,17 @@ A trusted caller (a ServiceAccount mapping, such as a controller) can ask `POST 
 identity of one namespace: `policy` and `namespace` instead of a subject token. authn answers a
 short-lived token whose username is `krateo:delegated:<policy>:<namespace>`, whose only group is
 `<groupPrefix><namespace>`, and whose `act` is the caller; its client certificate is minted as for any
-delegated token. Policies are declared in the chart (`delegation.policies`, empty by default: nothing
-changes). Refusals are 403 (`PolicyNotAllowed`, `NamespaceNotAllowed`, `NamespaceNotFound`,
-`TTLExceedsPolicy`); every grant and refusal is audited. Each `groupPrefix` is reserved: the generator,
-which every path issues through, refuses any identity with a group under it (`ReservedGroupNotAllowed`),
-so only this endpoint can mint one. Upgrade note: if an existing login already carries a group you now
+delegated token. Only a request that sends `policy` is scoped; an ordinary exchange that also sends a
+`ttl` or `namespace` is unchanged. Policies are declared in the chart (`delegation.policies`, empty by
+default: nothing changes); callers match by mapping name only, and each policy has a required `audience`
+that becomes the token's `aud` (the consuming hop must check it). Refusals are 403 (`PolicyNotAllowed`,
+`NamespaceNotAllowed`, `TTLExceedsPolicy`) or 429 (`RateLimited`, per caller, `delegation.rateLimit`);
+a namespace a policy doesn't allow and one that doesn't exist get the same answer, so a caller can't probe
+which exist. Every grant and refusal is audited. Group prefixes are reserved in the sticky
+`delegation.reservedPrefixes` (every policy's `groupPrefix` must be in it; removing a policy never
+un-reserves it): the generator, which every path issues through, refuses any identity with a group
+under one (`ReservedGroupNotAllowed`), so only this endpoint can mint one. A namespace pattern must compile
+on its own, so a stray `)` can't widen the allowlist. Upgrade note: if an existing login already carries a group you now
 choose as a prefix, that login is refused: pick an unused prefix.
 
 ## 2026-12-17 (unreleased) — `POST /token`, discovery and an OpenAPI document for non-browser clients

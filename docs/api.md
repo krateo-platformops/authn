@@ -349,18 +349,24 @@ form is checked before authn calls the apiserver. On top of those:
 | `UsernameUnavailable` | 403 | (an access token) The username is another identity's, or its credential predates claims; (an authn token) the session Secret under the name is another identity's, or records no strategy; (either) the delegated credential's Secret name holds another person's or actor's Secret. Opaque on purpose | Contact an administrator |
 | `GroupNotAllowed` / `PlatformGroupNotAllowed` / `SystemGroupNotAllowed` | 403 | (an access token) The person is in none of the OIDCConfig's `allowedGroups`, or carries a `krateo:` or `system:` group | Contact an administrator |
 | `PolicyNotAllowed` | 403 | (a request with `policy` and `namespace`, and no `subject_token`) The caller is not one of the policy's `callers`, or no such policy exists: one answer for both | Ask an administrator to add the caller to the policy |
-| `NamespaceNotAllowed` | 403 | (a policy request) No pattern of the policy's `namespaces` matches the whole name | Fix the request, or ask an administrator |
-| `NamespaceNotFound` | 403 | (a policy request) The namespace doesn't exist or is being deleted. Checked last, so a caller the policy doesn't name learns nothing about which namespaces exist | Fix the request |
+| `NamespaceNotAllowed` | 403 | (a policy request) The namespace is not available through the policy: no pattern of its `namespaces` matches the whole name, OR the namespace doesn't exist or is being deleted. One cause, one text, byte-identical, so a caller can't probe which namespaces exist; authn's audit record and log tell the two apart | Fix the request, or ask an administrator |
+| `RateLimited` | 429 | (a policy request) The caller asked for scoped tokens faster than `delegation.rateLimit` allows (per caller, a token bucket: default 30 a minute, burst 10). `Retry-After` says when to ask again. Nothing was minted | Wait, and cache the token for its lifetime |
 | `TTLExceedsPolicy` | 403 | (a policy request) The requested `ttl` is longer than the policy's | Ask for less |
 | `DelegationTooDeep` | 403 | The actor chain, this service included, would be deeper than the mapping's `spec.delegation.maxDepth` (default 3) | Fix the client |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the delegated credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | authn could not sign the delegated token or mint its delegated credential (the CSR or the Secret write failed), or (an access token) no listed OIDCConfig issued it and one is misconfigured (missing, a discovery URL answering 404 or a redirect, a document without `jwks_uri`, an issuer conflict), or its OIDCConfig sets `restActionRef`. The answer never names the provider's addresses or the OIDCConfig; authn's log does | Retry later; an admin fixes the OIDCConfig |
 
-A namespace-scoped request (`policy`, `namespace`, optional `ttl` as a Go duration; no
-`subject_token`, `subject_token_type`, `audience`) is malformed, `400 InvalidRequestBody`, when
-a parameter is missing, repeated, not a DNS-1123 label, or the ttl isn't a positive duration.
-The answer is the usual token-exchange response for the identity `krateo:delegated:<policy>:<namespace>`
-whose only group is `<groupPrefix><namespace>`, with the caller as `act.sub`. See
+A namespace-scoped request is one that sends `policy` (with `namespace`, and an optional `ttl` as a
+Go duration; no `subject_token`, `subject_token_type`, `audience`). Only `policy` makes a request scoped: an
+ordinary exchange that also sends a `ttl` or `namespace` is answered as it always was. A scoped request is
+malformed, `400 InvalidRequestBody`, when a parameter is missing, repeated, not a DNS-1123 label, or the ttl isn't
+a positive duration. The answer is the usual token-exchange response for the identity
+`krateo:delegated:<policy>:<namespace>` whose only group is `<groupPrefix><namespace>`, with the caller as
+`act.sub` and the policy's `audience` as `aud`: the request can't choose it, and the hop that accepts the
+token MUST check it. There is no refresh: the policy's max ttl (set it to at least the caller's overall task
+deadline plus 2 minutes) bounds the token, so ask for a `ttl` that covers the whole task. Example policy:
+`incident-analysis`, audience `krateo-incident-analysis`, `groupPrefix` `krateo:incident-analysis:`, ttl `30m`.
+Callers are matched by the mapping's name only. See
 [design/namespace-scoped-delegation](./design/namespace-scoped-delegation.md).
 
 ### `/oidc/login` failures

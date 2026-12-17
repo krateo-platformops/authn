@@ -121,8 +121,8 @@ func TestNamespaceScopedDelegation(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			policies, err := delegate.ParsePolicies([]byte(`{"policies":[{"name":"incident-analysis",
-				"callers":{"usernames":["alert-provider"]},"groupPrefix":"` + prefix + `","namespaces":["tenant-.*"],"ttl":"10m"}]}`))
+			policies, err := delegate.ParsePolicies([]byte(`{"reservedPrefixes":["` + prefix + `"],"policies":[{"name":"incident-analysis",
+				"callers":{"usernames":["alert-provider"]},"audience":"krateo-incident-analysis","groupPrefix":"` + prefix + `","namespaces":["tenant-.*"],"ttl":"30m"}]}`))
 			require.NoError(t, err)
 			key, err := rsa.GenerateKey(rand.Reader, 2048)
 			require.NoError(t, err)
@@ -152,9 +152,10 @@ func TestNamespaceScopedDelegation(t *testing.T) {
 			resp, body = ask(callerToken, "incident-analysis", "kube-public-ish")
 			require.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
 			assert.Contains(t, string(body), "NamespaceNotAllowed")
+			notAllowedBody := string(body)
 			resp, body = ask(callerToken, "incident-analysis", "tenant-nowhere")
 			require.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
-			assert.Contains(t, string(body), "NamespaceNotFound")
+			assert.Equal(t, notAllowedBody, string(body), "a missing namespace is answered exactly as a disallowed one")
 
 			// The grant.
 			resp, body = ask(callerToken, "incident-analysis", "tenant-a")
@@ -170,7 +171,12 @@ func TestNamespaceScopedDelegation(t *testing.T) {
 			assert.Equal(t, []string{prefix + "tenant-a"}, nfo.Groups)
 			require.NotNil(t, nfo.Act)
 			assert.Equal(t, "alert-provider", nfo.Act.Sub)
-			assert.LessOrEqual(t, out.ExpiresIn, int64(600))
+			assert.LessOrEqual(t, out.ExpiresIn, int64(1800))
+			claims, err := jwtutil.ValidateClaimsWithKeySource(jwtutil.NewStaticKeySource(&key.PublicKey), out.AccessToken)
+			require.NoError(t, err)
+			aud, err := claims.GetAudience()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"krateo-incident-analysis"}, []string(aud), "the policy's audience")
 
 			// The credential issued with it, as snowplow reads it.
 			sec, err := cs.CoreV1().Secrets(authnNS).Get(ctx, endpoints.DelegatedSecretName(nfo.Username, nfo.Act.Sub, nfo.Groups), metav1.GetOptions{})

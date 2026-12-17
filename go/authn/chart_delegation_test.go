@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/krateo-platformops/authn/internal/routes/delegate"
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,9 @@ var onePolicy = []string{
 	"delegation.policies[0].callers.usernames[0]=alert-provider",
 	"delegation.policies[0].groupPrefix=krateo:incident-analysis:",
 	"delegation.policies[0].namespaces[0]=tenant-.*",
-	"delegation.policies[0].ttl=5m",
+	"delegation.policies[0].audience=krateo-incident-analysis",
+	"delegation.policies[0].ttl=30m",
+	"delegation.reservedPrefixes[0]=krateo:incident-analysis:",
 }
 
 // The chart default is the empty list: no ConfigMap, no mount, no key, and no
@@ -56,6 +59,10 @@ func TestChartDelegationPoliciesRender(t *testing.T) {
 			require.Len(t, cfg.Policies, 1)
 			assert.Equal(t, "krateo:incident-analysis:", cfg.Policies[0].GroupPrefix)
 			assert.Equal(t, []string{"alert-provider"}, cfg.Policies[0].Callers.Usernames)
+			assert.Equal(t, "krateo-incident-analysis", cfg.Policies[0].Audience)
+			assert.Equal(t, 30*time.Minute, cfg.Policies[0].MaxTTL())
+			assert.Equal(t, []string{"krateo:incident-analysis:"}, cfg.Prefixes())
+			assert.Equal(t, delegate.RateLimit{PerMinute: 30, Burst: 10}, cfg.RateLimit, "the chart's documented defaults")
 			assert.True(t, cfg.Policies[0].AllowsNamespace("tenant-a"))
 			assert.False(t, cfg.Policies[0].AllowsNamespace("kube-system"))
 		case kind == "ClusterRole":
@@ -94,4 +101,49 @@ func TestChartDelegationPoliciesRefuseWhatCantWork(t *testing.T) {
 	assert.Error(t, err, "a policy with no prefix fails the schema")
 	_, err = renderChart(t, append(without("delegation.policies[0].name"), "delegation.policies[0].name=Not_A_Label")...)
 	assert.Error(t, err, "a name that isn't a DNS-1123 label fails the schema")
+}
+
+// A prefix stays reserved with no policy at all: the file is rendered for it
+// alone, with no namespaces right.
+func TestChartDelegationReservedPrefixesStandAlone(t *testing.T) {
+	out, err := renderChart(t, "delegation.reservedPrefixes[0]=krateo:incident-analysis:")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "AUTHN_DELEGATION_POLICIES_FILE")
+	for _, d := range docs(t, out) {
+		kind, name, _ := meta(d)
+		if kind == "ConfigMap" && strings.HasSuffix(name, "-delegation-policies") {
+			cfg, err := delegate.ParsePolicies([]byte(d["data"].(map[string]any)["policies.json"].(string)))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"krateo:incident-analysis:"}, cfg.Prefixes())
+			assert.Empty(t, cfg.Policies)
+		}
+	}
+}
+
+// F2, F3, F4 at the schema: no audience, callers.groups, or a bad rate.
+func TestChartDelegationRefusesLooseSettings(t *testing.T) {
+	without := func(prefix string) []string {
+		var out []string
+		for _, s := range onePolicy {
+			if !strings.HasPrefix(s, prefix) {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	_, err := renderChart(t, without("delegation.policies[0].audience")...)
+	assert.Error(t, err, "a policy with no audience fails the schema")
+	_, err = renderChart(t, append(append([]string{}, onePolicy...), "delegation.policies[0].callers.groups[0]=krateo:agents")...)
+	assert.Error(t, err, "callers.groups is gone")
+	_, err = renderChart(t, append(append([]string{}, onePolicy...), "delegation.rateLimit.perMinute=0")...)
+	assert.Error(t, err, "a rate of zero fails the schema")
+	// A policy whose prefix isn't reserved renders, and authn refuses to start with it: the parser says so.
+	out, err := renderChart(t, without("delegation.reservedPrefixes")...)
+	require.NoError(t, err, out)
+	for _, d := range docs(t, out) {
+		if kind, name, _ := meta(d); kind == "ConfigMap" && strings.HasSuffix(name, "-delegation-policies") {
+			_, err := delegate.ParsePolicies([]byte(d["data"].(map[string]any)["policies.json"].(string)))
+			assert.Error(t, err)
+		}
+	}
 }

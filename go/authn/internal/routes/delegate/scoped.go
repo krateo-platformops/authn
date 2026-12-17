@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/krateo-platformops/audit"
@@ -35,7 +36,9 @@ type scopedRequest struct {
 	ttlSet    bool
 }
 
-// readScoped reads a scoped request's parameters. A malformed one is refused
+// readScoped reads a scoped request's parameters. It is called only when the
+// form names a policy: an ordinary exchange that sends a ttl or namespace of
+// its own is not a scoped request. A malformed one is refused
 // here, before the actor is authenticated, like any malformed exchange.
 func readScoped(f url.Values) (*scopedRequest, error) {
 	bad := func(msg string) error {
@@ -71,6 +74,10 @@ func readScoped(f url.Values) (*scopedRequest, error) {
 	return sc, nil
 }
 
+// NamespaceRefusedText is the whole text answered when a namespace is refused,
+// whether the policy doesn't allow it or it isn't there.
+const NamespaceRefusedText = "the namespace is not available through this policy"
+
 // NamespaceChecker says whether a namespace exists and isn't being deleted.
 type NamespaceChecker interface {
 	Active(ctx context.Context, name string) (bool, error)
@@ -93,6 +100,17 @@ func (c clusterNamespaces) Active(ctx context.Context, name string) (bool, error
 		return false, err
 	}
 	return ns.DeletionTimestamp == nil && ns.Status.Phase != "Terminating", nil
+}
+
+func (r *route) limiter() *limiter {
+	r.limitOnce.Do(func() {
+		var rl RateLimit
+		if r.opts.Policies != nil {
+			rl = r.opts.Policies.RateLimit
+		}
+		r.rate = newLimiter(rl, r.opts.Now)
+	})
+	return r.rate
 }
 
 func (r *route) namespaces() NamespaceChecker {
@@ -138,13 +156,33 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 	if r.opts.Policies != nil {
 		policy = r.opts.Policies.Find(sc.policy)
 	}
-	if policy == nil || !policy.AllowsCaller(actor.Name, actor.Spec.Groups) {
+	if policy == nil || !policy.AllowsCaller(actor.Name) {
 		// One answer for "no such policy" and "not your policy".
 		deny(auditlog.DelegationNotAllowed, CausePolicyNotAllowed, "the caller may not use this delegation policy")
 		return
 	}
+	// Per caller, before anything else is spent on the request: each grant
+	// costs a certificate signing request.
+	if ok, wait := r.limiter().allow(actor.Name); !ok {
+		r.opts.Audit.Delegation(req, actor, principal, subject, act, audit.OutcomeDenied, auditlog.InvalidRequest, "")
+		err := status.RateLimited(CauseRateLimited, wait, errors.New("too many namespace-scoped token requests from this caller"))
+		status.LogFailure(log, err).Msg("namespace-scoped delegation rate limited")
+		if secs, ok := status.RetryAfter(err); ok {
+			wri.Header().Set("Retry-After", strconv.Itoa(secs))
+		}
+		encode.Failure(wri, status.FromError(err))
+		return
+	}
+	// A namespace the policy doesn't allow and one that doesn't exist (or is
+	// being deleted) get the SAME answer, so a caller can't probe which
+	// namespaces exist. Only the audit record and the log tell them apart.
+	denyNamespace := func(why string) {
+		log.Info().Str("reason", why).Msg("namespace-scoped delegation: namespace refused")
+		r.opts.Audit.Delegation(req, actor, principal, subject, act, audit.OutcomeDenied, auditlog.InvalidRequest, "")
+		encode.Failure(wri, status.FromError(status.Refused(CauseNamespaceNotAllowed, errors.New(NamespaceRefusedText))))
+	}
 	if !policy.AllowsNamespace(sc.namespace) {
-		deny(auditlog.InvalidRequest, CauseNamespaceNotAllowed, "the policy doesn't allow this namespace")
+		denyNamespace("not_allowed")
 		return
 	}
 	ttl := policy.MaxTTL()
@@ -162,7 +200,7 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 		return
 	}
 	if !active {
-		deny(auditlog.InvalidRequest, CauseNamespaceNotFound, "the namespace doesn't exist, or is being deleted")
+		denyNamespace("unavailable")
 		return
 	}
 
@@ -200,6 +238,9 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 		PrivateKey: r.opts.PrivateKey,
 		Act:        act,
 		Principal:  jwtutil.PrincipalService,
+		// The policy's audience: the one hop that may accept the token. The
+		// request can't choose it.
+		Audience: []string{policy.Audience},
 	})
 	if err != nil {
 		failed(status.Failed(CauseIssuanceFailed, fmt.Errorf("signing the delegated token: %w", err)), "namespace-scoped delegation failed")
