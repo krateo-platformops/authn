@@ -162,7 +162,12 @@ func TestPersonCertificateStopsAtItsTTL(t *testing.T) {
 			liat, lexp := mintToken(t, key, userinfo.NewHumanUser(person), 24*time.Hour, lcert.NotAfter)
 			t.Logf("control, 24h: certificate lifetime %s; token exp-iat %s; exp not after NotAfter: %t",
 				kube.Lifetime(lcert).Round(time.Second), lexp.Sub(liat), !lexp.After(lcert.NotAfter))
-			assert.WithinDuration(t, liat.Add(24*time.Hour), lexp, 2*time.Second, "exp-iat is 24h")
+			// The real signer's NotAfter for 24h is about five minutes short of 24h from now
+			// (the 5-minute NotBefore backdate comes out of long certificates), so the token
+			// is the clamp of 24h to what the certificate has left, within 2s, and within
+			// that backdate of 24h; never an assumed 24h.
+			assert.WithinDuration(t, minTime(liat.Add(24*time.Hour), lcert.NotAfter), lexp, 2*time.Second, "exp is the 24h clamp to NotAfter")
+			assert.WithinDuration(t, liat.Add(24*time.Hour), lexp, 6*time.Minute, "exp-iat is 24h less the signer's backdate at most")
 			assert.False(t, lexp.After(lcert.NotAfter))
 
 			// Wait until NotAfter plus skew. Poll, so a stuck apiserver or cancelled
@@ -221,6 +226,13 @@ func mintToken(t *testing.T, key *rsa.PrivateKey, who userinfo.Info, requested t
 	e, err := claims.GetExpirationTime()
 	require.NoError(t, err)
 	return i.Time, e.Time
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 func contains(s []string, v string) bool {
