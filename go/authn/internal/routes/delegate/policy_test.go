@@ -37,18 +37,18 @@ func TestParsePolicies(t *testing.T) {
 	assert.Empty(t, none.Policies)
 
 	bad := map[string]string{
-		"unknown field":         `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"p:","namespaces":["x"],"namespace":"x"}]}`,
-		"no callers":            `{"policies":[{"name":"ia","callers":{},"audience":"ia-aud","groupPrefix":"p:","namespaces":["x"]}]}`,
-		"no namespaces":         `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"p:","namespaces":[]}]}`,
+		"unknown field":         `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["x"],"namespace":"x"}]}`,
+		"no callers":            `{"policies":[{"name":"ia","callers":{},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["x"]}]}`,
+		"no namespaces":         `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":[]}]}`,
 		"no prefix":             `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"","namespaces":["x"]}]}`,
-		"bad regex":             `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"p:","namespaces":["("]}]}`,
-		"bad name":              `{"policies":[{"name":"I_A","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"p:","namespaces":["x"]}]}`,
+		"bad regex":             `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["("]}]}`,
+		"bad name":              `{"policies":[{"name":"I_A","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["x"]}]}`,
 		"bad ttl":               p(`,"ttl":"0s"`),
 		"prefix is krateo:loa:": `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:loa:","namespaces":["x"]}]}`,
 		"prefix is krateo:":     `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:","namespaces":["x"]}]}`,
 		"prefix is system:":     `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"system:x:","namespaces":["x"]}]}`,
-		"duplicate name":        `{"policies":[` + `{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"p:","namespaces":["x"]},{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"q:","namespaces":["x"]}]}`,
-		"overlapping prefixes":  `{"policies":[` + `{"name":"a","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"p:","namespaces":["x"]},{"name":"b","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"p:q:","namespaces":["x"]}]}`,
+		"duplicate name":        `{"policies":[` + `{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["x"]},{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:q:","namespaces":["x"]}]}`,
+		"overlapping prefixes":  `{"policies":[` + `{"name":"a","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["x"]},{"name":"b","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["x"]}]}`,
 	}
 	for name, doc := range bad {
 		_, err := ParsePolicies([]byte(doc))
@@ -84,7 +84,7 @@ func TestReservedPrefixesAreSticky(t *testing.T) {
 	_, err := ParsePolicies([]byte(`{` + fmt.Sprintf(onePolicyDoc, `"t"`) + `}`))
 	require.Error(t, err, "a policy whose prefix isn't reserved is refused")
 	assert.Contains(t, err.Error(), "reservedPrefixes")
-	_, err = ParsePolicies([]byte(`{"reservedPrefixes":["other:"],` + fmt.Sprintf(onePolicyDoc, `"t"`) + `}`))
+	_, err = ParsePolicies([]byte(`{"reservedPrefixes":["krateo:other:"],` + fmt.Sprintf(onePolicyDoc, `"t"`) + `}`))
 	require.Error(t, err)
 
 	// The policy removed, the prefix stays reserved.
@@ -93,7 +93,7 @@ func TestReservedPrefixesAreSticky(t *testing.T) {
 	assert.Equal(t, []string{"krateo:ia:"}, cfg.Prefixes())
 
 	for name, doc := range map[string]string{
-		"overlap":    `{"reservedPrefixes":["a:","a:b:"]}`,
+		"overlap":    `{"reservedPrefixes":["krateo:a:","krateo:a:"]}`,
 		"empty":      `{"reservedPrefixes":[""]}`,
 		"system:":    `{"reservedPrefixes":["system:x:"]}`,
 		"krateo:loa": `{"reservedPrefixes":["krateo:loa:"]}`,
@@ -150,4 +150,33 @@ func TestClusterNamespaces(t *testing.T) {
 	}
 	_, err := c.Active(t.Context(), "broken")
 	assert.Error(t, err)
+}
+
+// A groupPrefix must be krateo:<name>: so it can never build the name of a
+// group that exists ("cluster-" + "admins" = "cluster-admins"). Each refusal
+// names the rule; the control is accepted.
+func TestGroupPrefixMustBeKrateoName(t *testing.T) {
+	doc := func(prefix string) string {
+		return `{"reservedPrefixes":["` + prefix + `"],"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"` + prefix + `","namespaces":["x"]}]}`
+	}
+	_, err := ParsePolicies([]byte(doc("krateo:ia:")))
+	require.NoError(t, err, "control")
+	_, err = ParsePolicies([]byte(doc("krateo:incident-analysis2:")))
+	require.NoError(t, err, "control: digits and dashes in the name")
+
+	for name, prefix := range map[string]string{
+		"builds an existing group": "cluster-",
+		"no krateo: start":         "acme:ia:",
+		"no trailing colon":        "krateo:ia",
+		"two segments":             "krateo:a:b:",
+		"empty name":               "krateo::",
+		"uppercase":                "krateo:IA:",
+		"dash edge":                "krateo:-ia:",
+		"krateo:x without colon is a username prefix": "krateo:delegated",
+		"leading space": " krateo:ia:",
+	} {
+		_, err := ParsePolicies([]byte(doc(prefix)))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "krateo:<name>:", name)
+	}
 }

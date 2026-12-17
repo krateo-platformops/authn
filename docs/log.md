@@ -14,6 +14,21 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-17 (unreleased) — namespace-scoped delegation: review follow-ups (#211)
+
+A delegation `groupPrefix` (and every `delegation.reservedPrefixes` entry) must now have the form
+`krateo:<name>:`, `<name>` a lowercase DNS-1123 label, checked at start and by the chart schema: a prefix such as
+`cluster-` with the namespace `admins` made `cluster-admins`, an existing group's name. Upgrade note: a prefix
+of another shape now stops authn at start with a message naming the rule. The chart schema also refuses a policy
+`ttl` of zero (authn already refused it at start). A test now fails if main's wiring of the reserved prefixes
+into the login generator is lost. Docs say what authn doesn't enforce: namespace scoping depends on RoleBindings
+(a ClusterRoleBinding or another namespace's RoleBinding naming the group widens it), the credential outlives a
+short-ttl token and a policy edit shortens no live certificate, the rate limit is per pod and per route, a
+re-created namespace inherits live tokens for at most their ttl, and `TTLExceedsPolicy` versus
+`NamespaceNotAllowed` tells a policy's caller whether a namespace matches a pattern. Before rolling a release with
+namespace-scoped delegation, count identities already holding `krateo:pam:` on each cluster: it is now refused
+everywhere. The audit reasons (denial reason finer than `invalid_request`) still await the audit schema.
+
 ## 2026-12-17 (unreleased) — namespace-scoped delegation, with a reserved group prefix
 
 A trusted caller (a ServiceAccount mapping, such as a controller) can ask `POST /delegate` for the

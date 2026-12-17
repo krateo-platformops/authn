@@ -147,3 +147,41 @@ func TestChartDelegationRefusesLooseSettings(t *testing.T) {
 		}
 	}
 }
+
+// The schema refuses a groupPrefix that isn't krateo:<name>: (it could build an
+// existing group's name), in the policy and in reservedPrefixes, and a ttl of
+// zero, which authn would refuse at start.
+func TestChartDelegationRefusesLoosePrefixAndZeroTTL(t *testing.T) {
+	with := func(kv ...string) []string {
+		out := []string{}
+		for _, s := range onePolicy {
+			keep := true
+			for _, k := range kv {
+				if strings.HasPrefix(k, strings.SplitN(s, "=", 2)[0]+"=") {
+					keep = false
+				}
+			}
+			if keep {
+				out = append(out, s)
+			}
+		}
+		return append(out, kv...)
+	}
+	out, err := renderChart(t, with()...)
+	require.NoError(t, err, "control: the one policy renders")
+	require.NotEmpty(t, out)
+	for _, bad := range []string{"cluster-", "acme:ia:", "krateo:ia", "krateo:a:b:", "krateo:IA:"} {
+		_, err = renderChart(t, with("delegation.policies[0].groupPrefix="+bad)...)
+		assert.Error(t, err, "groupPrefix %q fails the schema", bad)
+		_, err = renderChart(t, with("delegation.reservedPrefixes[0]="+bad)...)
+		assert.Error(t, err, "reservedPrefixes entry %q fails the schema", bad)
+	}
+	for _, ttl := range []string{"0s", "0", "0m", "0.0s", "0s0m"} {
+		_, err = renderChart(t, with("delegation.policies[0].ttl="+ttl)...)
+		assert.Error(t, err, "ttl %q fails the schema", ttl)
+	}
+	for _, ttl := range []string{"30m", "1h30m", "0.5s", "10m0s"} {
+		_, err = renderChart(t, with("delegation.policies[0].ttl="+ttl)...)
+		assert.NoError(t, err, "ttl %q renders", ttl)
+	}
+}
