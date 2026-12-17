@@ -1,0 +1,42 @@
+# A person's client certificate stops working at its TTL, against a real apiserver (kind)
+# (authn#217): the revocation bound of ~1h for federated users rests on the certificate's
+# NotAfter, and this is the durable evidence that the apiserver enforces it.
+#
+# The Kubernetes CSR API refuses expirationSeconds below 600, so the shortest certificate is
+# ten minutes and the test waits past it (about 11-12 minutes in all, plus the cluster). That is
+# too slow for every pull request, so the suite sits behind its own build tag
+# (`integration && expiry`) and this workflow runs it daily and on demand, never on a PR.
+#
+# No kind setup action: the suite creates and destroys its OWN cluster through e2e-framework
+# (cluster "authn-expiry-test"), as storage-integration and delegation-integration do. If it
+# fails with `failed to create cluster`, it is the runner's capacity, not the code.
+name: cert-expiry-integration
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cert-expiry:
+    name: cert-expiry (real apiserver, kind)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: go/authn
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go/authn/go.mod
+          cache-dependency-path: go/authn/go.sum
+
+      - name: Certificate expiry integration suite (kind, about 12 minutes)
+        run: go test -p 1 -tags 'integration expiry' -count=1 -v -timeout 25m ./internal/certexpiry/
