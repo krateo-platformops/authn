@@ -165,14 +165,14 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 	}))
 
 	all = append(all, token.Route(token.Options{
-		RestConfig: o.RestConfig,
-		Clients:    o.OAuthClients,
-		Issuer:     discovery.Issuer,
-		BaseURL:    strings.TrimRight(o.PublicURL, "/"),
-		Generator:  o.Generator,
-		Audit:      o.Audit,
-		PrivateKey: o.PrivateKey,
-		KeyID:      o.KeyID,
+		RestConfig:  o.RestConfig,
+		Clients:     o.OAuthClients,
+		BaseURL:     strings.TrimRight(o.PublicURL, "/"),
+		DecoySecret: o.BasicDecoySecret,
+		Generator:   o.Generator,
+		Audit:       o.Audit,
+		PrivateKey:  o.PrivateKey,
+		KeyID:       o.KeyID,
 	}))
 	all = append(all, discovery.Route(discoveryOptions(o)))
 	all = append(all, openapi.Route())

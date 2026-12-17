@@ -1,6 +1,9 @@
-// Package discovery serves GET /.well-known/openid-configuration: where a
-// client finds the token endpoint, the keys that verify the tokens and the
-// browser login routes. It advertises only what authn implements.
+// Package discovery serves GET /.well-known/oauth-authorization-server:
+// OAuth 2.0 Authorization Server Metadata (RFC 8414), where a client finds
+// the token endpoint, the keys that verify the tokens and the browser login
+// routes. authn issues access tokens only, never an ID token, so this is not an
+// OpenID Connect discovery document and says nothing OpenID Connect: it
+// advertises only what authn implements.
 package discovery
 
 import (
@@ -12,14 +15,9 @@ import (
 )
 
 const (
-	// Path is the discovery document's location (OpenID Connect Discovery 1.0
-	// §4).
-	Path = "/.well-known/openid-configuration"
-
-	// Issuer is the "iss" of every token authn signs (plumbing's jwtutil sets
-	// it); TestIssuerIsTheTokensIss pins that the two agree. It is not a URL
-	// authn is served at.
-	Issuer = "krateo.io"
+	// Path is the metadata's location (RFC 8414 §3: the well-known URI
+	// suffix, appended to an issuer that has no path).
+	Path = "/.well-known/oauth-authorization-server"
 )
 
 // Login is a browser login route, as the vendor extension lists it.
@@ -57,17 +55,22 @@ type Options struct {
 	OpenAPIPath string
 }
 
-// Document builds the document.
+// Document builds the document. Its issuer (RFC 8414 §2) is the public URL
+// authn is served at, which is the identifier of this installation. It is not
+// the "iss" claim of the tokens, which is the same constant in every
+// installation; nothing here promises the two are equal.
 func Document(o Options) map[string]any {
-	doc := map[string]any{
-		"issuer":                                Issuer,
-		"id_token_signing_alg_values_supported": []string{"RS256"},
-	}
 	if o.BaseURL == "" {
-		return doc
+		// An issuer is an https URL: with none, there is nothing to publish.
+		return map[string]any{}
 	}
 	u := func(p string) string { return strings.TrimRight(o.BaseURL, "/") + p }
-	doc["jwks_uri"] = u(o.JWKSPath)
+	doc := map[string]any{
+		"issuer":   strings.TrimRight(o.BaseURL, "/"),
+		"jwks_uri": u(o.JWKSPath),
+		// No authorization endpoint: no grant here uses one.
+		"response_types_supported": []string{},
+	}
 	if o.TokenPath != "" {
 		doc["token_endpoint"] = u(o.TokenPath)
 		doc["grant_types_supported"] = o.GrantTypes

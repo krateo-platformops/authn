@@ -55,7 +55,7 @@ material, a stored credential or a secret, or if authn mints a credential.
 | POST | `/oidc/stepup?name=<OIDCConfig>` | Step-up (#49). Same input as `/oidc/login`, from an authorization request with `acr_values`. If the ID token's `acr` is in `spec.stepUp.acrValues` and its `auth_time` is within `maxAge`, authn mints a `krateo:loa:2` credential into `<user>-clientconfig-stepup` and returns `accessToken` (groups include `krateo:principal:human` and `krateo:loa:2`, expiry ≤ the certificate's), `user` and `groups`, with no `data`. The session credential is untouched. |
 | POST | `/serviceaccount/login` | `Authorization: Bearer <projected SA token, audience authn>` → TokenReview → allowlist mapping → login response. |
 | POST | `/delegate` | Agent delegation ([design](./design/agent-delegation.md)), shaped like RFC 8693 token exchange. `Authorization: Bearer <the service's projected SA token, audience authn>`, and a form body with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, `subject_token_type=urn:ietf:params:oauth:token-type:jwt` and `subject_token=<a person's authn JWT>`, or (#155) `subject_token_type=urn:ietf:params:oauth:token-type:access_token` and `subject_token=<an identity provider's access token>` from an OIDCConfig the mapping lists in `spec.delegation.subjectTokens`; the optional `audience=<value>` (at most one) must be listed in `spec.delegation.audiences` and becomes the token's `aud` (by convention the target's `<service>.<namespace>`, e.g. `snowplow.krateo-system`; see the design); with `spec.delegation.audienceRequired` it isn't optional. An authn subject token with an `aud` is exchanged only if it lists one of `spec.delegation.subjectAudiences`. The service must be mapped with `spec.delegation.allowed`. An access token is verified against its provider's JWKS (an RS256 signature with a `kid`, `iss`, `iat`, `exp`, and an `aud` the source lists) and must be an access token: `typ: at+jwt` in its header (RFC 9068) or a `typ: Bearer` claim (Keycloak), never an ID or refresh token. An OIDCConfig with `restActionRef` is refused (500): an exchange doesn't run the RESTAction its sign-in maps the person through. The provider's discovery document is cached for 5 minutes (30 seconds after a failure, a fetch timing out after 10 seconds included); the person is mapped as `/oidc/login` maps an ID token, and their username's credential Secret must already carry exactly their claim: they sign in to the portal once first. The answer is `{access_token, issued_token_type, token_type: "Bearer", expires_in}`: a JWT with the person's `sub`, `username` and `groups`, minus reserved `krateo:loa:` groups and the `krateo:principal:human` marker, and RFC 8693 `act: {sub: <service>, principal: <its mapping's kind>}`, nested for a chain. The token keeps the subject token's own `principal`. It lives at most 15 minutes, never past the subject token, and never past its credential. Each token is issued with its **delegated credential** (authn#167): a client certificate for exactly the token's `username` (CN) and `groups` (O), requested for the token's lifetime (at least 10 minutes, the CSR API's minimum), stored in authn's namespace as the Secret `delegated-<hex SHA-256>` that plumbing's `endpoints.DelegatedSecretName(username, actor, groups)` names, one per person, actor (`act.sub`) and set of groups, replaced on each exchange. It carries the annotations `authn.krateo.io/username`, `authn.krateo.io/actor`, `authn.krateo.io/strategy`, `authn.krateo.io/groups`, the certificate's validity, and the person's `authn.krateo.io/claim`, and no labels. snowplow serves a delegated token's apiserver calls with it, once `endpoints.CheckDelegatedCredential` finds it the token's. The person's session Secret is never touched; no kubeconfig is returned; an expired delegated Secret is deleted by the sweep. An authn token's person must still have their session Secret, whose strategy and claim the credential records. |
-| GET | `/.well-known/openid-configuration` | The discovery document: `issuer` (`krateo.io`, exactly the `iss` of every token), `jwks_uri` (`/.well-known/jwks.json`), `id_token_signing_alg_values_supported` (`["RS256"]`), and the vendor extensions `x-krateo-login-endpoints` (the browser login routes and `/strategies`) and `x-krateo-openapi`. With at least one client declared (`oauthClients.clients`) it also has `token_endpoint`, `grant_types_supported` (`["client_credentials"]`), `token_endpoint_auth_methods_supported` and `token_endpoint_auth_signing_alg_values_supported`. Endpoints are absolute under the chart value `publicURL`; with none set the document names the issuer only. It advertises what authn implements and nothing else: no authorization endpoint, since authn is not an OpenID provider. |
+| GET | `/.well-known/oauth-authorization-server` | OAuth 2.0 Authorization Server Metadata (RFC 8414): `issuer` (the chart value `publicURL`, this installation's identifier; not the `iss` claim of the tokens, which is `krateo.io` in every installation), `jwks_uri` (`/.well-known/jwks.json`), `response_types_supported` (`[]`: no authorization endpoint), and the vendor extensions `x-krateo-login-endpoints` (the browser login routes and `/strategies`) and `x-krateo-openapi`. With at least one client declared (`oauthClients.clients`) it also has `token_endpoint`, `grant_types_supported` (`["client_credentials"]`), `token_endpoint_auth_methods_supported` and `token_endpoint_auth_signing_alg_values_supported`. Endpoints are absolute under `publicURL`; with none set the document is empty. It advertises what authn implements and nothing else: authn issues no ID token and is not an OpenID provider, so there is no OpenID Connect discovery document (`/.well-known/openid-configuration` is not served). |
 | GET | `/openapi.json` | authn's OpenAPI 3.1 document: every route above, the bearer and basic security schemes. `TestOpenAPIMatchesTheRouteTable` fails when a route is missing from it or it describes one authn doesn't serve; update `go/authn/internal/routes/openapi/openapi.json` with the route. |
 | POST | `/token` | The OAuth 2.0 token endpoint, client credentials grant: see [OAuth clients](#oauth-clients-post-token). |
 | GET | `/health` | `{name,version}` once serving, `503` otherwise (process lifecycle only). |
@@ -63,7 +63,7 @@ material, a stored credential or a secret, or if authn mints a credential.
 ### OAuth clients (`POST /token`)
 
 A script or CI job outside the cluster gets a platform token the standard way (RFC 6749
-section 4.4), and finds the endpoints the standard way (`GET /.well-known/openid-configuration`).
+section 4.4), and finds the endpoints the standard way (`GET /.well-known/oauth-authorization-server`, RFC 8414).
 
 ```sh
 curl -s https://authn.example.com/token \
@@ -76,7 +76,7 @@ curl -s https://authn.example.com/token \
 the way a `ServiceAccount` mapping does:
 
 ```yaml
-publicURL: https://authn.example.com
+publicURL: https://authn.example.com   # https only; the one audience an assertion may carry is <publicURL>/token
 oauthClients:
   clients:
     - clientId: ci-pipeline         # the client_id
@@ -98,14 +98,19 @@ generated secret of at least 128 bits: a fast digest is only fit for one. The `u
 issued the same way a ServiceAccount login's is: `<username>-clientconfig` is minted, which is
 where snowplow reads the identity, and the token carries `iss` `krateo.io`, `sub` and
 `username` the identity, `groups`, `principal` and `exp`, signed with the same key and `kid`
-as every login token. A name another identity holds is refused, as everywhere. Reserved groups
-(`krateo:...`) can't be declared; authn refuses to start.
+as every login token. A name another identity holds is refused, as everywhere. authn refuses to
+start when a client declares a group that is reserved: Kubernetes' own (`system:...`), authn's own
+(`krateo:loa:...`, `krateo:principal:human`) or under a reserved delegation prefix (`krateo:pam:` and
+`delegation.reservedPrefixes`). Other `krateo:` platform groups are allowed: the administrator who
+declares the client decides. The claim recorded for a client's identity has the issuer
+`krateo:oauth-client`, which no namespace name can be, so it can't equal a ServiceAccount login's
+(whose issuer is its namespace).
 
 **Request.** `POST`, `Content-Type: application/x-www-form-urlencoded`, with `grant_type=client_credentials`
 and exactly one way to authenticate: `client_secret_basic` (the `Authorization: Basic` header, `client_id`
 and secret each form-urlencoded first, RFC 6749 section 2.3.1), `client_secret_post` (`client_id` and
 `client_secret` in the body) or `private_key_jwt` (`client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`
-and `client_assertion`: `iss` and `sub` the `clientId`, `aud` the token endpoint URL (`publicURL` + `/token`) or `krateo.io`,
+and `client_assertion`: `iss` and `sub` the `clientId`, `aud` this installation's token endpoint URL (`publicURL` + `/token`) and nothing else: the constant `krateo.io` is in every installation, so an assertion addressed to it would replay across them,
 `exp` at most 10 minutes ahead, a `jti` used once per replica, signed RS, PS or ES 256 to 512 with the key of the
 `certificateRef` certificate: the verification of `/delegate/token`, shared). A secret in the URL is never read.
 No `scope` is defined; one is refused (`invalid_scope`).
@@ -119,13 +124,24 @@ No `scope` is defined; one is refused (`invalid_scope`).
 | 400 | `invalid_request` | No `grant_type`, a repeated parameter, a body that isn't a form, two authentication methods at once, or a `client_id` that disagrees with the header |
 | 400 | `unsupported_grant_type` | A grant other than `client_credentials` |
 | 400 | `invalid_scope` | A `scope` |
-| 401 | `invalid_client`, with `WWW-Authenticate: Basic` | No authentication, an unknown client, a wrong secret, a bad or replayed assertion: one answer for all, so a caller can't tell which |
-| 403 | `access_denied` | A cluster admission policy refused the identity's credential (`CredentialRefused` elsewhere) |
-| 500 | `server_error` | authn couldn't read the client's Secret or digest, or mint the credential |
+| 401 | `invalid_client`, with `WWW-Authenticate: Basic` | No authentication, an unknown client, a wrong secret, a client whose Secret or certificate is missing or unreadable, a bad or replayed assertion: one status and one body for all, so a caller can't tell which client_ids exist. The real cause is logged, without the apiserver's message |
+| 429 | `temporarily_unavailable`, with `Retry-After` | More requests for one `client_id` than its budget, before it is authenticated |
+| 403 | `unauthorized_client` | A cluster admission policy refused the identity's credential (`CredentialRefused` elsewhere) |
+| 500 | `server_error` | authn couldn't mint the credential or sign the token (the client was authenticated) |
 
-There is no rate limit or lockout, because authn has no such mechanism today: put one in front
-of the route (the gateway) and keep client secrets high-entropy. No log line carries a secret,
-a digest or a client name.
+**Existence is not observable.** A client that doesn't exist (or has none of the credential presented)
+makes authn read the basic-login decoy Secret (`AUTHN_BASIC_DECOY_SECRET`, as `/basic/login` does), so a
+refusal costs the Secret read a known client's does. **Rate limit.** Every request is counted against its
+`client_id` before anything is read or minted, with the token bucket `/delegate`'s namespace-scoped grants
+use (30 a minute, a burst of 10, per replica; the `client_id` is the form or Basic `client_id`, or the
+assertion's `iss`). The `client_id`s no client declares share 64 buckets, so inventing names can't grow
+memory and an unknown one is limited just like a known one. It also bounds the certificate signing requests
+an authenticated client can cause. Keep client secrets high-entropy, and keep a gateway's limit in front if
+you want one. No log line carries a secret, a digest or a client name.
+
+A client's `<username>-clientconfig` Secret has no owner: removing a client from `oauthClients.clients`
+leaves it behind (it is how the name stays reserved, and it expires with its certificate). Delete it by
+hand when the identity is retired.
 
 ### The internal listener
 

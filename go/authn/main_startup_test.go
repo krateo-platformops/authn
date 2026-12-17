@@ -101,6 +101,7 @@ current-context: c
 	const goodPolicies = `{"reservedPrefixes":["krateo:ia:"],"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:ia:","namespaces":["tenant-.*"]}]}`
 	const breakout = `{"reservedPrefixes":["krateo:ia:"],"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:ia:","namespaces":["tenant-a)|(.*"]}]}`
 	const notReserved = `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:ia:","namespaces":["t"]}]}`
+	const systemClient = `{"clients":[{"clientId":"ci","username":"ci","groups":["system:masters"],"secretRef":{"name":"s","namespace":"krateo-system"}}]}`
 	const pamClient = `{"clients":[{"clientId":"ci","username":"ci","groups":["krateo:pam:ops"],"secretRef":{"name":"s","namespace":"krateo-system"}}]}`
 
 	for name, tc := range map[string]struct {
@@ -111,6 +112,8 @@ current-context: c
 		"a policy whose prefix is not reserved":    {args("--delegation-policies-file", write("p2.json", notReserved)), "loading the delegation policies"},
 		"an unknown key":                           {args("--delegation-policies-file", write("p3.json", `{"policies":[],"typo":1}`)), "loading the delegation policies"},
 		"an OAuth client under krateo:pam:":        {args("--oauth-clients-file", write("c1.json", pamClient)), "OAuth clients and delegation policies"},
+		"an OAuth client in system:masters":        {args("--oauth-clients-file", write("c2.json", systemClient)), "loading the OAuth clients"},
+		"an http public URL":                       {args("--public-url", "http://authn.example"), "the public URL"},
 	} {
 		out, exited := startAuthn(t, bin, 60*time.Second, tc.extra...)
 		assert.True(t, exited, "%s: authn exits at start\n%s", name, out)

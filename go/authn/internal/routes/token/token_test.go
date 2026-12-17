@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/krateo-platformops/authn/apis/core"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
@@ -47,6 +48,25 @@ const baseURL = "https://authn.example.test"
 type api struct {
 	mu      sync.Mutex
 	secrets map[string]map[string][]byte
+	gets    map[string]int // reads by Secret name
+}
+
+// reads is how many times the Secret was read.
+func (a *api) reads(name string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.gets[name]
+}
+
+// total is how many Secret reads the apiserver served.
+func (a *api) total() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, v := range a.gets {
+		n += v
+	}
+	return n
 }
 
 func (a *api) set(name string, data map[string][]byte) {
@@ -105,13 +125,20 @@ func digest(secret string) []byte {
 
 func newRig(t *testing.T, mutate ...func(*Client)) *rig {
 	t.Helper()
-	a := &api{secrets: map[string]map[string][]byte{}}
+	return newRigWith(t, nil, mutate...)
+}
+
+// newRigWith is newRig with the endpoint's options adjusted first.
+func newRigWith(t *testing.T, options func(*Options), mutate ...func(*Client)) *rig {
+	t.Helper()
+	a := &api{secrets: map[string]map[string][]byte{}, gets: map[string]int{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		name, ok := strings.CutPrefix(r.URL.Path, "/api/v1/namespaces/krateo-system/secrets/")
 		data, held := a.secrets[name]
+		a.gets[name]++
 		if !ok || !held {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`)
@@ -126,6 +153,7 @@ func newRig(t *testing.T, mutate ...func(*Client)) *rig {
 	}))
 	t.Cleanup(srv.Close)
 	a.set("ci-client", map[string][]byte{DefaultSecretKey: digest(goodSecret)})
+	a.set("decoy", map[string][]byte{"password": []byte("decoy")})
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -144,9 +172,16 @@ func newRig(t *testing.T, mutate ...func(*Client)) *rig {
 
 	logs := &bytes.Buffer{}
 	r := &rig{t: t, api: a, gen: g, key: key, logs: logs, client: cfg.Clients[0]}
+	opts := Options{RestConfig: &rest.Config{Host: srv.URL}, Clients: cfg.Clients, BaseURL: baseURL,
+		DecoySecret: &core.SecretKeySelector{Name: "decoy", Namespace: "krateo-system", Key: "password"},
+		// Roomy, so only the tests of the limit meet it.
+		RatePerMinute: 6000, Burst: 1000,
+		Generator: g, PrivateKey: key, KeyID: "kid-1"}
+	if options != nil {
+		options(&opts)
+	}
 	r.handler = routes.Serve([]routes.Route{
-		Route(Options{RestConfig: &rest.Config{Host: srv.URL}, Clients: cfg.Clients, Issuer: "krateo.io", BaseURL: baseURL,
-			Generator: g, PrivateKey: key, KeyID: "kid-1"}),
+		Route(opts),
 		jwks.Endpoint(&key.PublicKey, "kid-1"),
 	}, zerolog.New(logs))
 	return r
@@ -441,20 +476,33 @@ func TestSecretlessClientAndEmptySecret(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, only.post(grant(), basicHeader("ci-pipeline", goodSecret)).Code)
 }
 
-// A Secret authn can't read, or that holds no digest, is authn's failure: 500
-// server_error, never a refusal that blames the caller.
-func TestUnreadableSecretIsAServerError(t *testing.T) {
+// A Secret authn can't read, or that holds no digest, is refused exactly as an
+// unknown client is (401 invalid_client, the same body): a 500 for a known
+// client and a 401 for an unknown one would tell a caller which client_ids
+// exist. The real cause reaches the log, without the apiserver's text, which
+// names the Secret.
+func TestUnreadableSecretIsRefusedLikeAnUnknownClient(t *testing.T) {
 	r := newRig(t)
+	unknown := r.post(grant(), basicHeader("nobody", goodSecret))
+
 	r.api.set("ci-client", map[string][]byte{DefaultSecretKey: []byte("not hex")})
 	rec := r.post(grant(), basicHeader("ci-pipeline", goodSecret))
-	assert.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.Equal(t, "server_error", oauthErr(t, rec))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Equal(t, "invalid_client", oauthErr(t, rec))
+	assert.Equal(t, unknown.Body.String(), rec.Body.String())
+	assert.Contains(t, r.logs.String(), "hex SHA-256 digest")
 	assert.NotContains(t, r.logs.String(), goodSecret)
 
+	r.logs.Reset()
 	r.api.mu.Lock()
 	delete(r.api.secrets, "ci-client")
 	r.api.mu.Unlock()
-	assert.Equal(t, http.StatusInternalServerError, r.post(grant(), basicHeader("ci-pipeline", goodSecret)).Code)
+	rec = r.post(grant(), basicHeader("ci-pipeline", goodSecret))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Equal(t, unknown.Body.String(), rec.Body.String())
+	assert.Equal(t, unknown.Header().Get("WWW-Authenticate"), rec.Header().Get("WWW-Authenticate"))
+	assert.Contains(t, r.logs.String(), "NotFound", "the log says why")
+	assert.NotContains(t, r.logs.String(), "ci-client", "the apiserver's message names the Secret: the log must not")
 }
 
 // A rotated secret needs no restart: the Secret is read on every request.
@@ -466,7 +514,7 @@ func TestRotationNeedsNoRestart(t *testing.T) {
 	assert.Equal(t, http.StatusOK, r.post(grant(), basicHeader("ci-pipeline", "the-new-secret")).Code)
 }
 
-// A credential a policy refuses is 403 access_denied; any other failure of the
+// A credential a policy refuses is 403 unauthorized_client (RFC 6749 section 5.2); any other failure of the
 // generator is 500 server_error.
 func TestGeneratorFailures(t *testing.T) {
 	r := newRig(t)
@@ -478,7 +526,7 @@ func TestGeneratorFailures(t *testing.T) {
 	r.gen.err = status.PolicyRefused("", fmt.Errorf("denied by policy"))
 	rec = r.post(grant(), basicHeader("ci-pipeline", goodSecret))
 	assert.Equal(t, http.StatusForbidden, rec.Code)
-	assert.Equal(t, "access_denied", oauthErr(t, rec))
+	assert.Equal(t, "unauthorized_client", oauthErr(t, rec))
 }
 
 // private_key_jwt (RFC 7523), through the verification /delegate/token uses.
@@ -510,17 +558,26 @@ func TestPrivateKeyJWT(t *testing.T) {
 	_, claims := r.verified(body.AccessToken)
 	assert.Equal(t, "ci-pipeline", claims["username"])
 
-	// The issuer as the audience is accepted too.
-	assert.Equal(t, http.StatusOK, r.post(assertion(func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{"krateo.io"} }, key), nil).Code)
-
 	other, _ := rsa.GenerateKey(rand.Reader, 2048)
 	for name, form := range map[string]url.Values{
 		"signed with another key": assertion(nil, other),
 		"another audience":        assertion(func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{"https://elsewhere"} }, key),
-		"expired":                 assertion(func(c *jwt.RegisteredClaims) { c.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Hour)) }, key),
-		"too long-lived":          assertion(func(c *jwt.RegisteredClaims) { c.ExpiresAt = jwt.NewNumericDate(time.Now().Add(time.Hour)) }, key),
-		"no jti":                  assertion(func(c *jwt.RegisteredClaims) { c.ID = "" }, key),
-		"unknown client":          assertion(func(c *jwt.RegisteredClaims) { c.Issuer, c.Subject = "nobody", "nobody" }, key),
+		// The audience set is exactly this installation's token endpoint: the
+		// constant issuer is the same in every installation, so an assertion
+		// addressed to it replays across them, and so does the bare base URL.
+		"the constant issuer":  assertion(func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{"krateo.io"} }, key),
+		"the base URL":         assertion(func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{baseURL} }, key),
+		"another installation": assertion(func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{"https://other.example.test/token"} }, key),
+		"no audience":          assertion(func(c *jwt.RegisteredClaims) { c.Audience = nil }, key),
+		"client_id isn't iss": func() url.Values {
+			f := assertion(nil, key)
+			f.Set("client_id", "someone-else")
+			return f
+		}(),
+		"expired":        assertion(func(c *jwt.RegisteredClaims) { c.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Hour)) }, key),
+		"too long-lived": assertion(func(c *jwt.RegisteredClaims) { c.ExpiresAt = jwt.NewNumericDate(time.Now().Add(time.Hour)) }, key),
+		"no jti":         assertion(func(c *jwt.RegisteredClaims) { c.ID = "" }, key),
+		"unknown client": assertion(func(c *jwt.RegisteredClaims) { c.Issuer, c.Subject = "nobody", "nobody" }, key),
 	} {
 		rec := r.post(form, nil)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code, name)

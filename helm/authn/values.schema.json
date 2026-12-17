@@ -280,8 +280,8 @@
     "publicURL": {
       "type": "string",
       "title": "Public URL",
-      "pattern": "^$|^https?://[^/]+(/.*[^/])?$",
-      "description": "The URL authn is served at from outside the cluster, without a trailing slash. The endpoints of GET /.well-known/openid-configuration are absolute under it. Required when oauthClients.clients is set. Rendered as AUTHN_PUBLIC_URL."
+      "pattern": "^$|^https://[^/?#]+(/.*[^/])?$",
+      "description": "The https URL authn is served at from outside the cluster, without a trailing slash. The issuer and endpoints of GET /.well-known/oauth-authorization-server are absolute under it, and a client assertion must be addressed to <publicURL>/token. Required when oauthClients.clients is set. Rendered as AUTHN_PUBLIC_URL."
     },
     "oauthClients": {
       "type": "object",
@@ -330,7 +330,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "The identity's groups. Reserved groups (krateo:...) are refused at start."
+                "description": "The identity's groups. authn refuses to start when one is reserved: Kubernetes' own (system:...), authn's own (krateo:loa:..., krateo:principal:human) or under a reserved delegation prefix (krateo:pam: and every delegation.reservedPrefixes entry). Other krateo: platform groups are allowed for an administrator-declared client."
               },
               "displayName": {
                 "type": "string"

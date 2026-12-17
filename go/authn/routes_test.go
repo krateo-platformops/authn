@@ -31,7 +31,7 @@ import (
 // must be reviewed for what it answers without a successful login.
 var publicSurface = []string{
 	"GET /.well-known/jwks.json",
-	"GET /.well-known/openid-configuration",
+	"GET /.well-known/oauth-authorization-server",
 	"GET /basic/login",
 	"GET /health",
 	"GET /oauth/login",
@@ -236,7 +236,7 @@ func probe(handler http.Handler) ([]string, int) {
 	leaks := []string{canaryKey, canaryCert, canarySecret, "CANARY", "PRIVATE KEY",
 		b64(canaryKey), b64(canaryCert), b64(canarySecret), storage.ClientKeyLabel}
 	paths := []string{"/strategies", "/health", "/.well-known/jwks.json", "/basic/login", "/ldap/login",
-		"/oauth/login", "/oidc/login", "/oidc/stepup", "/serviceaccount/login", "/delegate", "/token", "/.well-known/openid-configuration", "/openapi.json", "/info", "/leaky"}
+		"/oauth/login", "/oidc/login", "/oidc/stepup", "/serviceaccount/login", "/delegate", "/token", "/.well-known/oauth-authorization-server", "/openapi.json", "/info", "/leaky"}
 	queries := []string{"", "?name=kc", "?name=admin", "?name=authn", "?name=admin&d", "?d"}
 	headers := []map[string]string{
 		{},
@@ -314,7 +314,7 @@ var smokeAnswers = []struct {
 	{http.MethodGet, "/health", http.StatusOK, ""},
 	{http.MethodGet, "/strategies", http.StatusOK, ""},
 	{http.MethodGet, "/.well-known/jwks.json", http.StatusOK, ""},
-	{http.MethodGet, "/.well-known/openid-configuration", http.StatusOK, ""},
+	{http.MethodGet, "/.well-known/oauth-authorization-server", http.StatusOK, ""},
 	{http.MethodGet, "/openapi.json", http.StatusOK, ""},
 	{http.MethodGet, "/basic/login", http.StatusUnauthorized, "MissingCredentials"},
 	{http.MethodPost, "/serviceaccount/login", http.StatusUnauthorized, "MissingBearer"},
