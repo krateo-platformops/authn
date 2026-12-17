@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"net/http"
 	"net/url"
@@ -284,6 +285,9 @@ func main() {
 		log.Info().Int("policies", n).Msg("namespace-scoped delegation policies loaded; their group prefixes are reserved")
 	}
 
+	// One flag feeds the certificate request and the token lifetime (loginlifetime.go).
+	lifetime := newLoginLifetime(*certExpiresIn)
+
 	healthy := int32(0)
 
 	auditRec, auditCtl, err := newAudit(cfg, auditLogs)
@@ -299,7 +303,7 @@ func main() {
 		Audit:               auditCtl,
 		KubernetesURL:       *kubernetesURL,
 		ClusterName:         *clusterName,
-		CertDuration:        *certExpiresIn,
+		CertDuration:        lifetime.CertDuration,
 		SelfUsername:        *authnUsername,
 		StorageNamespace:    *storageNamespace,
 		LoginTimesNamespace: *loginTimesNamespace,
@@ -319,7 +323,7 @@ func main() {
 		PrivateKey:             privateKey,
 		KeyID:                  *jwtKeyID,
 		PreviousKeys:           previousKeys,
-		JwtDuration:            *certExpiresIn,
+		JwtDuration:            lifetime.JwtDuration,
 		ServiceAccountAudience: *serviceAccountAudience,
 		BasicDecoySecret:       decoySecret,
 		SelfUsername:           *authnUsername,
@@ -590,7 +594,7 @@ func checkMappingsAgainstPolicies(mappings []sav1alpha1.ServiceAccount, prefixes
 		}
 		for _, g := range m.Spec.Groups {
 			for _, p := range prefixes {
-				if strings.HasPrefix(g, p) {
+				if strings.HasPrefix(kubeconfig.Unslash(g), p) {
 					errs = append(errs, fmt.Errorf("ServiceAccount mapping %q has the group %q under the reserved prefix %q, which only the exchange that grants it may issue; change the mapping's groups or remove the prefix from delegation.reservedPrefixes", m.Name, g, p))
 				}
 			}

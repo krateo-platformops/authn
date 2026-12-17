@@ -118,7 +118,7 @@ func checkPlatformGroups(strategy storage.Strategy, user userinfo.Info) error {
 		return nil
 	}
 	for _, g := range user.GetGroups() {
-		if strings.HasPrefix(unslash(g), platformGroupPrefix) && !userinfo.IsReserved(g) {
+		if strings.HasPrefix(Unslash(g), platformGroupPrefix) && !userinfo.IsReserved(g) {
 			return refused(RefusalPlatformGroup, status.Refused(status.CausePlatformGroupNotAllowed,
 				fmt.Errorf("a group carries the %s prefix, which an identity source can't assert: it is the platform's", platformGroupPrefix)))
 		}
@@ -126,15 +126,15 @@ func checkPlatformGroups(strategy storage.Strategy, user userinfo.Info) error {
 	return nil
 }
 
-// unslash trims the one leading slash of a full-path group, so the reserved
+// Unslash trims the one leading slash of a full-path group, so the reserved
 // prefixes match "/krateo:pam:x" as they match "krateo:pam:x".
-func unslash(group string) string { return strings.TrimPrefix(group, "/") }
+func Unslash(group string) string { return strings.TrimPrefix(group, "/") }
 
 // checkSystemGroups refuses an identity carrying a `system:` group, whatever
 // the strategy: such a group would grant what Kubernetes reserves for itself.
 func checkSystemGroups(user userinfo.Info) error {
 	for _, g := range user.GetGroups() {
-		if strings.HasPrefix(unslash(g), systemGroupPrefix) {
+		if strings.HasPrefix(Unslash(g), systemGroupPrefix) {
 			return refused(RefusalSystemGroup, status.Refused(status.CauseSystemGroupNotAllowed,
 				fmt.Errorf("a group carries the %s prefix, which is reserved to Kubernetes", systemGroupPrefix)))
 		}

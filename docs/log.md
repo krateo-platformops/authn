@@ -27,7 +27,8 @@ built in) now match a group with one leading slash trimmed, so `/krateo:pam:x`, 
 `/system:masters` are refused as their bare forms are: a migration that rewrites every binding naming a group to
 its `/...` form and also catches a binding to a platform group would otherwise let an IdP group of that name
 match it with no guard in the way. A nested path (`/team/krateo:x`) is untouched. Documented in the gotchas, with
-a unit case per guard, a kind case and a Keycloak scenario, each with a full-path control.
+a unit case per guard, a kind case and a Keycloak scenario, each with a full-path control. The startup check
+of ServiceAccount mappings trims the slash too, so a mapping holding `/krateo:pam:x` is reported.
 
 ## 2026-12-17 (unreleased) — reserved prefixes are checked against ServiceAccount mappings at start
 
