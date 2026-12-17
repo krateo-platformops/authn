@@ -5,7 +5,8 @@
 // login whose groups claim holds full-path groups ("/admins", "/team/dev", what
 // Keycloak's group mapper sends with full path on) carries them verbatim into
 // the issued credential, and that Kubernetes RBAC then tells "/admins" from
-// "admins". The login route, the generator, the name guard and the credential
+// "admins", and that the reserved-prefix guards refuse the full-path form of a
+// reserved, system: or platform group. The login route, the generator, the name guard and the credential
 // store are the real ones, the OIDCConfig is a real custom resource, and the
 // certificate is signed by the apiserver's CSR API. Only the identity provider
 // is a stand-in: an httptest token endpoint that returns the ID token.
@@ -131,12 +132,14 @@ func TestFullPathGroupsThroughARealLogin(t *testing.T) {
 			dyn, err := dynamic.NewForConfig(rc)
 			require.NoError(t, err)
 
-			// carol's IdP sends full paths; dave's sends bare names; erin's sends a
-			// full-path look-alike of a platform group and of a system: group.
+			// carol's IdP sends full paths; dave's sends bare names; erin's, gina's and hana's
+			// send the full-path form of a reserved, a system: and a platform group.
 			fake := idp(t, map[string][]string{
 				"carol": {"/admins", "/team/dev"},
 				"dave":  {"admins", "team/dev"},
-				"erin":  {"/krateo:pam:x", "/system:masters", "/admins"},
+				"erin":  {"/admins", "/krateo:pam:x"},
+				"gina":  {"/admins", "/system:masters"},
+				"hana":  {"/admins", "/krateo:services"},
 			})
 			createConfig(t, ctx, dyn, "fullpath", fake.URL, "/admins")
 			createConfig(t, ctx, dyn, "bare", fake.URL, "admins")
@@ -263,17 +266,24 @@ func TestFullPathGroupsThroughARealLogin(t *testing.T) {
 				assert.Equal(t, tc.want, got, tc.why)
 			}
 
-			// The reserved-prefix guard has no leading-slash bypass, and needs none:
-			// "/krateo:pam:x" and "/system:masters" are not the reserved groups, are
-			// issued verbatim, and RBAC grants them nothing but what is bound to those
-			// exact names (here: nothing).
-			code, body = login("open", "erin")
+			// The reserved-prefix guards trim one leading slash: the full-path form of a
+			// reserved, a system: or a platform group is refused as the bare form is,
+			// and nothing is issued (a person who also holds /admins gets no credential).
+			for _, tc := range []struct{ who, cause string }{
+				{"erin", "ReservedGroupNotAllowed"},
+				{"gina", "SystemGroupNotAllowed"},
+				{"hana", "PlatformGroupNotAllowed"},
+			} {
+				code, body = login("open", tc.who)
+				t.Logf("%s: %d %s", tc.who, code, body)
+				require.Equal(t, http.StatusForbidden, code, string(body))
+				assert.Contains(t, string(body), tc.cause, tc.who)
+				_, err := cs.CoreV1().Secrets(authnNS).Get(ctx, storage.ClientConfigSecretName(tc.who), metav1.GetOptions{})
+				assert.True(t, apierrors.IsNotFound(err), "%s: no credential Secret was written: %v", tc.who, err)
+			}
+			// Control: the same login without the look-alike group is issued.
+			code, body = login("open", "carol")
 			require.Equal(t, http.StatusOK, code, string(body))
-			erinCert, erin := certOf("erin")
-			assert.ElementsMatch(t, []string{"/krateo:pam:x", "/system:masters", "/admins", userinfo.HumanGroup}, erinCert.Subject.Organization)
-			got, err := can(erin, "ns-bare-admins")
-			require.NoError(t, err)
-			assert.False(t, got, "a full-path look-alike of a system: group is granted nothing")
 			return ctx
 		}).Feature()
 	testenv.Test(t, f)

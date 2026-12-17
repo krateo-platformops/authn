@@ -16,12 +16,10 @@
 #   p5  the reverse: the same person through the client whose mapper has full.path
 #       off holds the bare "admins" and "dev": a binding to "admins" grants, a
 #       binding to "/admins" does not, and allowedGroups ["/admins"] refuses
-#   p6  the reserved-prefix guard has no leading-slash bypass and needs none: a
+#   p6  the reserved-prefix guard matches a group with one leading slash trimmed: a
 #       person in the Keycloak group "krateo:pam:x" is refused 403
-#       ReservedGroupNotAllowed with full.path off (the claim is krateo:pam:x),
-#       and issued with it on (the claim is /krateo:pam:x, a name no RBAC rule
-#       or authn guard treats as krateo:pam:x): O= carries "/krateo:pam:x" and
-#       the identity is granted nothing by a binding to "krateo:pam:x"
+#       ReservedGroupNotAllowed with full.path off (the claim is krateo:pam:x) and
+#       with it on (the claim is /krateo:pam:x), and no credential Secret is written
 #
 # It expects what cluster.sh sets up: realm.sh run for two clients (CLIENT_ID,
 # full path off; FULL_PATH_CLIENT_ID, full path on), the users $FP_USER (groups
@@ -144,16 +142,13 @@ eventually "$FP_USER" fp-bare yes && pass "p5: a binding to bare admins grants" 
 [[ "$(can "$FP_USER" fp-admins)" == no ]] && pass "p5: a binding to /admins does not grant bare admins" || fail "p5: a binding to /admins grants the bare name"
 [[ "$(can "$FP_USER" fp-teamdev)" == no ]] && pass "p5: a binding to /team/dev does not grant dev" || fail "p5: a binding to /team/dev grants dev"
 
-step "p6. no leading-slash bypass of the reserved prefix: $FP_RESERVED_USER is in the group krateo:pam:x"
+step "p6. the reserved prefix is refused with and without the leading slash: $FP_RESERVED_USER is in the group krateo:pam:x"
 signin keycloak "$FP_RESERVED_USER" "$W/r-p6a.json"
 [[ "$C" == 403 && "$(reason "$W/r-p6a.json")" == ReservedGroupNotAllowed ]] && pass "p6: full path off, claim krateo:pam:x: 403 ReservedGroupNotAllowed" || fail "p6: $C $(cat "$W/r-p6a.json" 2>/dev/null)"
 signin keycloak-fullpath-open "$FP_RESERVED_USER" "$W/r-p6.json"
-[[ "$C" == 200 ]] && pass "p6: full path on, claim /krateo:pam:x: 200 (no guard matches it)" || fail "p6: $C $(cat "$W/r-p6.json" 2>/dev/null)"
-O=$(cert_orgs "$FP_RESERVED_USER")
-echo "p6: O= $O"
-jq -e 'index("/krateo:pam:x") and (index("krateo:pam:x") | not)' <<<"$O" >/dev/null && pass "p6: O= carries /krateo:pam:x, not krateo:pam:x" || fail "p6: O= $O"
-sleep 3
-[[ "$(can "$FP_RESERVED_USER" fp-reserved)" == no ]] && pass "p6: a binding to krateo:pam:x does not grant /krateo:pam:x" || fail "p6: a binding to krateo:pam:x grants /krateo:pam:x"
+[[ "$C" == 403 && "$(reason "$W/r-p6.json")" == ReservedGroupNotAllowed ]] && pass "p6: full path on, claim /krateo:pam:x: 403 ReservedGroupNotAllowed" || fail "p6: $C $(cat "$W/r-p6.json" 2>/dev/null)"
+[[ -z "$(kubectl -n "$AUTHN_NAMESPACE" get secret "$(secret_name "$FP_RESERVED_USER")" --ignore-not-found -o name)" ]] \
+  && pass "p6: no credential Secret was written" || fail "p6: a credential Secret exists for $FP_RESERVED_USER"
 
 echo
 if (( ${#FAILS[@]} )); then printf 'FAILED (%d):\n' "${#FAILS[@]}"; printf '  %s\n' "${FAILS[@]}"; exit 1; fi

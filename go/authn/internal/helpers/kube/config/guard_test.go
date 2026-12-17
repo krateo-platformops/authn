@@ -246,8 +246,13 @@ func TestSystemGroupsAreRefused(t *testing.T) {
 		assert.Equal(t, status.CauseSystemGroupNotAllowed, st.Details.Causes[0].Type, g)
 	}
 	require.NoError(t, checkSystemGroups(userAs("alice", "kc", "1", "tenants", "krateo:devs", "systems-team")))
-	// A full-path group (a leading slash) is no system: group, and grants nothing of Kubernetes'.
-	require.NoError(t, checkSystemGroups(userAs("alice", "kc", "1", "/system:masters", "/team/dev")))
+	// A full-path group is matched with its one leading slash trimmed.
+	for _, g := range []string{"/system:masters", "/system:nodes", "/system:authenticated"} {
+		err := checkSystemGroups(userAs("alice", "kc", "1", "tenants", g))
+		require.Error(t, err, g)
+		assert.Equal(t, status.CauseSystemGroupNotAllowed, status.FromError(err).Details.Causes[0].Type, g)
+	}
+	require.NoError(t, checkSystemGroups(userAs("alice", "kc", "1", "/admins", "/team/dev", "/team/system:x")))
 }
 
 // The cluster lookup finds a User subject in a ClusterRoleBinding or in a
@@ -329,8 +334,13 @@ func TestIdentitySourcesCantAssertPlatformGroups(t *testing.T) {
 		{"a ServiceAccount mapping's platform group", storage.StrategyServiceAccount, []string{"krateo:services"}, false},
 		{"a basic User's platform group", storage.StrategyBasic, []string{"krateo:admins"}, false},
 		{"no krateo group", storage.StrategyOIDC, []string{"devs", "krateo"}, false},
-		// A full-path group (a leading slash) is no platform group: it grants nothing reserved.
-		{"a full-path look-alike", storage.StrategyOIDC, []string{"/krateo:services", "/krateo:pam:x"}, false},
+		// A full-path group is matched with its one leading slash trimmed.
+		{"a full-path platform group", storage.StrategyOIDC, []string{"/krateo:services"}, true},
+		{"a full-path krateo:pam: group", storage.StrategyOIDC, []string{"devs", "/krateo:pam:x"}, true},
+		{"a full-path group, a directory", storage.StrategyLDAP, []string{"/krateo:cdc:x"}, true},
+		{"control: a full-path group", storage.StrategyOIDC, []string{"/admins", "/team/dev"}, false},
+		{"control: a nested path holding the word", storage.StrategyOIDC, []string{"/team/krateo:x"}, false},
+		{"control: two slashes are a different name", storage.StrategyOIDC, []string{"//krateo:x"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			user := &userinfo.DefaultUser{Name: "alice", ID: "1", Groups: tc.groups}

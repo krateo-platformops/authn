@@ -217,12 +217,13 @@ see the full path. Three consequences:
 - Kubernetes RBAC compares group names exactly too: a binding to `/admins` grants the identity
   whose certificate has `O=/admins`, and a binding to `admins` does not.
 - The reserved-prefix guards (`krateo:pam:`, every `delegation.reservedPrefixes` entry, the
-  `krateo:` platform-group guard for identity sources, and the `system:` guard) match by prefix on
-  the group as sent, so `/krateo:pam:x` does not match them and is issued. That is not a bypass:
-  no platform or Kubernetes group starts with `/`, so `/krateo:pam:x` is a different name that no
-  authn guard and no RBAC rule written for `krateo:pam:x` treats as the reserved one. Do not bind
-  roles to a `/krateo:...` or `/system:...` name expecting the guard to have vetted it; it didn't.
-  The same group with full path off (`krateo:pam:x`) is refused `403 ReservedGroupNotAllowed`.
+  `krateo:` platform-group guard for identity sources, and the `system:` guard) match the group with
+  **one leading slash trimmed**: `/krateo:pam:x` is refused `403 ReservedGroupNotAllowed`,
+  `/krateo:services` `PlatformGroupNotAllowed` and `/system:masters` `SystemGroupNotAllowed`, as the
+  bare forms are. Without it, a migration that rewrites every binding naming a group to its `/...` form
+  and also catches a binding to `krateo:pam:<g>` would let an IdP group of that name match
+  `/krateo:pam:<g>` with no guard in the way. Only one slash is trimmed: a nested path such as
+  `/team/krateo:x` is a name no such rewrite produces for a platform group, and is issued.
 
 Tested: `go/authn/internal/routes/auth/oidc` (unit), `go/authn/internal/routes/auth/oidc/integration`
 (kind, workflow `oidc-groups-integration`) and, against a real Keycloak, `hack/e2e/keycloak/fullpath.sh`.

@@ -56,37 +56,41 @@ func TestLoginPassesFullPathGroupsVerbatim(t *testing.T) {
 	}
 }
 
-// The reserved-prefix guards match by prefix, so a leading slash is not caught
-// by them: "/krateo:pam:x" is not "krateo:pam:x". It grants nothing: RBAC
-// compares a group name exactly, and no platform or Kubernetes group starts
-// with "/". With the real generator, the login with the slash is issued and the
-// one without is refused.
-func TestLoginReservedPrefixesAreNotBypassedByALeadingSlash(t *testing.T) {
+// The reserved-prefix guards match a group with its one leading slash trimmed,
+// so the full-path form of a reserved or platform group is refused as its bare
+// form is, with the real generator and no credential minted. A migration to
+// full paths rewrites every binding naming a group to "/...": without this, a
+// binding to "/krateo:pam:x" would be matched by an IdP group of that name.
+// Controls: "/admins" and a nested path holding the word are issued.
+func TestLoginReservedPrefixesAreRefusedWithALeadingSlash(t *testing.T) {
 	const prefix = "krateo:incident-analysis:"
 	for _, tc := range []struct {
-		name    string
-		groups  []any
-		refused bool
+		name   string
+		groups []any
+		cause  string // "" = issued
 	}{
-		{"krateo:pam: bare", []any{"krateo:pam:x"}, true},
-		{"krateo:pam: with a slash", []any{"/krateo:pam:x"}, false},
-		{"delegation prefix bare", []any{prefix + "tenant-a"}, true},
-		{"delegation prefix with a slash", []any{"/" + prefix + "tenant-a"}, false},
-		{"platform group bare", []any{"krateo:services"}, true},
-		{"platform group with a slash", []any{"/krateo:services"}, false},
-		{"system group bare", []any{"system:masters"}, true},
-		{"system group with a slash", []any{"/system:masters"}, false},
+		{"krateo:pam: bare", []any{"krateo:pam:x"}, "ReservedGroupNotAllowed"},
+		{"krateo:pam: with a slash", []any{"/krateo:pam:x"}, "ReservedGroupNotAllowed"},
+		{"delegation prefix bare", []any{prefix + "tenant-a"}, "ReservedGroupNotAllowed"},
+		{"delegation prefix with a slash", []any{"/" + prefix + "tenant-a"}, "ReservedGroupNotAllowed"},
+		{"platform group bare", []any{"krateo:services"}, "PlatformGroupNotAllowed"},
+		{"platform group with a slash", []any{"/krateo:services"}, "PlatformGroupNotAllowed"},
+		{"system group bare", []any{"system:masters"}, "SystemGroupNotAllowed"},
+		{"system group with a slash", []any{"/system:masters"}, "SystemGroupNotAllowed"},
+		{"control: full-path groups", []any{"/admins", "/team/dev"}, ""},
+		{"control: a nested path holding the word", []any{"/team/krateo:pam:x"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			real := realgen.New(t, prefix)
 			rec, _ := loginRequestWith(t, oidcEnv(t, "", map[string]any{"groups": tc.groups}), real)
-			if tc.refused {
-				assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
-				assert.Zero(t, real.CSRs())
+			if tc.cause != "" {
+				require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+				assert.Equal(t, tc.cause, causeOf(t, rec))
+				assert.Zero(t, real.CSRs(), "no credential was minted")
 				return
 			}
-			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			assert.Equal(t, 1, real.CSRs(), "issued, with the group verbatim")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, 1, real.CSRs(), "issued, with the groups verbatim")
 			assert.Equal(t, tc.groups[0], tokenGroups(t, rec.Body.Bytes())[0])
 		})
 	}

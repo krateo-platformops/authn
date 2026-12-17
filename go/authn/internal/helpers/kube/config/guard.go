@@ -106,19 +106,19 @@ const platformGroupPrefix = "krateo:"
 // platform's rights. authn's own step-up group (userinfo.ReservedGroupPrefix)
 // is authn's, never the source's: the source's are stripped before this.
 //
-// The match is by prefix on the group exactly as the source sent it. A full-path
-// group (Keycloak's group mapper with full path on sends "/admins" and
-// "/team/dev") therefore never matches: "/krateo:x" does not start with
-// "krateo:", and the same holds for the system: guard below and for the
-// reserved delegation prefixes. That is harmless, not a bypass: RBAC compares a
-// group name exactly, no platform or Kubernetes group starts with "/", so
-// "/krateo:pam:x" grants nothing reserved. authn does not strip or add the slash.
+// A full-path group (Keycloak's group mapper with full path on sends "/admins"
+// and "/team/dev") is matched with its one leading slash trimmed: "/krateo:x"
+// is refused as "krateo:x" is. A migration to full paths rewrites every binding
+// that names a group to its "/..." form, and one that also catches a binding to
+// a platform group would otherwise match an IdP group of that name with no guard
+// in the way. A nested path such as "/team/krateo:x" is a name no such rewrite
+// produces for a platform group, and passes.
 func checkPlatformGroups(strategy storage.Strategy, user userinfo.Info) error {
 	if !fromIdentitySource(strategy) {
 		return nil
 	}
 	for _, g := range user.GetGroups() {
-		if strings.HasPrefix(g, platformGroupPrefix) && !userinfo.IsReserved(g) {
+		if strings.HasPrefix(unslash(g), platformGroupPrefix) && !userinfo.IsReserved(g) {
 			return refused(RefusalPlatformGroup, status.Refused(status.CausePlatformGroupNotAllowed,
 				fmt.Errorf("a group carries the %s prefix, which an identity source can't assert: it is the platform's", platformGroupPrefix)))
 		}
@@ -126,11 +126,15 @@ func checkPlatformGroups(strategy storage.Strategy, user userinfo.Info) error {
 	return nil
 }
 
+// unslash trims the one leading slash of a full-path group, so the reserved
+// prefixes match "/krateo:pam:x" as they match "krateo:pam:x".
+func unslash(group string) string { return strings.TrimPrefix(group, "/") }
+
 // checkSystemGroups refuses an identity carrying a `system:` group, whatever
 // the strategy: such a group would grant what Kubernetes reserves for itself.
 func checkSystemGroups(user userinfo.Info) error {
 	for _, g := range user.GetGroups() {
-		if strings.HasPrefix(g, systemGroupPrefix) {
+		if strings.HasPrefix(unslash(g), systemGroupPrefix) {
 			return refused(RefusalSystemGroup, status.Refused(status.CauseSystemGroupNotAllowed,
 				fmt.Errorf("a group carries the %s prefix, which is reserved to Kubernetes", systemGroupPrefix)))
 		}
