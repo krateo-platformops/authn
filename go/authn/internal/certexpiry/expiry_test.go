@@ -16,14 +16,18 @@ package certexpiry
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/krateo-platformops/authn/internal/helpers/encode"
 	"github.com/krateo-platformops/authn/internal/helpers/kube"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
@@ -31,6 +35,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/plumbing/e2e"
+	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	authnv1 "k8s.io/api/authentication/v1"
@@ -101,10 +106,9 @@ func TestPersonCertificateStopsAtItsTTL(t *testing.T) {
 			rc := cfg.Client().RESTConfig()
 
 			// The real generator, the real CSR signer: no CSRClient, no fake store.
-			gen := kubeconfig.NewGenerator(rc,
-				kubeconfig.CAData(base64.StdEncoding.EncodeToString(rc.CAData)), kubeconfig.KubernetesURL(rc.Host),
-				kubeconfig.Lookup(openLookup{}),
-				kubeconfig.CertDuration(kubeconfig.MinCertDuration))
+			key, err := rsa.GenerateKey(rand.Reader, 2048)
+			require.NoError(t, err)
+			gen := newGenerator(rc, kubeconfig.MinCertDuration)
 
 			person := userinfo.NewDefaultUser(testUser, "id-1", []string{testGroup}, nil)
 			person.Subject = userinfo.Subject{Issuer: "kind-test", ID: "expiry-1"}
@@ -121,7 +125,7 @@ func TestPersonCertificateStopsAtItsTTL(t *testing.T) {
 			require.NoError(t, err)
 			crt, err := base64.StdEncoding.DecodeString(crtB64)
 			require.NoError(t, err)
-			key, err := base64.StdEncoding.DecodeString(keyB64)
+			keyPEM, err := base64.StdEncoding.DecodeString(keyB64)
 			require.NoError(t, err)
 
 			notAfter := cert.NotAfter
@@ -131,22 +135,35 @@ func TestPersonCertificateStopsAtItsTTL(t *testing.T) {
 			require.True(t, notAfter.After(time.Now()), "the certificate must be valid when issued")
 
 			// CONTROL: before NotAfter the apiserver authenticates it as the person.
-			review, err := whoAmI(ctx, rc, crt, key)
+			review, err := whoAmI(ctx, rc, crt, keyPEM)
 			require.NoError(t, err, "control: the certificate is accepted before its NotAfter")
 			t.Logf("control, before NotAfter: authenticated as %s, groups contain %s: %t",
 				review.Status.UserInfo.Username, testGroup, contains(review.Status.UserInfo.Groups, testGroup))
 			assert.Equal(t, testUser, review.Status.UserInfo.Username)
 			assert.Contains(t, review.Status.UserInfo.Groups, testGroup)
 
-			// The clamp: a token requested for 24h gets no more than the certificate has left.
-			now := time.Now()
-			d := encode.TokenDuration(24*time.Hour, notAfter)
-			exp := now.Add(d)
-			t.Logf("token requested for 24h is clamped to %s; exp %s is not after NotAfter %s: %t",
-				d.Round(time.Second), exp.UTC().Format(time.RFC3339), notAfter.UTC().Format(time.RFC3339), !exp.After(notAfter))
-			assert.Positive(t, d)
-			assert.Less(t, d, 24*time.Hour)
+			// The session token, minted by the same code every login ends in
+			// (encode.Success), with JwtDuration the certificate duration asked: the
+			// one setting AUTHN_KUBECONFIG_CRT_EXPIRES_IN feeds both.
+			iat, exp := mintToken(t, key, userinfo.NewHumanUser(person), kubeconfig.MinCertDuration, notAfter)
+			t.Logf("token: exp-iat %s (asked %s); exp %s, NotAfter %s, exp not after NotAfter: %t",
+				exp.Sub(iat), kubeconfig.MinCertDuration, exp.UTC().Format(time.RFC3339), notAfter.UTC().Format(time.RFC3339), !exp.After(notAfter))
+			assert.WithinDuration(t, iat.Add(kubeconfig.MinCertDuration), exp, 2*time.Second, "exp-iat is the requested TTL")
 			assert.False(t, exp.After(notAfter), "the token's exp must not exceed the certificate's NotAfter")
+
+			// CONTROL at the default lifetime: a 24h certificate (expirationSeconds 86400)
+			// gives a 24h token.
+			long, err := newGenerator(rc, 24*time.Hour).Generate(storage.StrategyBasic, userinfo.NewHumanUser(person))
+			require.NoError(t, err)
+			var lkc kubeconfig.KubeConfig
+			require.NoError(t, json.Unmarshal(long.Kubeconfig, &lkc))
+			lcert, err := kube.ParseCertificateBase64(lkc.Users[0].CertInfo.ClientCertificateData)
+			require.NoError(t, err)
+			liat, lexp := mintToken(t, key, userinfo.NewHumanUser(person), 24*time.Hour, lcert.NotAfter)
+			t.Logf("control, 24h: certificate lifetime %s; token exp-iat %s; exp not after NotAfter: %t",
+				kube.Lifetime(lcert).Round(time.Second), lexp.Sub(liat), !lexp.After(lcert.NotAfter))
+			assert.WithinDuration(t, liat.Add(24*time.Hour), lexp, 2*time.Second, "exp-iat is 24h")
+			assert.False(t, lexp.After(lcert.NotAfter))
 
 			// Wait until NotAfter plus skew. Poll, so a stuck apiserver or cancelled
 			// context ends it; the deadline is the real NotAfter, not an assumption.
@@ -163,7 +180,7 @@ func TestPersonCertificateStopsAtItsTTL(t *testing.T) {
 			}
 
 			// The same request, the same certificate: 401.
-			_, err = whoAmI(ctx, rc, crt, key)
+			_, err = whoAmI(ctx, rc, crt, keyPEM)
 			require.Error(t, err, "the certificate must be refused after its NotAfter")
 			var status apierrors.APIStatus
 			require.True(t, errors.As(err, &status), "the refusal is an apiserver Status, got %T", err)
@@ -174,6 +191,36 @@ func TestPersonCertificateStopsAtItsTTL(t *testing.T) {
 			return ctx
 		}).Feature()
 	testenv.Test(t, f)
+}
+
+func newGenerator(rc *rest.Config, d time.Duration) kubeconfig.Generator {
+	return kubeconfig.NewGenerator(rc,
+		kubeconfig.CAData(base64.StdEncoding.EncodeToString(rc.CAData)), kubeconfig.KubernetesURL(rc.Host),
+		kubeconfig.Lookup(openLookup{}), kubeconfig.CertDuration(d))
+}
+
+// mintToken answers a login the way every strategy does (encode.Success) and returns
+// the issued token's iat and exp, read from the token itself.
+func mintToken(t *testing.T, key *rsa.PrivateKey, who userinfo.Info, requested time.Duration, notAfter time.Time) (iat, exp time.Time) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	require.NoError(t, encode.Success(rec, nil, &encode.Extras{
+		UserInfo: who, JwtDuration: requested, JwtPrivateKey: key, JwtKeyID: "k",
+		CertNotAfter: notAfter, Principal: jwtutil.PrincipalHuman,
+	}))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var out struct {
+		AccessToken string `json:"accessToken"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	claims := jwt.MapClaims{}
+	_, _, err := jwt.NewParser().ParseUnverified(out.AccessToken, claims)
+	require.NoError(t, err)
+	i, err := claims.GetIssuedAt()
+	require.NoError(t, err)
+	e, err := claims.GetExpirationTime()
+	require.NoError(t, err)
+	return i.Time, e.Time
 }
 
 func contains(s []string, v string) bool {

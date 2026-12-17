@@ -577,3 +577,36 @@ func TestStepUpRouteWithoutSendMaxAge(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, gen.stepUps, 1)
 }
+
+// The step-up token lives for the OIDCConfig's stepUp.ttl, never past the step-up
+// certificate: a ttl far longer than the certificate the signer granted (24h against
+// a certificate with 15 minutes left) still ends at the certificate's NotAfter
+// (authn#217). With the default ttl (15m) and a shorter grant, the same holds.
+func TestStepUpTokenIsClampedToTheStepUpCertificate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spec     string
+		notAfter time.Duration
+	}{
+		"ttl 24h, certificate 15m":         {`{"acrValues":["gold"],"ttl":"24h"}`, 15 * time.Minute},
+		"default ttl, shorter certificate": {`{"acrValues":["gold"]}`, 11 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rc := stepUpEnv(t, tc.spec, map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix())})
+			gen := &stepUpGenerator{notAfter: time.Now().Add(tc.notAfter)}
+			rec := stepUpRequest(t, rc, gen)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			var out struct {
+				AccessToken string `json:"accessToken"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+			claims := jwt.MapClaims{}
+			_, _, err := jwt.NewParser().ParseUnverified(out.AccessToken, claims)
+			require.NoError(t, err)
+			exp, err := claims.GetExpirationTime()
+			require.NoError(t, err)
+			assert.False(t, exp.After(gen.notAfter), "exp %s must not pass the certificate's NotAfter %s", exp.Time, gen.notAfter)
+			assert.WithinDuration(t, gen.notAfter, exp.Time, 5*time.Second)
+		})
+	}
+}

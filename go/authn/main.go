@@ -271,6 +271,9 @@ func main() {
 		log.Info().Int("policies", n).Msg("namespace-scoped delegation policies loaded; their group prefixes are reserved")
 	}
 
+	// One flag feeds the certificate request and the token lifetime (loginlifetime.go).
+	lifetime := newLoginLifetime(*certExpiresIn)
+
 	healthy := int32(0)
 
 	auditRec, auditCtl, err := newAudit(cfg, auditLogs)
@@ -286,7 +289,7 @@ func main() {
 		Audit:               auditCtl,
 		KubernetesURL:       *kubernetesURL,
 		ClusterName:         *clusterName,
-		CertDuration:        *certExpiresIn,
+		CertDuration:        lifetime.CertDuration,
 		SelfUsername:        *authnUsername,
 		StorageNamespace:    *storageNamespace,
 		LoginTimesNamespace: *loginTimesNamespace,
@@ -306,7 +309,7 @@ func main() {
 		PrivateKey:             privateKey,
 		KeyID:                  *jwtKeyID,
 		PreviousKeys:           previousKeys,
-		JwtDuration:            *certExpiresIn,
+		JwtDuration:            lifetime.JwtDuration,
 		ServiceAccountAudience: *serviceAccountAudience,
 		BasicDecoySecret:       decoySecret,
 		SelfUsername:           *authnUsername,
