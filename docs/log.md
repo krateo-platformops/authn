@@ -1227,3 +1227,5 @@ client-cert kubeconfig as the one identity output, RESTAction-based identity
 compilation for OAuth2/OIDC via snowplow, and the crds-subchart versioning reversal
 (CRD chart released at the main chart's tag — hand-copied CRD drift once broke portal
 login). Release notes: GitHub Releases.
+
+A docs-only change to exercise the skip path of the kind checks.
