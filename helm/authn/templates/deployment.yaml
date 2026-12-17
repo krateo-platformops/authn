@@ -15,6 +15,9 @@ spec:
     metadata:
       annotations:
         checksum/configmap: {{ printf "%s" (include (print $.Template.BasePath "/configmap.yaml") .) | sha256sum }}
+        {{- if (.Values.oauthClients).clients }}
+        checksum/oauth-clients: {{ printf "%s" (include (print $.Template.BasePath "/oauth-clients.yaml") .) | sha256sum }}
+        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -86,6 +89,11 @@ spec:
               mountPath: /etc/authn/internal-tls
               readOnly: true
             {{- end }}
+            {{- if (.Values.oauthClients).clients }}
+            - name: oauth-clients
+              mountPath: /etc/authn/oauth-clients
+              readOnly: true
+            {{- end }}
             {{- with .Values.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -114,6 +122,11 @@ spec:
                 path: tls.crt
               - key: tls.key
                 path: tls.key
+        {{- end }}
+        {{- if (.Values.oauthClients).clients }}
+        - name: oauth-clients
+          configMap:
+            name: {{ include "authn.fullname" . }}-oauth-clients
         {{- end }}
         {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}

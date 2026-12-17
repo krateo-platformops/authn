@@ -145,7 +145,7 @@ type route struct {
 	idpKeys map[string]*jwtutil.JWKSKeySource
 
 	// jtis are the client assertions already used.
-	jtis seenJTIs
+	jtis JTIs
 }
 
 func (r *route) Name() string { return "delegate" }

@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"github.com/krateo-platformops/authn/internal/auditlog"
+	"strings"
 	"time"
 
 	"github.com/krateo-platformops/authn/apis/core"
@@ -19,8 +20,11 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
 	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
 	"github.com/krateo-platformops/authn/internal/routes/delegate"
+	"github.com/krateo-platformops/authn/internal/routes/discovery"
 	"github.com/krateo-platformops/authn/internal/routes/health"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
+	"github.com/krateo-platformops/authn/internal/routes/openapi"
+	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/krateo-platformops/authn/internal/routes/usernames"
 	xcontext "github.com/krateo-platformops/plumbing/context"
 	"github.com/krateo-platformops/plumbing/jwtutil"
@@ -53,6 +57,14 @@ type routeOptions struct {
 	// BasicUnlisted leaves basic out of GET /strategies (AUTHN_BASIC_LISTED
 	// false); /basic/login is unaffected. Not a security control.
 	BasicUnlisted bool
+	// OAuthClients are the clients POST /token serves (client credentials,
+	// RFC 6749 section 4.4). None: every request to it is refused
+	// invalid_client, and the discovery document leaves the token endpoint
+	// out.
+	OAuthClients []token.Client
+	// PublicURL is where authn is served: the base of the discovery
+	// document's endpoints. Required with OAuthClients.
+	PublicURL string
 }
 
 // buildRoutes returns every route authn serves. It is the whole HTTP surface:
@@ -148,7 +160,46 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtKeyID:            o.KeyID,
 	}))
 
+	all = append(all, token.Route(token.Options{
+		RestConfig: o.RestConfig,
+		Clients:    o.OAuthClients,
+		Issuer:     discovery.Issuer,
+		BaseURL:    strings.TrimRight(o.PublicURL, "/"),
+		Generator:  o.Generator,
+		Audit:      o.Audit,
+		PrivateKey: o.PrivateKey,
+		KeyID:      o.KeyID,
+	}))
+	all = append(all, discovery.Route(discoveryOptions(o)))
+	all = append(all, openapi.Route())
+
 	return all, nil
+}
+
+// discoveryOptions is what the discovery document says, from the routes
+// above: their own path constants, so a route that moves moves with it.
+// TestDiscoveryNamesRealRoutes checks every endpoint it names is served.
+func discoveryOptions(o routeOptions) discovery.Options {
+	d := discovery.Options{
+		BaseURL:        o.PublicURL,
+		JWKSPath:       jwks.Path,
+		StrategiesPath: strategies.Path,
+		OpenAPIPath:    openapi.Path,
+		Logins: []discovery.Login{
+			{Name: "basic", Path: basic.Path},
+			{Name: "ldap", Path: ldap.Path},
+			{Name: "oauth", Path: oauth.Path},
+			{Name: "oidc", Path: oidc.Path},
+			{Name: "oidcStepUp", Path: oidc.StepUpPath},
+		},
+	}
+	if len(o.OAuthClients) > 0 {
+		d.TokenPath = token.Path
+		d.GrantTypes = []string{token.GrantType}
+		d.AuthMethods = token.Methods()
+		d.SigningAlgs = delegate.AssertionAlgorithms()
+	}
+	return d
 }
 
 // buildInternalRoutes returns every route authn serves on its internal

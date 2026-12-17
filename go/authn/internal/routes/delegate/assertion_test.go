@@ -401,7 +401,7 @@ func TestClientAssertionIsUsedOnce(t *testing.T) {
 
 // What is remembered is forgotten once it can't verify any more, never before.
 func TestSeenJTIs(t *testing.T) {
-	var s seenJTIs
+	var s JTIs
 	now := time.Now()
 	exp := now.Add(time.Minute)
 	assert.True(t, s.first("a", exp, now))

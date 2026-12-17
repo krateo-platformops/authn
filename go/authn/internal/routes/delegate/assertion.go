@@ -21,6 +21,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -51,18 +52,18 @@ const (
 // assertion, and no algorithm verifies with a public key as a shared secret.
 var assertionAlgorithms = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"}
 
-// seenJTIs remembers the client assertions already used until they expire, so
+// JTIs remembers the client assertions already used until they expire, so
 // that this replica takes each one once (RFC 7523 §3, "jti"). The zero value is
-// ready. Only assertions that verified are remembered, so what it holds is
+// ready; share one among the routes that verify with VerifyAssertion. Only assertions that verified are remembered, so what it holds is
 // bounded by what registered services send.
-type seenJTIs struct {
+type JTIs struct {
 	mu   sync.Mutex
 	seen map[string]time.Time
 }
 
 // first reports whether id is used for the first time, and remembers it until
 // it can no longer verify.
-func (s *seenJTIs) first(id string, exp, now time.Time) bool {
+func (s *JTIs) first(id string, exp, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, until := range s.seen {
@@ -107,11 +108,10 @@ func (r *route) authenticateAssertion(req *http.Request) (*sav1alpha1.ServiceAcc
 
 	// The name is read before the signature is checked, to find the key to
 	// check it with. Nothing else is taken from it until it verifies.
-	var unverified jwt.RegisteredClaims
-	if _, _, err := jwt.NewParser().ParseUnverified(assertion, &unverified); err != nil {
+	name, err := UnverifiedIssuer(assertion)
+	if err != nil {
 		return refuse(err)
 	}
-	name := unverified.Issuer
 	if len(validation.IsDNS1123Subdomain(name)) > 0 {
 		return refuse(errors.New("iss isn't a mapping's name"))
 	}
@@ -128,38 +128,23 @@ func (r *route) authenticateAssertion(req *http.Request) (*sav1alpha1.ServiceAcc
 	case mapping.Spec.ClientAssertion == nil:
 		return refuse(errors.New("the mapping registers no client assertion key"))
 	}
-	key, err := r.registeredKey(req.Context(), mapping)
+	key, err := RegisteredKey(req.Context(), r.rc, mapping.Namespace, mapping.Spec.ClientAssertion.CertificateSecretName)
 	if err != nil {
 		return nil, status.FailedPrivately(CauseClientKeyUnavailable,
 			errors.New("the service's registered certificate couldn't be read"), err)
 	}
 
-	// iss is name: it was read from this very token.
-	var claims jwt.RegisteredClaims
-	_, err = jwt.NewParser(jwt.WithValidMethods(assertionAlgorithms), jwt.WithSubject(name),
-		jwt.WithAudience(r.opts.Audience), jwt.WithExpirationRequired(), jwt.WithIssuedAt(), jwt.WithLeeway(assertionLeeway)).
-		ParseWithClaims(assertion, &claims, func(*jwt.Token) (any, error) { return key, nil })
-	if err != nil {
+	if err := VerifyAssertion(assertion, name, []string{r.opts.Audience}, key, &r.jtis, time.Now()); err != nil {
 		return refuse(err)
-	}
-	now := time.Now()
-	switch {
-	case claims.ExpiresAt.Sub(now) > maxAssertionLife:
-		return refuse(fmt.Errorf("it expires more than %s ahead", maxAssertionLife))
-	case claims.ID == "" || len(claims.ID) > maxJTI:
-		return refuse(fmt.Errorf("it has no jti of at most %d bytes", maxJTI))
-	case !r.jtis.first(name+"/"+claims.ID, claims.ExpiresAt.Time, now):
-		return refuse(errors.New("it was used before"))
 	}
 	return mapping, nil
 }
 
-// registeredKey is the public key of the certificate the mapping registers,
-// which must be valid now. It is read on every call, so a rotation needs
-// nothing else.
-func (r *route) registeredKey(ctx context.Context, mapping *sav1alpha1.ServiceAccount) (crypto.PublicKey, error) {
-	sec, err := kubesecrets.Get(ctx, r.rc, &core.SecretKeySelector{
-		Name: mapping.Spec.ClientAssertion.CertificateSecretName, Namespace: mapping.Namespace})
+// RegisteredKey is the public key of the certificate in the Secret
+// namespace/name (its tls.crt), which must be valid now. It is read on every
+// call, so a rotation needs nothing else.
+func RegisteredKey(ctx context.Context, rc *rest.Config, namespace, name string) (crypto.PublicKey, error) {
+	sec, err := kubesecrets.Get(ctx, rc, &core.SecretKeySelector{Name: name, Namespace: namespace})
 	if err != nil {
 		return nil, err
 	}
@@ -175,4 +160,52 @@ func (r *route) registeredKey(ctx context.Context, mapping *sav1alpha1.ServiceAc
 		return nil, errors.New("its certificate isn't valid now")
 	}
 	return crt.PublicKey, nil
+}
+
+// UnverifiedIssuer is the iss of assertion, read without checking its
+// signature: only to find the key to check it with. Nothing else is to be
+// taken from the assertion until VerifyAssertion accepts it.
+func UnverifiedIssuer(assertion string) (string, error) {
+	var unverified jwt.RegisteredClaims
+	if _, _, err := jwt.NewParser().ParseUnverified(assertion, &unverified); err != nil {
+		return "", err
+	}
+	return unverified.Issuer, nil
+}
+
+// AssertionAlgorithms are the algorithms a client may sign an assertion with.
+func AssertionAlgorithms() []string { return append([]string(nil), assertionAlgorithms...) }
+
+// VerifyAssertion checks a client assertion (RFC 7523 §3) against key: iss and
+// sub are name, aud lists one of audiences, it is signed with an asymmetric
+// algorithm the key's type allows, it expires within maxAssertionLife, it has a
+// jti, and the jti was not used before (remembered in jtis). Its error is for
+// the log: a caller is told only that it did not authenticate.
+func VerifyAssertion(assertion, name string, audiences []string, key crypto.PublicKey, jtis *JTIs, now time.Time) error {
+	var claims jwt.RegisteredClaims
+	_, err := jwt.NewParser(jwt.WithValidMethods(assertionAlgorithms), jwt.WithIssuer(name), jwt.WithSubject(name),
+		jwt.WithExpirationRequired(), jwt.WithIssuedAt(), jwt.WithLeeway(assertionLeeway), jwt.WithTimeFunc(func() time.Time { return now })).
+		ParseWithClaims(assertion, &claims, func(*jwt.Token) (any, error) { return key, nil })
+	if err != nil {
+		return err
+	}
+	audOK := false
+	for _, want := range audiences {
+		for _, got := range claims.Audience {
+			if got == want {
+				audOK = true
+			}
+		}
+	}
+	switch {
+	case !audOK:
+		return errors.New("it is not addressed to this server")
+	case claims.ExpiresAt.Sub(now) > maxAssertionLife:
+		return fmt.Errorf("it expires more than %s ahead", maxAssertionLife)
+	case claims.ID == "" || len(claims.ID) > maxJTI:
+		return fmt.Errorf("it has no jti of at most %d bytes", maxJTI)
+	case !jtis.first(name+"/"+claims.ID, claims.ExpiresAt.Time, now):
+		return errors.New("it was used before")
+	}
+	return nil
 }

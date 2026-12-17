@@ -173,6 +173,46 @@ loginTimes:
 basic:
   listed: true
 
+# The URL authn is served at from outside the cluster, without a trailing slash, such as https://authn.example.com.
+# The endpoints of GET /.well-known/openid-configuration are absolute under it. Required when oauthClients.clients
+# is set. Unset (the default): the document names the issuer only. Rendered as AUTHN_PUBLIC_URL; set this value,
+# never env.AUTHN_PUBLIC_URL: the chart refuses both.
+publicURL: ""
+
+# OAuth 2.0 clients for POST /token (client credentials, RFC 6749 section 4.4): a script or CI job outside the
+# cluster gets a platform token with a client_id and secret, or with a signed assertion (RFC 7523). Off by
+# default: no client, so no token is ever issued by /token, and the discovery document leaves the token
+# endpoint out. A client is declared, not created, here; its credentials are Secrets that already exist.
+# The chart grants authn "get" on exactly the Secrets named below (a Role per namespace, by resourceNames).
+# Rendered as a ConfigMap authn reads at start, so adding or changing a client rolls the pod. Each entry:
+#
+#   clientId:   the client_id: 1-128 characters of A-Z a-z 0-9 . _ ~ -
+#   username:   the identity the token is for, a DNS-1123 name, unique among clients; the token's sub and
+#               username, and the owner of the <username>-clientconfig Secret the platform reads
+#   groups:     the identity's groups: the token's groups and the certificate's O=. Reserved groups
+#               (krateo:...) are refused
+#   principal:  agent, controller or service (default)
+#   maxTokenTTL: how long a token lives, a Go duration (default 1h); never longer than its certificate
+#   displayName: optional
+#   secretRef:  {name, key (default secretHash), namespace (default: the release's)}. The Secret key holds the
+#               hex SHA-256 digest of the client secret: authn never holds the secret itself.
+#               For client_secret_basic and client_secret_post
+#   certificateRef: {name, namespace (default: the release's)}. A Secret whose tls.crt is the certificate
+#               of the key the client signs assertions with. For private_key_jwt
+#
+# Set secretRef, certificateRef or both. Create the digest with:
+#   printf '%s' "$CLIENT_SECRET" | sha256sum | cut -d' ' -f1
+# Example:
+#   oauthClients:
+#     clients:
+#       - clientId: ci-pipeline
+#         username: ci-pipeline
+#         groups: [ci]
+#         maxTokenTTL: 30m
+#         secretRef: {name: ci-pipeline-oauth-client}
+oauthClients:
+  clients: []
+
 ingress:
   enabled: false
   className: ""

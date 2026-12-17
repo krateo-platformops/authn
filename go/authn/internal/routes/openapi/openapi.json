@@ -1,0 +1,1163 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "authn",
+    "version": "1.0.0",
+    "description": "Authentication service of Krateo PlatformOps. A successful login yields a short-lived RS256 JWT (iss krateo.io, verifiable with the keys at /.well-known/jwks.json) and a per-identity client certificate. Non-browser clients use POST /token (OAuth 2.0 client credentials); the browser login routes are listed at GET /strategies and in the discovery document.",
+    "license": {
+      "name": "Apache-2.0"
+    }
+  },
+  "tags": [
+    {
+      "name": "discovery"
+    },
+    {
+      "name": "login"
+    },
+    {
+      "name": "oauth"
+    },
+    {
+      "name": "operations"
+    }
+  ],
+  "paths": {
+    "/strategies": {
+      "get": {
+        "summary": "List the configured login strategies",
+        "tags": [
+          "discovery"
+        ],
+        "responses": {
+          "200": {
+            "description": "The strategies, for a login page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Strategy"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listStrategies",
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/basic/login": {
+      "get": {
+        "summary": "Sign in with a username and password",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "The login response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingCredentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "InvalidCredentials, UserDisabled or CredentialRefused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "basicLogin",
+        "parameters": [
+          {
+            "name": "d",
+            "in": "query",
+            "required": false,
+            "allowEmptyValue": true,
+            "description": "Present: stream the kubeconfig as a file download instead of the login response.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "basic": []
+          }
+        ]
+      }
+    },
+    "/ldap/login": {
+      "post": {
+        "summary": "Sign in with an LDAP username and password",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "The login response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing config name or body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "ldapLogin",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The name of the configuration object.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "password"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/oauth/login": {
+      "get": {
+        "summary": "Sign in with an OAuth 2.0 authorization code",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "The login response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing config name or code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "oauthLogin",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The name of the configuration object.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Auth-Code",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Code-Verifier",
+            "in": "header",
+            "required": false,
+            "description": "The PKCE verifier, when the authorization request used PKCE.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/oidc/login": {
+      "get": {
+        "summary": "Sign in with an OpenID Connect authorization code",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "The login response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing config name, code or verifier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "oidcLogin",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The name of the configuration object.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Auth-Code",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Code-Verifier",
+            "in": "header",
+            "required": true,
+            "description": "The PKCE verifier; required on every OIDC login.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/oidc/stepup": {
+      "post": {
+        "summary": "Step up an OIDC login to a higher assurance level",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "A krateo:loa:2 credential: accessToken, user and groups, with no data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing config name, code or verifier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "oidcStepUp",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The name of the configuration object.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Auth-Code",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Code-Verifier",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/serviceaccount/login": {
+      "post": {
+        "summary": "Exchange a projected ServiceAccount token for a platform token",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "accessToken, user and groups; no data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "description": "The Authorization bearer is the caller's own ServiceAccount token, bound to the audience authn, mapped by a ServiceAccount allowlist object. For an in-cluster caller.",
+        "operationId": "serviceAccountLogin",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/delegate": {
+      "post": {
+        "summary": "Exchange a person's token for one naming a service as actor (RFC 8693)",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "The delegated token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "UnsupportedGrantType, UnsupportedSubjectToken, MissingSubjectToken or InvalidTarget.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SubjectKeyUnavailable; retry (Retry-After).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "description": "The Authorization bearer is the acting service's projected ServiceAccount token (audience authn). The internal /delegate/token and /usernames/check are not served publicly and are not described here.",
+        "operationId": "delegate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "grant_type",
+                  "subject_token",
+                  "subject_token_type"
+                ],
+                "properties": {
+                  "grant_type": {
+                    "const": "urn:ietf:params:oauth:grant-type:token-exchange"
+                  },
+                  "subject_token": {
+                    "type": "string"
+                  },
+                  "subject_token_type": {
+                    "enum": [
+                      "urn:ietf:params:oauth:token-type:jwt",
+                      "urn:ietf:params:oauth:token-type:access_token"
+                    ]
+                  },
+                  "audience": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/token": {
+      "post": {
+        "summary": "OAuth 2.0 token endpoint: client credentials grant (RFC 6749 section 4.4)",
+        "tags": [
+          "oauth"
+        ],
+        "responses": {
+          "200": {
+            "description": "A platform token, signed as a login's is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request, unsupported_grant_type or invalid_scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_client. Sent with WWW-Authenticate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "access_denied: a policy refused the identity's credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "server_error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Clients are declared in configuration (chart value oauthClients.clients). A client authenticates with exactly one of: client_secret_basic (the Authorization Basic security scheme, client_id and client_secret form-urlencoded first), client_secret_post (client_id and client_secret in the body, the empty security requirement) or private_key_jwt (client_assertion and client_assertion_type in the body, RFC 7523). The access token is the one /serviceaccount/login returns, with the client's username and groups, and lives at most the client's maxTokenTTL.",
+        "operationId": "token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "grant_type"
+                ],
+                "properties": {
+                  "grant_type": {
+                    "const": "client_credentials"
+                  },
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "client_secret": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "client_assertion_type": {
+                    "const": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                  },
+                  "client_assertion": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "basic": []
+          },
+          {}
+        ]
+      }
+    },
+    "/.well-known/jwks.json": {
+      "get": {
+        "summary": "The public keys that verify authn's tokens",
+        "tags": [
+          "discovery"
+        ],
+        "responses": {
+          "200": {
+            "description": "A JWK set (RS256).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JWKS"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "jwks",
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/.well-known/openid-configuration": {
+      "get": {
+        "summary": "The discovery document",
+        "tags": [
+          "discovery"
+        ],
+        "responses": {
+          "200": {
+            "description": "Issuer, jwks_uri and, when clients are declared, the token endpoint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Discovery"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "discovery",
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "summary": "This document",
+        "tags": [
+          "discovery"
+        ],
+        "responses": {
+          "200": {
+            "description": "The OpenAPI 3.1 document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "openapi",
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Liveness",
+        "tags": [
+          "operations"
+        ],
+        "responses": {
+          "200": {
+            "description": "Serving.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not serving."
+          }
+        },
+        "operationId": "health",
+        "security": [
+          {}
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A Kubernetes ServiceAccount token bound to the audience authn. (authn's own tokens are accepted by the platform's other services, not by authn.)"
+      },
+      "basic": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "HTTP Basic: a User's username and password on /basic/login; on /token, an OAuth client's client_id and client_secret, each form-urlencoded before Basic encoding (RFC 6749 section 2.3.1)."
+      }
+    },
+    "schemas": {
+      "Status": {
+        "type": "object",
+        "description": "authn's error body: a Kubernetes-style Status. details.causes[0].reason is the machine-readable cause.",
+        "properties": {
+          "kind": {
+            "const": "Status"
+          },
+          "apiVersion": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "Success",
+              "Failure"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "code": {
+            "type": "integer"
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "causes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "policyCode": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "OAuthError": {
+        "type": "object",
+        "description": "RFC 6749 section 5.2.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "enum": [
+              "invalid_request",
+              "invalid_client",
+              "unsupported_grant_type",
+              "invalid_scope",
+              "access_denied",
+              "server_error"
+            ]
+          },
+          "error_description": {
+            "type": "string"
+          }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "description": "RFC 6749 section 5.1.",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "An RS256 JWT: iss krateo.io, sub and username the client's identity, groups, principal, exp."
+          },
+          "token_type": {
+            "const": "Bearer"
+          },
+          "expires_in": {
+            "type": "integer",
+            "description": "Seconds."
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              },
+              "avatarURL": {
+                "type": "string"
+              }
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "strategy": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "data": {
+            "type": "object",
+            "description": "The per-user kubeconfig, including a private key: never log it. Absent on service logins."
+          }
+        }
+      },
+      "Strategy": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "basic",
+              "ldap",
+              "oauth",
+              "oidc"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "graphics": {
+            "type": "object"
+          },
+          "extensions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "JWKS": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kty",
+                "kid",
+                "alg",
+                "n",
+                "e"
+              ],
+              "properties": {
+                "kty": {
+                  "const": "RSA"
+                },
+                "use": {
+                  "const": "sig"
+                },
+                "alg": {
+                  "const": "RS256"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "n": {
+                  "type": "string"
+                },
+                "e": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Discovery": {
+        "type": "object",
+        "required": [
+          "issuer",
+          "id_token_signing_alg_values_supported"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "description": "Equal to the iss of every token."
+          },
+          "jwks_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "token_endpoint": {
+            "type": "string",
+            "format": "uri"
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "client_secret_basic",
+                "client_secret_post",
+                "private_key_jwt"
+              ]
+            }
+          },
+          "token_endpoint_auth_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id_token_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "const": "RS256"
+            }
+          },
+          "x-krateo-login-endpoints": {
+            "type": "object",
+            "description": "The browser login routes, by name, as absolute URLs.",
+            "additionalProperties": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "x-krateo-openapi": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      }
+    }
+  }
+}
