@@ -241,7 +241,6 @@ func TestClientAssertionRefused(t *testing.T) {
 		require.NoError(t, err)
 		return s
 	}
-	now := time.Now()
 	for name, build := range map[string]func(t *testing.T, g *gateway) url.Values{
 		"another key": func(t *testing.T, g *gateway) url.Values {
 			return g.form(g.subject(t), sign(t, jwt.SigningMethodRS256, other, g.claims(nil)))
@@ -263,19 +262,19 @@ func TestClientAssertionRefused(t *testing.T) {
 			return g.form(g.subject(t), g.assertion(t, map[string]any{"aud": nil}))
 		},
 		"expired": func(t *testing.T, g *gateway) url.Values {
-			return g.form(g.subject(t), g.assertion(t, map[string]any{"exp": now.Add(-time.Minute).Unix()}))
+			return g.form(g.subject(t), g.assertion(t, map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}))
 		},
 		"without expiry": func(t *testing.T, g *gateway) url.Values {
 			return g.form(g.subject(t), g.assertion(t, map[string]any{"exp": nil}))
 		},
 		"too long": func(t *testing.T, g *gateway) url.Values {
-			return g.form(g.subject(t), g.assertion(t, map[string]any{"exp": now.Add(11 * time.Minute).Unix()}))
+			return g.form(g.subject(t), g.assertion(t, map[string]any{"exp": time.Now().Add(11 * time.Minute).Unix()}))
 		},
 		"not yet valid": func(t *testing.T, g *gateway) url.Values {
-			return g.form(g.subject(t), g.assertion(t, map[string]any{"nbf": now.Add(time.Minute).Unix()}))
+			return g.form(g.subject(t), g.assertion(t, map[string]any{"nbf": time.Now().Add(time.Minute).Unix()}))
 		},
 		"issued in the future": func(t *testing.T, g *gateway) url.Values {
-			return g.form(g.subject(t), g.assertion(t, map[string]any{"iat": now.Add(time.Minute).Unix()}))
+			return g.form(g.subject(t), g.assertion(t, map[string]any{"iat": time.Now().Add(time.Minute).Unix()}))
 		},
 		"without jti": func(t *testing.T, g *gateway) url.Values {
 			return g.form(g.subject(t), g.assertion(t, map[string]any{"jti": nil}))
