@@ -69,13 +69,10 @@ authn refuse to start.
 
 Each grant and refusal writes the `/delegate` record: caller (`user.name`), and the policy and namespace as the
 on-behalf-of identity. The audit schema has no expiry or policy field; the log line (which names no caller)
-carries `policy`, `namespace` and `expires`, joined to the record by `session.id`. Denial reasons reuse the
-schema's closed set: `delegation_not_allowed` for the caller, `invalid_request` for namespace and ttl refusals.
-
-The audit record uses the closed set of denial reasons as it is. The three distinct reasons the records would
-need, to be requested from the audit schema, map as: `namespace_not_allowed` (the policy doesn't allow the
-namespace), `namespace_unavailable` (it doesn't exist or is terminating) and `ttl_exceeds_policy`; until then
-the first two are `invalid_request`.
+carries `policy`, `namespace` and `expires`, joined to the record by `session.id`. Denial reasons are the schema's closed set (audit v0.18.0, authn#218): `delegation_not_allowed` for the caller,
+`namespace_not_allowed` (the policy doesn't allow the namespace), `namespace_unavailable` (it doesn't exist or is
+terminating) and `ttl_exceeds_policy`. The caller's answer to the two namespace cases stays one and the same
+(`NamespaceNotAllowed`, same status and body); only the record tells them apart.
 
 ## Scoping is a binding convention
 

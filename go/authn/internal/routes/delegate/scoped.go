@@ -176,19 +176,19 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 	// A namespace the policy doesn't allow and one that doesn't exist (or is
 	// being deleted) get the SAME answer, so a caller can't probe which
 	// namespaces exist. Only the audit record and the log tell them apart.
-	denyNamespace := func(why string) {
+	denyNamespace := func(why string, reason auditlog.DelegationDenial) {
 		log.Info().Str("reason", why).Msg("namespace-scoped delegation: namespace refused")
-		r.opts.Audit.Delegation(req, actor, principal, subject, act, audit.OutcomeDenied, auditlog.InvalidRequest, "")
+		r.opts.Audit.Delegation(req, actor, principal, subject, act, audit.OutcomeDenied, reason, "")
 		encode.Failure(wri, status.FromError(status.Refused(CauseNamespaceNotAllowed, errors.New(NamespaceRefusedText))))
 	}
 	if !policy.AllowsNamespace(sc.namespace) {
-		denyNamespace("not_allowed")
+		denyNamespace("not_allowed", auditlog.NamespaceNotAllowed)
 		return
 	}
 	ttl := policy.MaxTTL()
 	if sc.ttlSet {
 		if sc.ttl > policy.MaxTTL() {
-			deny(auditlog.InvalidRequest, CauseTTLExceedsPolicy,
+			deny(auditlog.TtlExceedsPolicy, CauseTTLExceedsPolicy,
 				fmt.Sprintf("the requested ttl is longer than the policy's longest, %s", policy.MaxTTL()))
 			return
 		}
@@ -200,7 +200,7 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 		return
 	}
 	if !active {
-		denyNamespace("unavailable")
+		denyNamespace("unavailable", auditlog.NamespaceUnavailable)
 		return
 	}
 

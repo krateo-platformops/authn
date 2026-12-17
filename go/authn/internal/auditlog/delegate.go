@@ -46,6 +46,16 @@ const (
 	// carries no user session, so it is a service account's, not a person's
 	// (authn#165).
 	SubjectNotAPerson DelegationDenial = audit.DenialReasonSubjectNotAPerson
+	// NamespaceNotAllowed: a namespace-scoped request names a namespace the
+	// policy doesn't allow (authn#218). The caller's answer is the same as for
+	// NamespaceUnavailable; only the record tells them apart.
+	NamespaceNotAllowed DelegationDenial = audit.DenialReasonNamespaceNotAllowed
+	// NamespaceUnavailable: the policy allows the namespace, but it doesn't
+	// exist or is being deleted (authn#218).
+	NamespaceUnavailable DelegationDenial = audit.DenialReasonNamespaceUnavailable
+	// TtlExceedsPolicy: the requested ttl is longer than the policy's longest
+	// (authn#218).
+	TtlExceedsPolicy DelegationDenial = audit.DenialReasonTtlExceedsPolicy
 )
 
 // DelegationRefusal is the denial reason of a refusal of an identity
