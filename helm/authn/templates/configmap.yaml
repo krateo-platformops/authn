@@ -40,6 +40,18 @@ data:
   {{- if (.Values.loginTimes).namespace }}
   AUTHN_LOGIN_TIMES_NAMESPACE: {{ .Values.loginTimes.namespace | quote }}
   {{- end }}
+  # The OAuth 2.0 clients of POST /token and the public URL of the discovery document: see values.yaml, oauthClients and publicURL.
+  {{- range $k := list "AUTHN_OAUTH_CLIENTS_FILE" "AUTHN_PUBLIC_URL" }}
+  {{- if hasKey ($.Values.env | default dict) $k }}
+  {{- fail (printf "env.%s is set: set oauthClients.clients and publicURL instead, which render it (a ConfigMap can't hold the key twice)" $k) }}
+  {{- end }}
+  {{- end }}
+  {{- if (.Values.oauthClients).clients }}
+  AUTHN_OAUTH_CLIENTS_FILE: /etc/authn/oauth-clients/clients.json
+  {{- end }}
+  {{- if .Values.publicURL }}
+  AUTHN_PUBLIC_URL: {{ .Values.publicURL | quote }}
+  {{- end }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

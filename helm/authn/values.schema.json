@@ -277,6 +277,131 @@
         }
       }
     },
+    "publicURL": {
+      "type": "string",
+      "title": "Public URL",
+      "pattern": "^$|^https?://[^/]+(/.*[^/])?$",
+      "description": "The URL authn is served at from outside the cluster, without a trailing slash. The endpoints of GET /.well-known/openid-configuration are absolute under it. Required when oauthClients.clients is set. Rendered as AUTHN_PUBLIC_URL."
+    },
+    "oauthClients": {
+      "type": "object",
+      "title": "OAuth 2.0 clients",
+      "additionalProperties": false,
+      "description": "Clients of POST /token (client credentials, RFC 6749 section 4.4). Off by default: no clients. A client is declared here and its credentials are existing Secrets: the chart grants authn get on exactly those, by name. Rendered as a ConfigMap read at start.",
+      "properties": {
+        "clients": {
+          "type": "array",
+          "title": "Clients",
+          "default": [],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "clientId",
+              "username"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "secretRef"
+                ]
+              },
+              {
+                "required": [
+                  "certificateRef"
+                ]
+              }
+            ],
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._~-]{1,128}$",
+                "description": "The client_id."
+              },
+              "username": {
+                "type": "string",
+                "maxLength": 253,
+                "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+                "description": "The identity the token is issued for; unique among clients."
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The identity's groups. Reserved groups (krateo:...) are refused at start."
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "principal": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "controller",
+                  "service"
+                ],
+                "default": "service"
+              },
+              "maxTokenTTL": {
+                "type": "string",
+                "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+                "default": "1h",
+                "description": "A Go duration; a token never outlives its certificate."
+              },
+              "secretRef": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "description": "The Secret key holding the hex SHA-256 digest of the client secret (client_secret_basic, client_secret_post).",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  },
+                  "key": {
+                    "type": "string",
+                    "default": "secretHash",
+                    "minLength": 1
+                  },
+                  "namespace": {
+                    "type": "string",
+                    "maxLength": 63,
+                    "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                    "description": "Defaults to the release's namespace."
+                  }
+                }
+              },
+              "certificateRef": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "description": "The Secret whose tls.crt is the certificate of the key the client signs assertions with (private_key_jwt).",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  },
+                  "namespace": {
+                    "type": "string",
+                    "maxLength": 63,
+                    "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                    "description": "Defaults to the release's namespace."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "ingress": {
       "type": "object",
       "title": "Ingress",

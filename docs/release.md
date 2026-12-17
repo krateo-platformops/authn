@@ -74,6 +74,8 @@ answers, all `application/json`:
 | `GET /health` | `200` | Liveness only: never use it as proof of version. Verify the version by the running image's **digest** |
 | `GET /strategies` | `200` | |
 | `GET /.well-known/jwks.json` | `200` | |
+| `GET /.well-known/openid-configuration` | `200` | |
+| `GET /openapi.json` | `200` | |
 | `GET /basic/login` | `401` | `MissingCredentials` |
 | `POST /serviceaccount/login` | `401` | `MissingBearer` |
 | `POST /ldap/login` (no `name`) | `400` | `MissingConfigName` |

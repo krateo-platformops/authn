@@ -14,6 +14,26 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-17 (unreleased) — `POST /token`, discovery and an OpenAPI document for non-browser clients
+
+A script or CI job outside the cluster can now get a platform token the standard OAuth 2.0 way
+and find the endpoints the standard way. New routes: `POST /token` (RFC 6749 section 4.4, client
+credentials; `client_secret_basic`, `client_secret_post` and `private_key_jwt`, the last through
+the assertion verification `/delegate/token` uses, now shared as `delegate.VerifyAssertion`),
+`GET /.well-known/openid-configuration` (issuer `krateo.io`, `jwks_uri`, the token endpoint when
+clients are declared, the browser login routes in `x-krateo-login-endpoints`) and `GET /openapi.json`
+(OpenAPI 3.1 for every public route; a test fails when the route table and the document differ).
+
+Clients are declared in the chart (`oauthClients.clients`, off by default) like a ServiceAccount
+mapping declares an identity: `clientId`, `username`, `groups`, `principal`, `maxTokenTTL`, and the
+location of the client's credential as a Secret reference (`secretRef`: the SHA-256 digest of the
+secret, never the secret; `certificateRef`: the assertion key's certificate). The chart grants authn
+`get` on exactly those Secrets. A token is issued like a ServiceAccount login's: the identity's
+`<username>-clientconfig` is minted and the JWT is signed with the same key, `kid` and claims, so
+snowplow accepts it unchanged. `publicURL` sets the base of the discovery document's endpoints.
+There is no rate limit: authn has no such mechanism, and the gateway in front is the place for one.
+Upgrade note: nothing changes with no client declared, except that the three routes exist.
+
 ## 2026-12-12 — `krateo:principal:human` marks every person's sign-in credential
 
 Cluster admission policies gate dangerous actions behind step-up (`krateo:loa:2`) and need

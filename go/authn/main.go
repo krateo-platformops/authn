@@ -24,6 +24,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
 	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
+	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/krateo-platformops/authn/internal/stepupsweep"
 	"github.com/krateo-platformops/authn/internal/telemetry"
 	"github.com/krateo-platformops/authn/internal/uuid"
@@ -111,6 +112,11 @@ func main() {
 	basicDecoySecret := flag.String("basic-decoy-secret",
 		env.String("AUTHN_BASIC_DECOY_SECRET", ""),
 		"name of the Secret, in authn's namespace, that /basic/login reads for an unknown user")
+
+	oauthClientsFile := flag.String("oauth-clients-file", env.String("AUTHN_OAUTH_CLIENTS_FILE", ""),
+		"file declaring the OAuth 2.0 clients that may use POST /token (client credentials); empty declares none")
+	publicURL := flag.String("public-url", env.String("AUTHN_PUBLIC_URL", ""),
+		"the public URL authn is served at: the endpoints of GET /.well-known/openid-configuration are absolute under it; required when clients are declared")
 
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Flags:")
@@ -236,6 +242,14 @@ func main() {
 		log.Warn().Msg("no basic decoy Secret configured: a refused basic login takes less time for an unknown user")
 	}
 
+	oauthClients, err := token.LoadConfig(*oauthClientsFile)
+	if err != nil {
+		log.Fatal().Err(err).Msg("loading the OAuth clients")
+	}
+	if len(oauthClients.Clients) > 0 && *publicURL == "" {
+		log.Fatal().Msg("OAuth clients are declared but no public URL is set (--public-url, AUTHN_PUBLIC_URL)")
+	}
+
 	healthy := int32(0)
 
 	auditRec, auditCtl, err := newAudit(cfg, auditLogs)
@@ -262,6 +276,8 @@ func main() {
 
 	ro := routeOptions{
 		BasicUnlisted:          !*basicListed,
+		OAuthClients:           oauthClients.Clients,
+		PublicURL:              *publicURL,
 		RestConfig:             cfg,
 		Generator:              gen,
 		PrivateKey:             privateKey,

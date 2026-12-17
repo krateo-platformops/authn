@@ -1,0 +1,72 @@
+{{- /*
+The OAuth 2.0 clients that may use POST /token (oauthClients.clients; see values.yaml). Rendered only when
+at least one is declared. A client's credentials are Secrets that already exist: the digest of its secret
+(secretRef), the certificate of its assertion key (certificateRef). The ConfigMap holds only references
+and the identity each client gets, never a credential. The Roles below let authn read exactly those Secrets
+and no others, in the namespaces they are in.
+*/}}
+{{- $clients := ((.Values.oauthClients).clients) | default list }}
+{{- if $clients }}
+{{- if not .Values.publicURL }}
+{{- fail "publicURL is required when oauthClients.clients is set: the discovery document's endpoints are absolute under it" }}
+{{- end }}
+{{- $ns := .Release.Namespace }}
+{{- $rendered := list }}
+{{- $secretsByNs := dict }}
+{{- range $c := $clients }}
+{{- $c = deepCopy $c }}
+{{- if $c.secretRef }}
+{{- $_ := set $c.secretRef "namespace" ($c.secretRef.namespace | default $ns) }}
+{{- $_ := set $c.secretRef "key" ($c.secretRef.key | default "secretHash") }}
+{{- $names := (get $secretsByNs $c.secretRef.namespace) | default list }}
+{{- $_ := set $secretsByNs $c.secretRef.namespace (append $names $c.secretRef.name) }}
+{{- end }}
+{{- if $c.certificateRef }}
+{{- $_ := set $c.certificateRef "namespace" ($c.certificateRef.namespace | default $ns) }}
+{{- $names := (get $secretsByNs $c.certificateRef.namespace) | default list }}
+{{- $_ := set $secretsByNs $c.certificateRef.namespace (append $names $c.certificateRef.name) }}
+{{- end }}
+{{- $rendered = append $rendered $c }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "authn.fullname" . }}-oauth-clients
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+data:
+  clients.json: |
+    {{- dict "clients" $rendered | toPrettyJson | nindent 4 }}
+{{- range $ns2, $names := $secretsByNs }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "authn.fullname" $ }}-oauth-clients
+  namespace: {{ $ns2 }}
+  labels:
+    {{- include "authn.labels" $ | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  # Only the Secrets the clients reference, by name.
+  resourceNames: {{ $names | uniq | sortAlpha | toJson }}
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "authn.fullname" $ }}-oauth-clients
+  namespace: {{ $ns2 }}
+  labels:
+    {{- include "authn.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "authn.fullname" $ }}-oauth-clients
+subjects:
+- kind: ServiceAccount
+  name: {{ include "authn.serviceAccountName" $ }}
+  namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

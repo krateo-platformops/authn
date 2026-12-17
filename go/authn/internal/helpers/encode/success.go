@@ -68,6 +68,13 @@ func tokenDuration(requested time.Duration, notAfter time.Time) time.Duration {
 	return requested
 }
 
+// TokenDuration is the lifetime a token requested for `requested` gets when
+// it is issued with a certificate that expires at notAfter: the clamp every
+// login's token follows (see tokenDuration).
+func TokenDuration(requested time.Duration, notAfter time.Time) time.Duration {
+	return tokenDuration(requested, notAfter)
+}
+
 // Success writes the login response. It builds the whole body, signing the
 // token, before writing anything. If that fails, it answers the request itself
 // with a 500 Status whose cause is IssuanceFailed, and returns the error so
