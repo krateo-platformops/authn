@@ -21,6 +21,9 @@ const (
 	DefaultSecretKey = "secretHash"
 	// DefaultMaxTokenTTL is the longest a token lives when a client sets none.
 	DefaultMaxTokenTTL = time.Hour
+
+	// systemGroupPrefix is the prefix of Kubernetes' own groups.
+	systemGroupPrefix = "system:"
 )
 
 // clientIDPattern is what a client_id may be: RFC 7617 forbids a colon in the
@@ -132,6 +135,12 @@ func (c *Client) validate() error {
 		}
 		if userinfo.IsReserved(g) {
 			return fmt.Errorf("client %q: group %q is reserved to authn", c.ClientID, g)
+		}
+		// Kubernetes' own: system:masters is cluster-admin. The generator
+		// refuses these per request too (403); a declared client that could
+		// never be issued a token fails the pod at start instead.
+		if strings.HasPrefix(g, systemGroupPrefix) {
+			return fmt.Errorf("client %q: group %q is reserved to Kubernetes (%s...)", c.ClientID, g, systemGroupPrefix)
 		}
 	}
 	if c.SecretRef == nil && c.CertificateRef == nil {

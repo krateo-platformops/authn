@@ -173,9 +173,11 @@ loginTimes:
 basic:
   listed: true
 
-# The URL authn is served at from outside the cluster, without a trailing slash, such as https://authn.example.com.
-# The endpoints of GET /.well-known/openid-configuration are absolute under it. Required when oauthClients.clients
-# is set. Unset (the default): the document names the issuer only. Rendered as AUTHN_PUBLIC_URL; set this value,
+# The https URL authn is served at from outside the cluster, without a trailing slash, such as https://authn.example.com.
+# The issuer and endpoints of GET /.well-known/oauth-authorization-server (RFC 8414) are absolute under it, and a
+# client assertion (private_key_jwt) must be addressed to <publicURL>/token: no other audience is accepted, so an
+# assertion can't be replayed at another installation. Required when oauthClients.clients is set. Unset (the
+# default): the metadata document is empty. Rendered as AUTHN_PUBLIC_URL; set this value,
 # never env.AUTHN_PUBLIC_URL: the chart refuses both.
 publicURL: ""
 
@@ -189,8 +191,10 @@ publicURL: ""
 #   clientId:   the client_id: 1-128 characters of A-Z a-z 0-9 . _ ~ -
 #   username:   the identity the token is for, a DNS-1123 name, unique among clients; the token's sub and
 #               username, and the owner of the <username>-clientconfig Secret the platform reads
-#   groups:     the identity's groups: the token's groups and the certificate's O=. Reserved groups
-#               (krateo:...) are refused
+#   groups:     the identity's groups: the token's groups and the certificate's O=. authn refuses to start
+#               when one is reserved: Kubernetes' own (system:...), authn's own (krateo:loa:...,
+#               krateo:principal:human) or under a reserved delegation prefix (krateo:pam: and every
+#               delegation.reservedPrefixes entry). Other krateo: platform groups are allowed
 #   principal:  agent, controller or service (default)
 #   maxTokenTTL: how long a token lives, a Go duration (default 1h); never longer than its certificate
 #   displayName: optional

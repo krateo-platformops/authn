@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -121,7 +123,7 @@ func main() {
 	delegationPoliciesFile := flag.String("delegation-policies-file", env.String("AUTHN_DELEGATION_POLICIES_FILE", ""),
 		"file declaring the namespace-scoped delegation policies POST /delegate answers (policy and namespace); empty declares none")
 	publicURL := flag.String("public-url", env.String("AUTHN_PUBLIC_URL", ""),
-		"the public URL authn is served at: the endpoints of GET /.well-known/openid-configuration are absolute under it; required when clients are declared")
+		"the public URL authn is served at: the issuer and endpoints of GET /.well-known/oauth-authorization-server are absolute under it, and a client assertion must be addressed to <url>/token; https only; required when clients are declared")
 
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Flags:")
@@ -253,6 +255,9 @@ func main() {
 	}
 	if len(oauthClients.Clients) > 0 && *publicURL == "" {
 		log.Fatal().Msg("OAuth clients are declared but no public URL is set (--public-url, AUTHN_PUBLIC_URL)")
+	}
+	if err := checkPublicURL(*publicURL); err != nil {
+		log.Fatal().Err(err).Msg("the public URL")
 	}
 
 	delegationPolicies, err := delegate.LoadPolicies(*delegationPoliciesFile)
@@ -514,6 +519,21 @@ func leaderIdentity() string {
 		host = "authn"
 	}
 	return host + "_" + uuid.NewGen().NewV4().String()
+}
+
+// checkPublicURL refuses a public URL that isn't an https URL with a host and
+// no query or fragment: the token endpoint's audience and the metadata's issuer
+// are built from it, and a client assertion is a bearer credential. Empty is
+// allowed: it is required only with clients.
+func checkPublicURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return errors.New("--public-url (AUTHN_PUBLIC_URL) must be an https URL with a host, and no credentials, query or fragment")
+	}
+	return nil
 }
 
 // checkClientsAgainstPolicies refuses to start when a declared OAuth client

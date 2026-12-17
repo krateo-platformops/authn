@@ -10,6 +10,7 @@
 package token
 
 import (
+	"context"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,11 +18,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
+	"github.com/krateo-platformops/authn/apis/core"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/helpers/encode"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
@@ -45,8 +52,17 @@ const (
 	GrantType = "client_credentials"
 
 	// SubjectIssuer is the issuer of the subject a client credentials
-	// identity is recorded under, next to its client_id.
-	SubjectIssuer = "oauth-client"
+	// identity is recorded under, next to its client_id. A ServiceAccount
+	// login records its namespace there, so this must be a string no
+	// namespace name can be: a DNS-1123 label holds no colon. Were it a
+	// valid name, a ServiceAccount of that namespace named like a client_id
+	// would have the identical claim.
+	SubjectIssuer = "krateo:oauth-client"
+
+	// unknownShards is how many rate-limit buckets the client_ids no client
+	// declares share, so that a caller inventing names can't grow the
+	// limiter without bound.
+	unknownShards = 64
 
 	maxBody = 16 << 10
 )
@@ -68,7 +84,8 @@ const (
 	errInvalidClient        = "invalid_client"
 	errUnsupportedGrantType = "unsupported_grant_type"
 	errInvalidScope         = "invalid_scope"
-	errAccessDenied         = "access_denied"
+	errUnauthorizedClient   = "unauthorized_client"
+	errTemporarilyUnavail   = "temporarily_unavailable"
 	errServerError          = "server_error"
 )
 
@@ -76,10 +93,25 @@ const (
 type Options struct {
 	RestConfig *rest.Config
 	Clients    []Client
-	// Issuer and BaseURL are the audiences a client assertion may be
-	// addressed to: the issuer, and the token endpoint's URL (BaseURL+Path).
-	Issuer  string
+	// BaseURL is where this installation is served. The one audience a
+	// client assertion may be addressed to is its token endpoint,
+	// BaseURL+Path: an assertion meant for another installation's endpoint
+	// (or any other string, such as the constant token issuer every
+	// installation shares) is refused. Empty accepts no assertion.
 	BaseURL string
+
+	// DecoySecret is read for a client that doesn't exist, or has no
+	// credential of the kind presented, so that a refusal costs the Secret
+	// read a known client's does. Nil skips the read.
+	DecoySecret *core.SecretKeySelector
+
+	// RatePerMinute and Burst bound the requests of one client_id before
+	// it is authenticated (a token bucket); zero is the delegation
+	// default.
+	RatePerMinute int
+	Burst         int
+	// Now is the limiter's clock; nil is time.Now.
+	Now func() time.Time
 
 	Generator  kubeconfig.Generator
 	Audit      *auditlog.Recorder
@@ -89,7 +121,8 @@ type Options struct {
 
 // Route returns POST /token.
 func Route(opts Options) routes.Route {
-	r := &route{opts: opts, clients: map[string]*Client{}}
+	r := &route{opts: opts, clients: map[string]*Client{},
+		rate: delegate.NewKeyLimiter(opts.RatePerMinute, opts.Burst, opts.Now)}
 	for i := range opts.Clients {
 		r.clients[opts.Clients[i].ClientID] = &opts.Clients[i]
 	}
@@ -102,6 +135,7 @@ type route struct {
 	opts    Options
 	clients map[string]*Client
 	jtis    delegate.JTIs
+	rate    *delegate.KeyLimiter
 }
 
 func (r *route) Name() string    { return "token" }
@@ -127,22 +161,23 @@ type refusal struct {
 	code     string
 	desc     string
 	why      error
+	retry    time.Duration
 }
 
 func (e *refusal) Error() string { return e.code + ": " + e.desc }
 
 func invalidRequest(desc string) *refusal {
-	return &refusal{http.StatusBadRequest, errInvalidRequest, desc, nil}
+	return &refusal{http.StatusBadRequest, errInvalidRequest, desc, nil, 0}
 }
 
 // invalidClient is the one answer for every way client authentication fails:
 // an unknown client, a wrong secret, a bad assertion. why is for the log.
 func invalidClient(why error) *refusal {
-	return &refusal{http.StatusUnauthorized, errInvalidClient, "client authentication failed", why}
+	return &refusal{http.StatusUnauthorized, errInvalidClient, "client authentication failed", why, 0}
 }
 
 func serverError(why error) *refusal {
-	return &refusal{http.StatusInternalServerError, errServerError, "the token could not be issued", why}
+	return &refusal{http.StatusInternalServerError, errServerError, "the token could not be issued", why, 0}
 }
 
 func (r *route) Handler() http.HandlerFunc {
@@ -152,14 +187,14 @@ func (r *route) Handler() http.HandlerFunc {
 		if rf != nil {
 			if rf.why != nil {
 				// The reason names no client and no secret.
-				log.Warn().Int("code", rf.httpCode).Str("error", rf.code).Err(rf.why).Msg("token request refused")
+				log.Warn().Int("code", rf.httpCode).Str("oauth_error", rf.code).Err(rf.why).Msg("token request refused")
 			}
 			write(wri, rf)
 			return
 		}
 		body, rf := r.issue(req, client)
 		if rf != nil {
-			log.Error().Int("code", rf.httpCode).Str("error", rf.code).Err(rf.why).Msg("token issuance failed")
+			log.Error().Int("code", rf.httpCode).Str("oauth_error", rf.code).Err(rf.why).Msg("token issuance failed")
 			write(wri, rf)
 			return
 		}
@@ -178,6 +213,9 @@ func write(wri http.ResponseWriter, rf *refusal) {
 	wri.Header().Set("Pragma", "no-cache")
 	if rf.httpCode == http.StatusUnauthorized {
 		wri.Header().Set("WWW-Authenticate", `Basic realm="krateo", charset="UTF-8"`)
+	}
+	if rf.retry > 0 {
+		wri.Header().Set("Retry-After", strconv.Itoa(int(rf.retry.Seconds())+1))
 	}
 	wri.WriteHeader(rf.httpCode)
 	_ = json.NewEncoder(wri).Encode(map[string]string{"error": rf.code, "error_description": rf.desc})
@@ -205,10 +243,10 @@ func (r *route) authenticate(req *http.Request) (*Client, *refusal) {
 	case !form.Has("grant_type") || g == "":
 		return nil, invalidRequest("grant_type is required")
 	case g != GrantType:
-		return nil, &refusal{http.StatusBadRequest, errUnsupportedGrantType, "only the client_credentials grant is supported", nil}
+		return nil, &refusal{http.StatusBadRequest, errUnsupportedGrantType, "only the client_credentials grant is supported", nil, 0}
 	}
 	if form.Get("scope") != "" {
-		return nil, &refusal{http.StatusBadRequest, errInvalidScope, "this endpoint takes no scope", nil}
+		return nil, &refusal{http.StatusBadRequest, errInvalidScope, "this endpoint takes no scope", nil, 0}
 	}
 
 	authz := req.Header.Get("Authorization")
@@ -251,29 +289,77 @@ func (r *route) authenticate(req *http.Request) (*Client, *refusal) {
 	}
 }
 
+// limit takes one token of the client_id's pre-authentication budget. It runs
+// before anything costly (a Secret read, a certificate signing request), for
+// every request, whether the client exists or not: a client_id nobody declares
+// shares one of a fixed set of buckets, so the bound holds without the
+// limiter growing with what a caller invents.
+func (r *route) limit(id string) *refusal {
+	key := "c:" + id
+	if r.clients[id] == nil {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(id))
+		key = "u:" + strconv.Itoa(int(h.Sum32()%unknownShards))
+	}
+	ok, wait := r.rate.Allow(key)
+	if ok {
+		return nil
+	}
+	return &refusal{http.StatusTooManyRequests, errTemporarilyUnavail, "too many requests", errors.New("client rate limited"), wait}
+}
+
+// decoy reads the decoy Secret and drops it, so a refusal of a client that
+// doesn't exist costs what a known client's Secret read does. A failed read is
+// no matter: the request is refused either way.
+func (r *route) decoy(ctx context.Context) {
+	if r.opts.DecoySecret != nil {
+		_, _ = kubesecrets.Get(ctx, r.opts.RestConfig, r.opts.DecoySecret)
+	}
+}
+
+// readFailure is why a client's Secret couldn't be used, for the log: the
+// apiserver's reason, never its message, which names the Secret.
+func readFailure(what string, err error) error {
+	if reason := apierrors.ReasonForError(err); reason != "" {
+		return fmt.Errorf("%s: the apiserver answered %s", what, reason)
+	}
+	return fmt.Errorf("%s: %w", what, err)
+}
+
 // bySecret checks the client secret against the digest in the client's Secret.
+// Every way it can fail is the same refusal, whether the client exists, has a
+// Secret, or the Secret holds a digest: the real cause only reaches the log.
 func (r *route) bySecret(req *http.Request, id, secret string) (*Client, *refusal) {
+	if rf := r.limit(id); rf != nil {
+		return nil, rf
+	}
 	c := r.clients[id]
-	if c == nil || c.SecretRef == nil || secret == "" {
+	if c == nil || c.SecretRef == nil {
+		r.decoy(req.Context())
 		_ = secretMatches(secret, noDigest)
 		return nil, invalidClient(errors.New("unknown client, or one with no secret"))
 	}
 	sec, err := kubesecrets.Get(req.Context(), r.opts.RestConfig, c.SecretRef)
 	if err != nil {
-		return nil, serverError(fmt.Errorf("reading the client's Secret: %w", err))
+		_ = secretMatches(secret, noDigest)
+		return nil, invalidClient(readFailure("reading the client's Secret", err))
 	}
 	digest, err := hex.DecodeString(strings.TrimSpace(string(sec.Data[c.SecretRef.Key])))
 	if err != nil || len(digest) != sha256.Size {
-		return nil, serverError(errors.New("the client's Secret doesn't hold a hex SHA-256 digest under its key"))
+		_ = secretMatches(secret, noDigest)
+		return nil, invalidClient(errors.New("the client's Secret doesn't hold a hex SHA-256 digest under its key"))
 	}
-	if !secretMatches(secret, digest) {
+	// An empty secret never authenticates, whatever digest is stored (the
+	// digest of "" is a digest like any other).
+	if !secretMatches(secret, digest) || secret == "" {
 		return nil, invalidClient(errors.New("wrong client secret"))
 	}
 	return c, nil
 }
 
 // byAssertion checks a client assertion (RFC 7523) with the delegate package's
-// verification, against the certificate the client registers.
+// verification, against the certificate the client registers. As bySecret, it
+// refuses every failure alike.
 func (r *route) byAssertion(req *http.Request, form url.Values) (*Client, *refusal) {
 	if form.Get("client_assertion_type") != delegate.ClientAssertionType || !form.Has("client_assertion") {
 		return nil, invalidClient(fmt.Errorf("one client_assertion of type %s is required", delegate.ClientAssertionType))
@@ -286,17 +372,24 @@ func (r *route) byAssertion(req *http.Request, form url.Values) (*Client, *refus
 	if ids := form["client_id"]; len(ids) == 1 && ids[0] != id {
 		return nil, invalidClient(errors.New("client_id isn't iss"))
 	}
+	if rf := r.limit(id); rf != nil {
+		return nil, rf
+	}
 	c := r.clients[id]
 	if c == nil || c.CertificateRef == nil {
+		r.decoy(req.Context())
 		return nil, invalidClient(errors.New("unknown client, or one registering no certificate"))
 	}
 	key, err := delegate.RegisteredKey(req.Context(), r.opts.RestConfig, c.CertificateRef.Namespace, c.CertificateRef.Name)
 	if err != nil {
-		return nil, serverError(fmt.Errorf("reading the client's certificate: %w", err))
+		return nil, invalidClient(readFailure("reading the client's certificate", err))
 	}
-	auds := []string{r.opts.Issuer}
+	// Only this installation's own token endpoint: otherwise the assertion is
+	// replayable at any installation that registers the same client_id and
+	// certificate.
+	var auds []string
 	if r.opts.BaseURL != "" {
-		auds = append(auds, r.opts.BaseURL+Path)
+		auds = []string{r.opts.BaseURL + Path}
 	}
 	if err := delegate.VerifyAssertion(assertion, id, auds, key, &r.jtis, nowFunc()); err != nil {
 		return nil, invalidClient(err)
@@ -319,7 +412,7 @@ func (r *route) issue(req *http.Request, c *Client) ([]byte, *refusal) {
 	r.opts.Audit.Issuance(req, auditlog.LoginAction(storage.StrategyServiceAccount), nfo, jwtutil.Principal(c.Principal), issued, err)
 	if err != nil {
 		if st := status.FromError(err); st.Code == http.StatusForbidden {
-			return nil, &refusal{http.StatusForbidden, errAccessDenied, "the identity's credential was refused", err}
+			return nil, &refusal{http.StatusForbidden, errUnauthorizedClient, "the identity's credential was refused", err, 0}
 		}
 		return nil, serverError(fmt.Errorf("minting the credential: %w", err))
 	}

@@ -36,13 +36,32 @@ exchange that will grant it finds it unclaimed; an OAuth client under any reserv
 refuses start. Upgrade note: if an existing login already carries a group you now
 choose as a prefix, that login is refused: pick an unused prefix.
 
+## 2026-12-17 (unreleased) — `POST /token` review findings fixed (#210)
+
+The post-merge review of `POST /token` found six defects and some nits; none was released.
+(1) A client assertion is accepted only with `aud` = `<publicURL>/token`: the constant issuer
+`krateo.io` was also accepted, so an assertion replayed across installations. (2) Every way client
+authentication fails is now one 401 `invalid_client` (a missing or unreadable Secret was a 500, an
+unknown client cost no Secret read); an unknown client reads the basic decoy Secret; and each request
+is counted against its `client_id` before anything is read or minted, with the delegation token bucket
+(429 `temporarily_unavailable`). (3) A client's claim has the issuer `krateo:oauth-client`, which no
+namespace name can be, so it can't equal a ServiceAccount's. (4) `system:` groups are refused when the
+clients file loads, so the pod fails at start; `krateo:` platform groups stay allowed. (5) The audit
+record of an issuance is under test. (6) The discovery document is now RFC 8414 metadata at
+`/.well-known/oauth-authorization-server`; `/.well-known/openid-configuration` is gone, since authn
+issues no ID token. Also: the token error for a refused credential is `unauthorized_client`
+(`access_denied` is not a token-endpoint error), `publicURL` must be https, a log line has one `error`
+key, and a client's `<username>-clientconfig` stays after the client is removed (documented).
+Upgrade note: a client recorded under the old claim issuer (`oauth-client`) would be refused its name;
+the route was never released, so none exists.
+
 ## 2026-12-17 (unreleased) — `POST /token`, discovery and an OpenAPI document for non-browser clients
 
 A script or CI job outside the cluster can now get a platform token the standard OAuth 2.0 way
 and find the endpoints the standard way. New routes: `POST /token` (RFC 6749 section 4.4, client
 credentials; `client_secret_basic`, `client_secret_post` and `private_key_jwt`, the last through
 the assertion verification `/delegate/token` uses, now shared as `delegate.VerifyAssertion`),
-`GET /.well-known/openid-configuration` (issuer `krateo.io`, `jwks_uri`, the token endpoint when
+`GET /.well-known/oauth-authorization-server` (RFC 8414: issuer the public URL, `jwks_uri`, the token endpoint when
 clients are declared, the browser login routes in `x-krateo-login-endpoints`) and `GET /openapi.json`
 (OpenAPI 3.1 for every public route; a test fails when the route table and the document differ).
 

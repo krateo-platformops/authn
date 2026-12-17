@@ -84,7 +84,7 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 }
 
 // The discovery document names only routes authn serves, with the method they
-// are served under, and its issuer is the iss of a token authn really signs.
+// are served under. It is RFC 8414 metadata: its issuer is the public URL.
 func TestDiscoveryNamesRealRoutes(t *testing.T) {
 	all := oauthRoutes(t, true)
 	h := routes.Serve(all, testLogger())
@@ -93,7 +93,7 @@ func TestDiscoveryNamesRealRoutes(t *testing.T) {
 		served[r.Pattern()] = r.Method()
 	}
 
-	rec := get(h, "/.well-known/openid-configuration")
+	rec := get(h, "/.well-known/oauth-authorization-server")
 	require.Equal(t, http.StatusOK, rec.Code)
 	var doc map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &doc))
@@ -120,11 +120,17 @@ func TestDiscoveryNamesRealRoutes(t *testing.T) {
 
 	assert.Equal(t, []any{"client_credentials"}, doc["grant_types_supported"])
 	assert.Equal(t, []any{"client_secret_basic", "client_secret_post", "private_key_jwt"}, doc["token_endpoint_auth_methods_supported"])
-	assert.Equal(t, []any{"RS256"}, doc["id_token_signing_alg_values_supported"])
+	// authn issues no ID token, so nothing OpenID Connect is advertised.
+	for k := range doc {
+		assert.NotContains(t, k, "id_token", "authn issues no ID token")
+		assert.NotContains(t, k, "userinfo", "authn serves no userinfo endpoint")
+	}
+	assert.Equal(t, surfaceBase, doc["issuer"], "RFC 8414: the issuer is this installation's URL")
+	assert.Equal(t, []any{}, doc["response_types_supported"], "no authorization endpoint")
 	assert.Contains(t, doc["token_endpoint_auth_signing_alg_values_supported"], "RS256")
 
-	// The issuer is the iss of a token the token endpoint really issues, and
-	// the key set the document points at verifies it.
+	// A token the token endpoint really issues is verified by the key set the
+	// document points at; its iss is the shared constant, not the issuer.
 	req := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader(url.Values{"grant_type": {"client_credentials"}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth("ci", surfaceSecret)
@@ -138,8 +144,7 @@ func TestDiscoveryNamesRealRoutes(t *testing.T) {
 	parsed, _, err := jwt.NewParser().ParseUnverified(tb.AccessToken, jwt.MapClaims{})
 	require.NoError(t, err)
 	iss, _ := parsed.Claims.(jwt.MapClaims).GetIssuer()
-	assert.Equal(t, iss, doc["issuer"], "the issuer must equal the tokens' iss exactly")
-	assert.Equal(t, discovery.Issuer, iss)
+	assert.Equal(t, "krateo.io", iss)
 }
 
 // With no client declared, the document advertises no token endpoint, grant or
@@ -147,7 +152,7 @@ func TestDiscoveryNamesRealRoutes(t *testing.T) {
 func TestDiscoveryWithoutClientsAdvertisesNoTokenEndpoint(t *testing.T) {
 	h := routes.Serve(oauthRoutes(t, false), testLogger())
 	var doc map[string]any
-	require.NoError(t, json.Unmarshal(get(h, "/.well-known/openid-configuration").Body.Bytes(), &doc))
+	require.NoError(t, json.Unmarshal(get(h, "/.well-known/oauth-authorization-server").Body.Bytes(), &doc))
 	for _, k := range []string{"token_endpoint", "grant_types_supported", "token_endpoint_auth_methods_supported", "token_endpoint_auth_signing_alg_values_supported"} {
 		assert.NotContains(t, doc, k)
 	}
@@ -161,10 +166,9 @@ func TestDiscoveryWithoutClientsAdvertisesNoTokenEndpoint(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 
-	// No public URL: no endpoint at all, and the issuer still equals the iss.
+	// No public URL: no issuer, so nothing to publish.
 	o := routeOptions{}
-	assert.Equal(t, map[string]any{"issuer": "krateo.io", "id_token_signing_alg_values_supported": []string{"RS256"}},
-		discovery.Document(discoveryOptions(o)))
+	assert.Equal(t, map[string]any{}, discovery.Document(discoveryOptions(o)))
 }
 
 // specOperations is every "METHOD /path" the OpenAPI document describes.

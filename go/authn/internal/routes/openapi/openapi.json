@@ -3,7 +3,7 @@
   "info": {
     "title": "authn",
     "version": "1.0.0",
-    "description": "Authentication service of Krateo PlatformOps. A successful login yields a short-lived RS256 JWT (iss krateo.io, verifiable with the keys at /.well-known/jwks.json) and a per-identity client certificate. Non-browser clients use POST /token (OAuth 2.0 client credentials); the browser login routes are listed at GET /strategies and in the discovery document.",
+    "description": "Authentication service of Krateo PlatformOps. A successful login yields a short-lived RS256 JWT (iss krateo.io, verifiable with the keys at /.well-known/jwks.json) and a per-identity client certificate. Non-browser clients use POST /token (OAuth 2.0 client credentials); the browser login routes are listed at GET /strategies and in the authorization server metadata.",
     "license": {
       "name": "Apache-2.0"
     }
@@ -692,7 +692,7 @@
             }
           },
           "401": {
-            "description": "invalid_client. Sent with WWW-Authenticate.",
+            "description": "invalid_client. Sent with WWW-Authenticate. One answer for every way authentication fails: an unknown client, a wrong secret, an unreadable Secret or certificate, a bad or replayed assertion.",
             "content": {
               "application/json": {
                 "schema": {
@@ -708,8 +708,25 @@
               }
             }
           },
+          "429": {
+            "description": "temporarily_unavailable: too many requests for this client_id before authentication. Retry-After says when to retry. The same for a client that exists and one that doesn't.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "403": {
-            "description": "access_denied: a policy refused the identity's credential.",
+            "description": "unauthorized_client: a policy refused the identity's credential.",
             "content": {
               "application/json": {
                 "schema": {
@@ -794,15 +811,15 @@
         ]
       }
     },
-    "/.well-known/openid-configuration": {
+    "/.well-known/oauth-authorization-server": {
       "get": {
-        "summary": "The discovery document",
+        "summary": "The authorization server metadata (RFC 8414)",
         "tags": [
           "discovery"
         ],
         "responses": {
           "200": {
-            "description": "Issuer, jwks_uri and, when clients are declared, the token endpoint.",
+            "description": "RFC 8414 metadata: the issuer (the public URL), jwks_uri and, when clients are declared, the token endpoint and what it supports. No ID token or OpenID Connect field: authn issues none. An empty object when no public URL is set.",
             "content": {
               "application/json": {
                 "schema": {
@@ -954,7 +971,8 @@
               "invalid_client",
               "unsupported_grant_type",
               "invalid_scope",
-              "access_denied",
+              "unauthorized_client",
+              "temporarily_unavailable",
               "server_error"
             ]
           },
@@ -1101,12 +1119,13 @@
         "type": "object",
         "required": [
           "issuer",
-          "id_token_signing_alg_values_supported"
+          "jwks_uri",
+          "response_types_supported"
         ],
         "properties": {
           "issuer": {
             "type": "string",
-            "description": "Equal to the iss of every token."
+            "description": "This installation's public URL. Not the iss claim of the tokens (krateo.io, the same in every installation)."
           },
           "jwks_uri": {
             "type": "string",
@@ -1138,12 +1157,6 @@
               "type": "string"
             }
           },
-          "id_token_signing_alg_values_supported": {
-            "type": "array",
-            "items": {
-              "const": "RS256"
-            }
-          },
           "x-krateo-login-endpoints": {
             "type": "object",
             "description": "The browser login routes, by name, as absolute URLs.",
@@ -1155,8 +1168,16 @@
           "x-krateo-openapi": {
             "type": "string",
             "format": "uri"
+          },
+          "response_types_supported": {
+            "type": "array",
+            "description": "Empty: authn has no authorization endpoint.",
+            "items": {
+              "type": "string"
+            }
           }
-        }
+        },
+        "description": "OAuth 2.0 Authorization Server Metadata, RFC 8414."
       }
     }
   }
