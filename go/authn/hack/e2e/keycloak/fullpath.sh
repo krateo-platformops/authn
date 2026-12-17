@@ -71,10 +71,12 @@ signin() {
 }
 jwt_groups() { jwt "$(jq -r '.accessToken // empty' "$1")" | jq -c '.groups // []'; }
 secret_name() { echo "$1-clientconfig"; }
-# cert_orgs <user>: the session certificate's O= values, one JSON array.
+# cert_orgs <user>: the session certificate's O= values, one JSON array (openssl prints a multi-valued
+# organizationName as one line joined by " + organizationName = ").
 cert_orgs() {
   kubectl -n "$AUTHN_NAMESPACE" get secret "$(secret_name "$1")" -o jsonpath='{.data.client-certificate-data}' | base64 -d | base64 -d \
-    | openssl x509 -noout -subject -nameopt multiline | sed -nE 's/^ *organizationName *= *(.*)$/\1/p' | jq -Rsc 'split("\n")[:-1]'
+    | openssl x509 -noout -subject -nameopt multiline | sed -nE 's/^ *organizationName *= *(.*)$/\1/p' \
+    | sed -E 's/ \+ organizationName *= */\n/g' | jq -Rsc 'split("\n")[:-1]'
 }
 # as <user>: kubectl as that person, with the certificate authn issued for the session.
 as() {
