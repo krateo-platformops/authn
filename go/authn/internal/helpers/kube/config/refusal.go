@@ -38,7 +38,9 @@ const (
 	// RefusalGroupNotAllowed: the identity is in none of the groups its
 	// provider admits (an OIDCConfig's allowedGroups).
 	RefusalGroupNotAllowed Refusal = "group_not_allowed"
-	// RefusalPlatformGroup: an identity source asserted a `krateo:` group.
+	// RefusalPlatformGroup: an identity source asserted a `krateo:` group, or an
+	// identity carries a group under a delegation policy's prefix (the cause tells
+	// which; the schema's denial reason is the same).
 	RefusalPlatformGroup Refusal = "platform_group"
 	// RefusalStepUpNotEnabled: a step-up was asked of an OIDCConfig without
 	// spec.stepUp.

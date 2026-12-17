@@ -1,0 +1,17 @@
+{{- /*
+The namespace-scoped delegation policies POST /delegate answers (delegation.policies; see values.yaml). Rendered only
+when at least one is declared. The ConfigMap holds the policies as written and nothing secret. authn reads it at start,
+and the group prefixes in it are reserved: no other path may issue a group under one.
+*/}}
+{{- $policies := ((.Values.delegation).policies) | default list }}
+{{- if $policies }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "authn.fullname" . }}-delegation-policies
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+data:
+  policies.json: |
+    {{- dict "policies" $policies | toPrettyJson | nindent 4 }}
+{{- end }}

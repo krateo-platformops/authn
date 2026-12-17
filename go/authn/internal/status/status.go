@@ -153,6 +153,11 @@ const (
 	// asserted a `krateo:` group. Those carry platform rights and come only
 	// from identities an administrator provisions.
 	CausePlatformGroupNotAllowed CauseType = "PlatformGroupNotAllowed"
+	// CauseReservedGroupNotAllowed: the identity carries a group that starts
+	// with a delegation policy's groupPrefix, or a delegated-identity
+	// username. Only POST /delegate, for a caller a policy names, grants
+	// those: no login, ServiceAccount mapping or client may assert one.
+	CauseReservedGroupNotAllowed CauseType = "ReservedGroupNotAllowed"
 	// CauseSubjectNotSignedIn: a token exchange's subject verified, but
 	// their username has no credential Secret yet (authn#155): the person
 	// must sign in to the portal once, which gives the username its claim,

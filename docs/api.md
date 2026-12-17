@@ -280,6 +280,7 @@ anything is minted ([behavior](./behavior.md#the-name-guard)):
 | `UsernameUnavailable` | 403 | authn won't issue this username to this identity: it was issued to another identity, an administrator provisioned it as a basic User or ServiceAccount mapping, a RoleBinding or ClusterRoleBinding already grants rights to it, or it is reserved (`system*`, `kube-*`, `kubelet*`, `cluster-*`, `krateo:*`, `admin`, …; plumbing's `usernames` package). The last three apply to identity sources (ldap, oauth, oidc) only. With exact names on (`exactUsernames.enabled`, #140), an identity source's name whose Secret can't be named after it exactly (not a DNS-1123 subdomain, or longer than 233) is refused too (`name_not_issued`), and so is any identity whose exact Secret name holds another username's Secret. The message says only that the name isn't available; the warn line `username refused` says why | Tell an administrator |
 | `SystemGroupNotAllowed` | 403 | The identity carries a `system:` group (from an IdP claim, a RESTAction, LDAP, a basic User or a mapping). Kubernetes reserves that prefix for identities the apiserver vouches for | Tell an administrator |
 | `PlatformGroupNotAllowed` | 403 | An identity source (ldap, oauth, oidc) asserted a `krateo:` group (from an IdP claim, a RESTAction or LDAP group search). Those carry platform rights and come only from identities an administrator provisions (basic Users, ServiceAccount mappings). authn's own `krateo:loa:` step-up group doesn't count | Tell an administrator |
+| `ReservedGroupNotAllowed` | 403 | The identity carries a group under a delegation policy's `groupPrefix` (`delegation.policies`), or a `krateo:delegated:` username. Those exist only for the namespace-scoped identity `POST /delegate` grants a caller a policy names: no login, mapping, client or ordinary delegation may assert one. The answer names neither the group nor the prefix's holder | Tell an administrator |
 
 A cause means the same in every table, with two exceptions. `AudienceMismatch` is the
 service account's token on `/serviceaccount/login` (fix the client) and the IdP's ID
@@ -347,9 +348,20 @@ form is checked before authn calls the apiserver. On top of those:
 | `SubjectNotSignedIn` | 403 | (an access token) The person's username has no credential Secret yet, so no claim says the name is theirs; (an authn token, authn#167) the person's session Secret is gone, so the credential the token was issued with is | Tell the person to sign in to the portal (again), then retry |
 | `UsernameUnavailable` | 403 | (an access token) The username is another identity's, or its credential predates claims; (an authn token) the session Secret under the name is another identity's, or records no strategy; (either) the delegated credential's Secret name holds another person's or actor's Secret. Opaque on purpose | Contact an administrator |
 | `GroupNotAllowed` / `PlatformGroupNotAllowed` / `SystemGroupNotAllowed` | 403 | (an access token) The person is in none of the OIDCConfig's `allowedGroups`, or carries a `krateo:` or `system:` group | Contact an administrator |
+| `PolicyNotAllowed` | 403 | (a request with `policy` and `namespace`, and no `subject_token`) The caller is not one of the policy's `callers`, or no such policy exists: one answer for both | Ask an administrator to add the caller to the policy |
+| `NamespaceNotAllowed` | 403 | (a policy request) No pattern of the policy's `namespaces` matches the whole name | Fix the request, or ask an administrator |
+| `NamespaceNotFound` | 403 | (a policy request) The namespace doesn't exist or is being deleted. Checked last, so a caller the policy doesn't name learns nothing about which namespaces exist | Fix the request |
+| `TTLExceedsPolicy` | 403 | (a policy request) The requested `ttl` is longer than the policy's | Ask for less |
 | `DelegationTooDeep` | 403 | The actor chain, this service included, would be deeper than the mapping's `spec.delegation.maxDepth` (default 3) | Fix the client |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the delegated credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | authn could not sign the delegated token or mint its delegated credential (the CSR or the Secret write failed), or (an access token) no listed OIDCConfig issued it and one is misconfigured (missing, a discovery URL answering 404 or a redirect, a document without `jwks_uri`, an issuer conflict), or its OIDCConfig sets `restActionRef`. The answer never names the provider's addresses or the OIDCConfig; authn's log does | Retry later; an admin fixes the OIDCConfig |
+
+A namespace-scoped request (`policy`, `namespace`, optional `ttl` as a Go duration; no
+`subject_token`, `subject_token_type`, `audience`) is malformed, `400 InvalidRequestBody`, when
+a parameter is missing, repeated, not a DNS-1123 label, or the ttl isn't a positive duration.
+The answer is the usual token-exchange response for the identity `krateo:delegated:<policy>:<namespace>`
+whose only group is `<groupPrefix><namespace>`, with the caller as `act.sub`. See
+[design/namespace-scoped-delegation](./design/namespace-scoped-delegation.md).
 
 ### `/oidc/login` failures
 

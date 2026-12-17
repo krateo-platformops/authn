@@ -83,6 +83,20 @@ const (
 	// names a key authn can't read yet, because the provider's keys couldn't
 	// be fetched or the set it has may predate the key (authn#155). Retry.
 	CauseSubjectKeyUnavailable status.CauseType = "SubjectKeyUnavailable" // 503
+
+	// Refusals of a namespace-scoped request (policy and namespace, with no
+	// subject token), all 403: see scoped.go.
+	// CausePolicyNotAllowed: the caller isn't one of the policy's callers, or
+	// no such policy exists. The answer is the same for both, so it doesn't
+	// say which policies exist.
+	CausePolicyNotAllowed status.CauseType = "PolicyNotAllowed" // 403
+	// CauseNamespaceNotAllowed: no pattern of the policy's namespaces matches.
+	CauseNamespaceNotAllowed status.CauseType = "NamespaceNotAllowed" // 403
+	// CauseNamespaceNotFound: the namespace doesn't exist, or is being
+	// deleted.
+	CauseNamespaceNotFound status.CauseType = "NamespaceNotFound" // 403
+	// CauseTTLExceedsPolicy: the requested ttl is longer than the policy's.
+	CauseTTLExceedsPolicy status.CauseType = "TTLExceedsPolicy" // 403
 )
 
 type Options struct {
@@ -109,6 +123,13 @@ type Options struct {
 	// (authn#167). Without one, every exchange fails: a delegated token is
 	// never issued without its credential.
 	Generator kubeconfig.Generator
+	// Policies are the namespace-scoped delegation policies (policy.go); none
+	// (the default) leaves POST /delegate as it was. A request that names a
+	// policy is answered from them (scoped.go).
+	Policies *PolicyConfig
+	// Namespaces checks that a policy's namespace exists; nil reads it from
+	// the cluster through the route's rest config.
+	Namespaces NamespaceChecker
 	// ClientAssertions serves AssertionPath instead of Path: the actor
 	// authenticates with a client assertion (RFC 7523), never with its
 	// ServiceAccount token. Only for the internal listener over TLS.
@@ -202,6 +223,12 @@ func (r *route) Handler() http.HandlerFunc {
 			return
 		}
 		actorPrincipal := serviceaccount.Principal(actor)
+		if x.scoped != nil {
+			// A policy's grant is not a person's: the caller needs no
+			// spec.delegation, the policy names it.
+			r.scopedGrant(wri, req, *log, actor, actorPrincipal, x.scoped)
+			return
+		}
 		maxDepth, err := delegationDepth(actor)
 		if err != nil {
 			r.opts.Audit.Delegation(req, actor, actorPrincipal, nil, nil, audit.OutcomeDenied, auditlog.DelegationNotAllowed, "")
@@ -320,16 +347,21 @@ func (r *route) Handler() http.HandlerFunc {
 		// record names both (session.id joins them).
 		log.Info().Str("principal", string(actorPrincipal)).Int("depth", depth).
 			Msg("delegated token issued")
-		wri.Header().Set("Content-Type", "application/json")
-		wri.Header().Set("Cache-Control", "no-store")
-		wri.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(wri).Encode(response{
-			AccessToken:     issued,
-			IssuedTokenType: TokenTypeJWT,
-			TokenType:       "Bearer",
-			ExpiresIn:       int64(ttl / time.Second),
-		})
+		writeIssued(wri, issued, ttl)
 	}
+}
+
+// writeIssued answers with RFC 8693's token exchange response.
+func writeIssued(wri http.ResponseWriter, token string, ttl time.Duration) {
+	wri.Header().Set("Content-Type", "application/json")
+	wri.Header().Set("Cache-Control", "no-store")
+	wri.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(wri).Encode(response{
+		AccessToken:     token,
+		IssuedTokenType: TokenTypeJWT,
+		TokenType:       "Bearer",
+		ExpiresIn:       int64(ttl / time.Second),
+	})
 }
 
 // issueCredential mints the credential issued with a delegated token for
@@ -370,6 +402,9 @@ type exchangeRequest struct {
 	// audiences are the audience parameters as sent; requestedAudience
 	// checks them against the actor's mapping.
 	audiences []string
+	// scoped is set instead of subjectToken for a request for a
+	// namespace-scoped identity (policy and namespace).
+	scoped *scopedRequest
 }
 
 // readExchange reads RFC 8693's form parameters: the grant type, the subject
@@ -382,6 +417,13 @@ func readExchange(req *http.Request) (exchangeRequest, error) {
 	// The caller's values aren't repeated: the error is logged.
 	if g := req.PostForm.Get("grant_type"); g != GrantType {
 		return exchangeRequest{}, status.BadRequest(CauseUnsupportedGrantType, fmt.Errorf("grant_type must be %q", GrantType))
+	}
+	if req.PostForm.Has("policy") || req.PostForm.Has("namespace") || req.PostForm.Has("ttl") {
+		sc, err := readScoped(req.PostForm)
+		if err != nil {
+			return exchangeRequest{}, err
+		}
+		return exchangeRequest{scoped: sc}, nil
 	}
 	t := req.PostForm.Get("subject_token_type")
 	if t != TokenTypeJWT && t != TokenTypeAccessToken {

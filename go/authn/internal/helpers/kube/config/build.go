@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
@@ -109,6 +110,9 @@ type IssueOptions struct {
 	// Principal is the kind of identity a ServiceAccount mapping declares
 	// (see AsPrincipal).
 	Principal string
+	// ScopedGroup is the one group a namespace-scoped delegated identity holds
+	// (see ScopedDelegation).
+	ScopedGroup string
 }
 
 // Logger makes the issuance log with l, the request's logger, instead of the
@@ -152,6 +156,16 @@ func AsPrincipal(principal string) IssueOption {
 	return func(o *IssueOptions) { o.Principal = principal }
 }
 
+// ScopedDelegation marks the credential GenerateDelegated mints as a
+// namespace-scoped delegated identity (delegation.policies): its username
+// starts with userinfo.ScopedUsernamePrefix and its groups are exactly
+// [group], a group under one of the generator's ReservedGroupPrefixes. It is
+// the only way an identity carries either, and only POST /delegate, for a
+// caller a policy names, passes it.
+func ScopedDelegation(group string) IssueOption {
+	return func(o *IssueOptions) { o.ScopedGroup = group }
+}
+
 // OwnedBy makes owner the stored Secret's ownerReference, so the Kubernetes
 // garbage collector deletes the credential with its owner. The serviceaccount
 // login passes the identity's ServiceAccount mapping: retiring the mapping then
@@ -173,6 +187,19 @@ type LoginRecorder interface {
 func LoginTimes(r LoginRecorder) GeneratorOption {
 	return func(g *kubeconfigGenerator) {
 		g.loginTimes = r
+	}
+}
+
+// ReservedGroupPrefixes makes every group that starts with one of prefixes,
+// and every username that starts with userinfo.ScopedUsernamePrefix, an
+// identity no credential is issued to, except the namespace-scoped delegated
+// identity a delegation policy grants (ScopedDelegation). The check runs in
+// Generate, GenerateStepUp and GenerateDelegated alike, which every login
+// path, the OAuth clients' token endpoint and every delegation issue through,
+// so no path can mint one. With no prefix (the default) it refuses nothing.
+func ReservedGroupPrefixes(prefixes ...string) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.reservedPrefixes = append([]string(nil), prefixes...)
 	}
 }
 
@@ -292,6 +319,47 @@ type kubeconfigGenerator struct {
 	csrClient kubernetes.Interface
 	// loginTimes stamps a person's sign-in; nil records nothing.
 	loginTimes LoginRecorder
+	// reservedPrefixes are the delegation policies' group prefixes
+	// (ReservedGroupPrefixes).
+	reservedPrefixes []string
+}
+
+// checkReserved refuses an identity that carries a group under one of the
+// generator's reserved prefixes, or a delegated-identity username, unless it
+// is exactly the scoped delegated identity (scoped is its one group). It reads
+// nothing and runs first, before any other admission check, so the refusal
+// is the one reported whatever else the identity would be refused for. The
+// answer names neither the group nor the username.
+func (g *kubeconfigGenerator) checkReserved(user userinfo.Info, scoped string) error {
+	refuse := func(what string) error {
+		return refused(RefusalPlatformGroup, status.Refused(status.CauseReservedGroupNotAllowed,
+			fmt.Errorf("%s is reserved to the namespace-scoped identities a delegation policy grants; no login, mapping or client may assert it", what)))
+	}
+	if scoped == "" {
+		if strings.HasPrefix(user.GetUserName(), userinfo.ScopedUsernamePrefix) {
+			return refuse("a username starting " + userinfo.ScopedUsernamePrefix)
+		}
+		for _, grp := range user.GetGroups() {
+			for _, p := range g.reservedPrefixes {
+				if strings.HasPrefix(grp, p) {
+					return refuse("a group under the prefix " + p)
+				}
+			}
+		}
+		return nil
+	}
+	// The scoped identity: exactly one group, under a configured prefix, and a
+	// delegated username.
+	underPrefix := false
+	for _, p := range g.reservedPrefixes {
+		underPrefix = underPrefix || strings.HasPrefix(scoped, p)
+	}
+	if !underPrefix || !strings.HasPrefix(user.GetUserName(), userinfo.ScopedUsernamePrefix) ||
+		len(user.GetGroups()) != 1 || user.GetGroups()[0] != scoped {
+		return status.Failed(status.CauseIssuanceFailed,
+			errors.New("a namespace-scoped identity must have a delegated username and exactly one group, under a configured delegation prefix"))
+	}
+	return nil
 }
 
 // admit checks user's groups for `system:` ones, then asks the name guard
@@ -345,6 +413,9 @@ func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo useri
 	target := g.secretFor(userInfo, false)
 	o := NewIssueOptions(opts...)
 	log := o.logger(g.log)
+	if err := g.checkReserved(userInfo, ""); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
+	}
 	if err := g.checkGroups(strategy, userInfo, groupsSession, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
@@ -410,6 +481,9 @@ func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo
 	target := g.secretFor(userInfo, true)
 	o := NewIssueOptions(opts...)
 	log := o.logger(g.log)
+	if err := g.checkReserved(userInfo, ""); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
+	}
 	if err := g.checkGroups(strategy, userInfo, groupsStepUp, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
@@ -449,6 +523,9 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 	if len(userInfo.DroppedGroups()) > 0 {
 		return Issued{Secret: g.wouldWrite(target)}, status.Failed(status.CauseIssuanceFailed,
 			fmt.Errorf("a delegated credential can't carry a %s group", userinfo.ReservedGroupPrefix))
+	}
+	if err := g.checkReserved(userInfo, o.ScopedGroup); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := g.checkGroups(strategy, userInfo, groupsDelegated, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err

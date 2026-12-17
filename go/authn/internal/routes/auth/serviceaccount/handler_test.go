@@ -29,6 +29,8 @@ import (
 // identity's clientconfig was minted and returns a kubeconfig carrying a
 // private key, as the real one does.
 type fakeGenerator struct {
+	// real, when set, is the generator that decides (the reserved-prefix tests).
+	real       kubeconfig.Generator
 	calls      []string
 	strategies []storage.Strategy
 	owners     []*metav1.OwnerReference
@@ -47,6 +49,9 @@ func (g *fakeGenerator) Generate(strategy storage.Strategy, user userinfo.Info, 
 	g.calls = append(g.calls, user.GetUserName())
 	g.subjects = append(g.subjects, user.GetSubject())
 	g.groups = append(g.groups, user.GetGroups())
+	if g.real != nil {
+		return g.real.Generate(strategy, user, opts...)
+	}
 	if g.err != nil {
 		return kubeconfig.Issued{Secret: g.written}, g.err
 	}

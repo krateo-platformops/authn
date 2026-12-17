@@ -21,6 +21,7 @@ type delegatedCall struct {
 	actor    string
 	claim    string
 	ttl      time.Duration
+	opts     kubeconfig.IssueOptions
 }
 
 // fakeGenerator stands in for the kubeconfig generator: it records each
@@ -41,11 +42,11 @@ func (g *fakeGenerator) GenerateStepUp(storage.Strategy, userinfo.Info, time.Dur
 	return kubeconfig.Issued{}, errors.New("/delegate never steps anyone up")
 }
 
-func (g *fakeGenerator) GenerateDelegated(strategy storage.Strategy, u userinfo.Info, actor, claim string, ttl time.Duration, _ ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+func (g *fakeGenerator) GenerateDelegated(strategy storage.Strategy, u userinfo.Info, actor, claim string, ttl time.Duration, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls = append(g.calls, delegatedCall{strategy: strategy, username: u.GetUserName(),
-		groups: append([]string{}, u.GetGroups()...), actor: actor, claim: claim, ttl: ttl})
+		groups: append([]string{}, u.GetGroups()...), actor: actor, claim: claim, ttl: ttl, opts: kubeconfig.NewIssueOptions(opts...)})
 	// As the generator names a write it failed or refused: the Secret and
 	// the verb it sent, or would have.
 	written := storage.Written{Namespace: "krateo-system", Name: storage.DelegatedSecretName(u.GetUserName(), actor, u.GetGroups()), Verb: "create"}

@@ -26,6 +26,8 @@ import (
 )
 
 type fakeGenerator struct {
+	// real, when set, is the generator that decides (the reserved-prefix tests).
+	real  kubeconfig.Generator
 	calls int
 	err   error
 	// written is the write Generate reports with err, when set; otherwise, as
@@ -34,9 +36,12 @@ type fakeGenerator struct {
 	info    userinfo.Info // the identity of the last Generate
 }
 
-func (g *fakeGenerator) Generate(_ storage.Strategy, nfo userinfo.Info, _ ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+func (g *fakeGenerator) Generate(strategy storage.Strategy, nfo userinfo.Info, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
 	g.calls++
 	g.info = nfo
+	if g.real != nil {
+		return g.real.Generate(strategy, nfo, opts...)
+	}
 	if g.err != nil {
 		if g.written != (storage.Written{}) {
 			return kubeconfig.Issued{Secret: g.written}, g.err

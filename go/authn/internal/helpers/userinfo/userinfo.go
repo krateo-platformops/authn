@@ -13,6 +13,18 @@ import (
 // mapping, so every Info built here drops it.
 const ReservedGroupPrefix = "krateo:loa:"
 
+// ScopedUsernamePrefix starts the username of an identity that exists for one
+// namespace only (delegation.policies, docs/design/namespace-scoped-delegation.md).
+// authn issues such a username to nobody but the delegation endpoint: no
+// identity source may take a "krateo:" name (usernames.Reserved), and the
+// generator refuses it on every other path.
+const ScopedUsernamePrefix = "krateo:delegated:"
+
+// ScopedUsername is the username of the identity policy gives namespace.
+func ScopedUsername(policy, namespace string) string {
+	return ScopedUsernamePrefix + policy + ":" + namespace
+}
+
 // HumanGroup marks a credential issued for a person's interactive sign-in.
 // Cluster admission policies match it positively (for example to require
 // krateo:loa:2 for dangerous actions), so the contract is strict:

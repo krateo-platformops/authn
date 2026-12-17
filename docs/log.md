@@ -14,6 +14,19 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-17 (unreleased) — namespace-scoped delegation, with a reserved group prefix
+
+A trusted caller (a ServiceAccount mapping, such as a controller) can ask `POST /delegate` for the
+identity of one namespace: `policy` and `namespace` instead of a subject token. authn answers a
+short-lived token whose username is `krateo:delegated:<policy>:<namespace>`, whose only group is
+`<groupPrefix><namespace>`, and whose `act` is the caller; its client certificate is minted as for any
+delegated token. Policies are declared in the chart (`delegation.policies`, empty by default: nothing
+changes). Refusals are 403 (`PolicyNotAllowed`, `NamespaceNotAllowed`, `NamespaceNotFound`,
+`TTLExceedsPolicy`); every grant and refusal is audited. Each `groupPrefix` is reserved: the generator,
+which every path issues through, refuses any identity with a group under it (`ReservedGroupNotAllowed`),
+so only this endpoint can mint one. Upgrade note: if an existing login already carries a group you now
+choose as a prefix, that login is refused: pick an unused prefix.
+
 ## 2026-12-17 (unreleased) — `POST /token`, discovery and an OpenAPI document for non-browser clients
 
 A script or CI job outside the cluster can now get a platform token the standard OAuth 2.0 way

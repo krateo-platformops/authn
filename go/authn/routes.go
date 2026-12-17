@@ -62,6 +62,10 @@ type routeOptions struct {
 	// invalid_client, and the discovery document leaves the token endpoint
 	// out.
 	OAuthClients []token.Client
+	// DelegationPolicies are the namespace-scoped delegation policies POST
+	// /delegate answers. None (the default): it answers only a person's
+	// exchange.
+	DelegationPolicies *delegate.PolicyConfig
 	// PublicURL is where authn is served: the base of the discovery
 	// document's endpoints. Required with OAuthClients.
 	PublicURL string
@@ -237,5 +241,7 @@ func delegateOptions(o routeOptions) delegate.Options {
 		Naming: o.Naming,
 		// Each delegated token is issued with its own credential (authn#167).
 		Generator: o.Generator,
+		// Namespace-scoped delegation (delegation.policies).
+		Policies: o.DelegationPolicies,
 	}
 }

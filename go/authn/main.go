@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/auth/basic"
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
 	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
+	"github.com/krateo-platformops/authn/internal/routes/delegate"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/krateo-platformops/authn/internal/stepupsweep"
@@ -115,6 +117,8 @@ func main() {
 
 	oauthClientsFile := flag.String("oauth-clients-file", env.String("AUTHN_OAUTH_CLIENTS_FILE", ""),
 		"file declaring the OAuth 2.0 clients that may use POST /token (client credentials); empty declares none")
+	delegationPoliciesFile := flag.String("delegation-policies-file", env.String("AUTHN_DELEGATION_POLICIES_FILE", ""),
+		"file declaring the namespace-scoped delegation policies POST /delegate answers (policy and namespace); empty declares none")
 	publicURL := flag.String("public-url", env.String("AUTHN_PUBLIC_URL", ""),
 		"the public URL authn is served at: the endpoints of GET /.well-known/openid-configuration are absolute under it; required when clients are declared")
 
@@ -250,6 +254,17 @@ func main() {
 		log.Fatal().Msg("OAuth clients are declared but no public URL is set (--public-url, AUTHN_PUBLIC_URL)")
 	}
 
+	delegationPolicies, err := delegate.LoadPolicies(*delegationPoliciesFile)
+	if err != nil {
+		log.Fatal().Err(err).Msg("loading the delegation policies")
+	}
+	if err := checkClientsAgainstPolicies(oauthClients.Clients, delegationPolicies.Prefixes()); err != nil {
+		log.Fatal().Err(err).Msg("OAuth clients and delegation policies")
+	}
+	if n := len(delegationPolicies.Policies); n > 0 {
+		log.Info().Int("policies", n).Msg("namespace-scoped delegation policies loaded; their group prefixes are reserved")
+	}
+
 	healthy := int32(0)
 
 	auditRec, auditCtl, err := newAudit(cfg, auditLogs)
@@ -269,6 +284,7 @@ func main() {
 		SelfUsername:        *authnUsername,
 		StorageNamespace:    *storageNamespace,
 		LoginTimesNamespace: *loginTimesNamespace,
+		ReservedPrefixes:    delegationPolicies.Prefixes(),
 		ServiceCertDuration: *serviceCertExpiresIn,
 		RenewalThreshold:    *certRenewalThreshold,
 	})
@@ -277,6 +293,7 @@ func main() {
 	ro := routeOptions{
 		BasicUnlisted:          !*basicListed,
 		OAuthClients:           oauthClients.Clients,
+		DelegationPolicies:     delegationPolicies,
 		PublicURL:              *publicURL,
 		RestConfig:             cfg,
 		Generator:              gen,
@@ -496,4 +513,21 @@ func leaderIdentity() string {
 		host = "authn"
 	}
 	return host + "_" + uuid.NewGen().NewV4().String()
+}
+
+// checkClientsAgainstPolicies refuses to start when a declared OAuth client
+// holds a group under a delegation policy's prefix: the identity is reserved
+// to the delegation endpoint, and the generator would refuse every token of
+// that client at request time. Failing at start says so once, early.
+func checkClientsAgainstPolicies(clients []token.Client, prefixes []string) error {
+	for _, c := range clients {
+		for _, g := range c.Groups {
+			for _, p := range prefixes {
+				if strings.HasPrefix(g, p) {
+					return fmt.Errorf("OAuth client %q has a group under the delegation prefix %q, which only POST /delegate may grant", c.ClientID, p)
+				}
+			}
+		}
+	}
+	return nil
 }

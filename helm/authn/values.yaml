@@ -213,6 +213,39 @@ publicURL: ""
 oauthClients:
   clients: []
 
+# Namespace-scoped delegation policies. A trusted caller (a ServiceAccount mapping, such as a controller) may ask
+# POST /delegate for the identity of ONE namespace: a delegated user whose only group is <groupPrefix><namespace>,
+# valid for at most the policy's ttl, with the caller recorded as the token's actor. Empty by default: no policy,
+# so POST /delegate answers only a person's token exchange, as before. Rendered as a ConfigMap authn reads at
+# start, so changing a policy rolls the pod.
+#
+# THE PREFIX IS RESERVED. Once a policy is declared, authn refuses to issue a credential to ANY identity that
+# carries a group starting with its groupPrefix, whatever the path (basic, ldap, oauth, oidc, step-up, a
+# ServiceAccount mapping, an OAuth client, an ordinary delegation): the login fails 403 ReservedGroupNotAllowed.
+# Only the delegation endpoint, for a caller the policy names, grants such a group. Choose a prefix nobody's
+# directory or IdP uses, and bind RBAC to <groupPrefix><namespace> in that namespace only. Each entry:
+#
+#   name:        the policy's name in a request: a DNS-1123 label, unique. Part of the issued username
+#                (krateo:delegated:<name>:<namespace>), which no real user can have
+#   callers:     who may ask: {usernames: [...], groups: [...]}. A caller is a ServiceAccount mapping, matched by
+#                its name (the username) or one of its spec.groups. At least one entry in total
+#   groupPrefix: what the group starts with, such as "krateo:incident-analysis:". Prefixes of different
+#                policies don't overlap, and don't overlap krateo:loa:, krateo:principal:human or system:
+#   namespaces:  an allowlist of RE2 patterns, each matched against the whole namespace name; at least one
+#   ttl:         the longest a token lives, a Go duration (default 10m). A request may ask for less
+#
+# The namespace must also exist (and not be terminating): the chart then grants authn "get" on namespaces.
+# Example:
+#   delegation:
+#     policies:
+#       - name: incident-analysis
+#         callers: {usernames: [alert-provider]}
+#         groupPrefix: "krateo:incident-analysis:"
+#         namespaces: ["tenant-.*"]
+#         ttl: 10m
+delegation:
+  policies: []
+
 ingress:
   enabled: false
   className: ""
