@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,14 +68,14 @@ func TestCheckMappingsAgainstReservedPrefixes(t *testing.T) {
 		"control: another family":         {mapping("s", "krateo:services:x", "devs"), []string{"krateo:cdc:"}, false, nil},
 		"control: configured, unreserved": {mapping("cdc-sa", "krateo:cdc:readers"), nil, false, nil},
 	} {
-		err := checkMappingsAgainstPolicies([]sav1alpha1.ServiceAccount{tc.m}, tc.prefix)
+		errs := checkMappingsAgainstPolicies([]sav1alpha1.ServiceAccount{tc.m}, tc.prefix)
 		if !tc.refused {
-			assert.NoError(t, err, name)
+			assert.Empty(t, errs, name)
 			continue
 		}
-		require.Error(t, err, name)
+		require.NotEmpty(t, errs, name)
 		for _, n := range tc.names {
-			assert.Contains(t, err.Error(), n, name)
+			assert.Contains(t, errs[0].Error(), n, name)
 		}
 	}
 }
@@ -161,9 +162,11 @@ func TestStartRefusesBadDelegationConfiguration(t *testing.T) {
 	// ServiceAccount mappings are listed from the apiserver at start. A fake
 	// one answers the list; the real binary must refuse a mapping under a
 	// reserved prefix, and only that one (the controls).
-	mappings := func(groups string) string {
-		return `{"apiVersion":"serviceaccount.authn.krateo.io/v1alpha1","kind":"ServiceAccountList","items":[` +
-			`{"apiVersion":"serviceaccount.authn.krateo.io/v1alpha1","kind":"ServiceAccount","metadata":{"name":"cdc-sa","namespace":"krateo-system"},"spec":{"groups":` + groups + `}}]}`
+	item := func(name, groups string) string {
+		return `{"apiVersion":"serviceaccount.authn.krateo.io/v1alpha1","kind":"ServiceAccount","metadata":{"name":"` + name + `","namespace":"krateo-system"},"spec":{"groups":` + groups + `}}`
+	}
+	mappings := func(items ...string) string {
+		return `{"apiVersion":"serviceaccount.authn.krateo.io/v1alpha1","kind":"ServiceAccountList","items":[` + strings.Join(items, ",") + `]}`
 	}
 	fakeAPI := func(body string) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -182,13 +185,30 @@ func TestStartRefusesBadDelegationConfiguration(t *testing.T) {
 			"--port", free(t), "--internal-port", free(t), "--public-url", "https://authn.example"}, extra...)
 	}
 	const cdcPolicies = `{"reservedPrefixes":["krateo:cdc:"],"policies":[]}`
-	out, exited := startAuthn(t, bin, 60*time.Second, withAPI(fakeAPI(mappings(`["krateo:cdc:readers"]`)), "--delegation-policies-file", write("cdc.json", cdcPolicies))...)
-	assert.True(t, exited, "a mapping under a reserved prefix: authn exits at start\n%s", out)
-	assert.Contains(t, out, "ServiceAccount mappings and delegation policies")
+	// Two offending mappings and a good one: an Error line for each offender (and not the good
+	// one), and authn stays up: it answers /health while it runs.
+	port := free(t)
+	var health atomic.Int32
+	go func() {
+		for i := 0; i < 40 && health.Load() == 0; i++ {
+			time.Sleep(250 * time.Millisecond)
+			if r, err := http.Get("http://127.0.0.1:" + port + "/health"); err == nil {
+				health.Store(int32(r.StatusCode))
+				_ = r.Body.Close()
+			}
+		}
+	}()
+	out, exited := startAuthn(t, bin, 10*time.Second, withAPI(fakeAPI(mappings(
+		item("cdc-sa", `["krateo:cdc:readers"]`), item("pam-sa", `["krateo:pam:ops"]`), item("fine-sa", `["krateo:services:x"]`))),
+		"--delegation-policies-file", write("cdc.json", cdcPolicies), "--port", port)...)
+	assert.False(t, exited, "a mapping under a reserved prefix: authn stays up\n%s", out)
+	assert.NotZero(t, health.Load(), "authn answers /health")
+	assert.Equal(t, 2, strings.Count(out, `"level":"error","service":"authn","error":"ServiceAccount mapping`), "one Error line per offending mapping\n%s", out)
 	assert.Contains(t, out, `\"cdc-sa\"`)
 	assert.Contains(t, out, `\"krateo:cdc:\"`)
-	out, _ = startAuthn(t, bin, 4*time.Second, withAPI(fakeAPI(mappings(`["krateo:services:x"]`)), "--delegation-policies-file", write("cdc2.json", cdcPolicies))...)
-	assert.NotContains(t, out, "ServiceAccount mappings and delegation policies", "control: a mapping outside the reserved prefixes\n%s", out)
+	assert.Contains(t, out, `\"pam-sa\"`)
+	assert.Contains(t, out, `\"krateo:pam:\"`)
+	assert.NotContains(t, out, `\"fine-sa\"`, "control: a mapping outside the reserved prefixes")
 
 	// Control: good files, same arguments. It must not exit for these reasons.
 	out, exited = startAuthn(t, bin, 4*time.Second, args("--delegation-policies-file", write("good.json", goodPolicies))...)

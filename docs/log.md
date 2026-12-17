@@ -18,11 +18,12 @@ Curated history, newest first. Durable decisions live in
 
 A reserved prefix only has to look like `krateo:<dns-label>:`, so it can name a platform family
 (`krateo:cdc:`, `krateo:services:`) whose groups mapped identities already hold; they would then be refused at
-every login. authn now lists the ServiceAccount mappings at start and refuses to start if a mapping's group falls
+every login. authn now lists the ServiceAccount mappings at start and logs an Error for each mapping whose group falls
 under a built-in or configured reserved prefix, or its name (the username) under a reserved username prefix,
-naming both, as it does for OAuth clients. Mappings are otherwise read per login, so only those that exist at
+naming both, and starts anyway (mappings are cluster data: one bad object must not crash-loop every pod; the
+login-time refusal already stops it, unlike OAuth clients, which installer controls). Mappings are otherwise read per login, so only those that exist at
 start are checked; a failed list is a warning and skips the check. Tests run the real binary against a fake
-apiserver, so losing the call in `main` fails them.
+apiserver (Error lines, still serving /health), so losing the call in `main` fails them.
 
 ## 2026-12-17 (unreleased) — namespace-scoped delegation: review follow-ups (#211)
 
