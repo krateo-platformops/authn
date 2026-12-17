@@ -35,6 +35,9 @@ func TestDelegationRecordsConform(t *testing.T) {
 		{"refused: the subject token expired", nil, nil, audit.OutcomeDenied, SubjectTokenExpired},
 		{"refused: the subject token didn't verify", nil, nil, audit.OutcomeDenied, SubjectTokenInvalid},
 		{"refused: the chain would be too deep", person, chain, audit.OutcomeDenied, DelegationTooDeep},
+		{"refused: the namespace isn't the policy's", nil, nil, audit.OutcomeDenied, NamespaceNotAllowed},
+		{"refused: the namespace is unavailable", nil, nil, audit.OutcomeDenied, NamespaceUnavailable},
+		{"refused: the ttl exceeds the policy's", nil, nil, audit.OutcomeDenied, TtlExceedsPolicy},
 		{"signing failed", person, chain, audit.OutcomeFailure, NoDelegationDenial},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

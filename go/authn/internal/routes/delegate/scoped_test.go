@@ -199,15 +199,15 @@ func TestScopedRefusals(t *testing.T) {
 		{name: "no policy is declared at all", form: scopedForm("incident-analysis", "tenant-a"), ns: clusterWith("tenant-a"),
 			doc: `{"policies":[]}`, cause: "PolicyNotAllowed", reason: "delegation_not_allowed"},
 		{name: "the namespace isn't allowed", form: scopedForm("incident-analysis", "kube-system"), ns: clusterWith("kube-system"),
-			cause: "NamespaceNotAllowed", reason: "invalid_request"},
+			cause: "NamespaceNotAllowed", reason: "namespace_not_allowed"},
 		{name: "a pattern matches the whole name, not a part of it", form: scopedForm("incident-analysis", "xtenant-a"), ns: clusterWith("xtenant-a"),
-			cause: "NamespaceNotAllowed", reason: "invalid_request"},
+			cause: "NamespaceNotAllowed", reason: "namespace_not_allowed"},
 		{name: "the namespace doesn't exist", form: scopedForm("incident-analysis", "tenant-gone"), ns: clusterWith("tenant-a"),
-			cause: "NamespaceNotAllowed", reason: "invalid_request", asked: 1},
+			cause: "NamespaceNotAllowed", reason: "namespace_unavailable", asked: 1},
 		{name: "the namespace is being deleted", form: scopedForm("incident-analysis", "tenant-a"), ns: &namespaces{active: map[string]bool{"tenant-a": false}},
-			cause: "NamespaceNotAllowed", reason: "invalid_request", asked: 1},
+			cause: "NamespaceNotAllowed", reason: "namespace_unavailable", asked: 1},
 		{name: "the ttl exceeds the policy's", form: scopedForm("incident-analysis", "tenant-a", "ttl", "31m"), ns: clusterWith("tenant-a"),
-			cause: "TTLExceedsPolicy", reason: "invalid_request"},
+			cause: "TTLExceedsPolicy", reason: "ttl_exceeds_policy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.doc == "" {
@@ -456,10 +456,12 @@ func TestScopedNamespaceRefusalsAreIdenticalToTheCaller(t *testing.T) {
 	assert.NotContains(t, notAllowed.Body.String(), "kube-system", "the answer names no namespace")
 	assert.NotContains(t, notAllowed.Body.String(), "tenant-gone")
 
-	// Both are audited as denied for the namespace asked.
-	for _, r := range []*audittest.Recorder{recA, recB} {
+	// Each is audited as denied, with its own reason: the record tells them
+	// apart, the caller's answer doesn't.
+	for r, reason := range map[*audittest.Recorder]string{recA: "namespace_not_allowed", recB: "namespace_unavailable"} {
 		rec := auditlogtest.OnlyAction(t, r, auditlog.ActionDelegate)
 		assert.Equal(t, "denied", auditlogtest.String(rec, "krateo.audit.outcome"))
+		assert.Equal(t, reason, auditlogtest.String(rec, "krateo.audit.denial_reason"))
 	}
 }
 

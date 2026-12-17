@@ -911,7 +911,11 @@ or a log line.
   reason: `subject_not_signed_in`, `name_claimed`, `name_held_legacy`,
   `group_not_allowed`, `platform_group`, `system_group`. An audience refusal is
   `audience_not_allowed`, carrying the requested audience in `krateo.audit.token.audience`,
-  or `invalid_request` for a malformed one or several, without the value; a success that
+  or `invalid_request` for a malformed one or several, without the value. A namespace-scoped
+  request (authn#218, audit v0.18.0) refused for its namespace is `namespace_not_allowed` (the
+  policy doesn't allow it) or `namespace_unavailable` (it doesn't exist or is terminating): the
+  caller gets one identical answer for both. A ttl longer than the policy's is `ttl_exceeds_policy`;
+  a success that
   issued an audience carries it too. It's `failure` when signing fails, or when no listed
   OIDCConfig issued the token and one is misconfigured or unreachable, its
   OIDCConfig sets `restActionRef`, or its key can't be decided (`SubjectKeyUnavailable`). An actor refused or failed at
