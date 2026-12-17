@@ -246,6 +246,8 @@ func TestSystemGroupsAreRefused(t *testing.T) {
 		assert.Equal(t, status.CauseSystemGroupNotAllowed, st.Details.Causes[0].Type, g)
 	}
 	require.NoError(t, checkSystemGroups(userAs("alice", "kc", "1", "tenants", "krateo:devs", "systems-team")))
+	// A full-path group (a leading slash) is no system: group, and grants nothing of Kubernetes'.
+	require.NoError(t, checkSystemGroups(userAs("alice", "kc", "1", "/system:masters", "/team/dev")))
 }
 
 // The cluster lookup finds a User subject in a ClusterRoleBinding or in a
@@ -327,6 +329,8 @@ func TestIdentitySourcesCantAssertPlatformGroups(t *testing.T) {
 		{"a ServiceAccount mapping's platform group", storage.StrategyServiceAccount, []string{"krateo:services"}, false},
 		{"a basic User's platform group", storage.StrategyBasic, []string{"krateo:admins"}, false},
 		{"no krateo group", storage.StrategyOIDC, []string{"devs", "krateo"}, false},
+		// A full-path group (a leading slash) is no platform group: it grants nothing reserved.
+		{"a full-path look-alike", storage.StrategyOIDC, []string{"/krateo:services", "/krateo:pam:x"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			user := &userinfo.DefaultUser{Name: "alice", ID: "1", Groups: tc.groups}

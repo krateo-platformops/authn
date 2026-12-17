@@ -14,6 +14,18 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-17 (unreleased) — full-path OIDC groups are covered end to end (#208)
+
+A Keycloak groups mapper with full path on sends `/admins` and `/team/dev`. authn needed no change (the claim is
+passed through, `allowedGroups` is an exact match), but nothing proved it. Now: unit tests on the login route
+(groups verbatim in the token and the certificate; `["/admins"]` admits and `["admins"]` refuses, and the reverse),
+a kind suite with the real route, generator, CSR signing and RBAC (`internal/routes/auth/oidc/integration`,
+workflow `oidc-groups-integration`), and a Keycloak scenario (`hack/e2e/keycloak/fullpath.sh`; `realm.sh` takes
+`FULL_PATH` and nested groups; a `keycloak-e2e` workflow runs the Keycloak scripts on kind when they change). The
+reserved-prefix guards match by prefix on the group as sent, so `/krateo:pam:x` is not caught: it is issued
+verbatim and grants nothing reserved, since RBAC compares names exactly. Documented in the guard's comment and
+the gotchas, with a unit case per guard.
+
 ## 2026-12-17 (unreleased) — namespace-scoped delegation: review follow-ups (#211)
 
 A delegation `groupPrefix` (and every `delegation.reservedPrefixes` entry) must now have the form

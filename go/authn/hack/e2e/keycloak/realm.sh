@@ -21,7 +21,8 @@
 #   - confidential client $CLIENT_ID (standard flow only, redirect URI
 #     $REDIRECT_URI, browser flow overridden to browser-stepup, a "groups"
 #     claim mapper). The default "acr" client scope puts acr in the ID token.
-#   - group $TEST_GROUP and user $TEST_USER in it, with a password and a TOTP
+#   - the groups in $TEST_GROUP (a comma-separated list; "team/dev" is the group
+#     dev under the group team, both created) and user $TEST_USER in them, with a password and a TOTP
 #     credential whose key is $TOTP_SEED. The user is deleted and recreated
 #     on every run (a TOTP secret can't be read back or set on an existing
 #     user), so use a dedicated test user.
@@ -32,6 +33,9 @@
 #   KC_CURL_ARGS=          extra curl args for every Keycloak request (e.g. --connect-to h:p:127.0.0.1:p)
 #   REALM=krateo           CLIENT_ID=portal    CLIENT_SECRET    REDIRECT_URI
 #   TEST_USER=alice        TEST_PASSWORD       TOTP_SEED        TEST_GROUP=devs
+#   FULL_PATH=false        the groups mapper's "full.path": false puts the bare group
+#                          names in the claim (today's behaviour), true the full paths
+#                          ("/admins", "/team/dev")
 #   ACR_LOA_MAP={"silver":1,"gold":2}          LOA2_MAX_AGE=0
 #
 # Needs bash, curl, jq.
@@ -77,6 +81,7 @@ fi
 CLIENT_ID=${CLIENT_ID:-portal}
 TEST_USER=${TEST_USER:-alice}
 TEST_GROUP=${TEST_GROUP:-devs}
+FULL_PATH=${FULL_PATH:-false}
 ACR_LOA_MAP=${ACR_LOA_MAP:-'{"silver":1,"gold":2}'}
 
 # --- realm and ACR-to-LoA mapping
@@ -130,29 +135,51 @@ else
   adm PUT "/$REALM/clients/$CID" -d "$CLIENT" >/dev/null
   log "updated client $CLIENT_ID"
 fi
-if ! adm GET "/$REALM/clients/$CID/protocol-mappers/models" | jq -e 'any(.[]; .name=="groups")' >/dev/null; then
-  adm POST "/$REALM/clients/$CID/protocol-mappers/models" -d '{"name":"groups","protocol":"openid-connect","protocolMapper":"oidc-group-membership-mapper",
-    "config":{"claim.name":"groups","full.path":"false","id.token.claim":"true","access.token.claim":"true","userinfo.token.claim":"true"}}' >/dev/null
-fi
+MAPPER=$(jq -nc --arg fp "$FULL_PATH" '{"name":"groups","protocol":"openid-connect","protocolMapper":"oidc-group-membership-mapper",
+  "config":{"claim.name":"groups","full.path":$fp,"id.token.claim":"true","access.token.claim":"true","userinfo.token.claim":"true"}}')
+MID=$(adm GET "/$REALM/clients/$CID/protocol-mappers/models" | jq -r '.[]|select(.name=="groups").id // empty')
+if [[ -z "$MID" ]]; then adm POST "/$REALM/clients/$CID/protocol-mappers/models" -d "$MAPPER" >/dev/null
+else adm PUT "/$REALM/clients/$CID/protocol-mappers/models/$MID" -d "$(jq -c --arg id "$MID" '.id=$id' <<<"$MAPPER")" >/dev/null; fi
+log "client $CLIENT_ID groups claim: full.path=$FULL_PATH"
 SCOPES=$(adm GET "/$REALM/clients/$CID/default-client-scopes" | jq -c 'map(.name)')
 log "client $CLIENT_ID default scopes: $SCOPES"
 jq -e 'index("acr")' <<<"$SCOPES" >/dev/null || { log "ERROR: the acr client scope is not a default scope of $CLIENT_ID, so ID tokens carry no acr"; exit 1; }
 
-# --- group and user (recreated: see the header)
-adm GET "/$REALM/groups?search=$TEST_GROUP&exact=true" | jq -e --arg g "$TEST_GROUP" 'any(.[]; .name==$g)' >/dev/null \
-  || adm POST "/$REALM/groups" -d "$(jq -nc --arg g "$TEST_GROUP" '{name:$g}')" >/dev/null
+# --- groups and user (recreated: see the header)
+# ensure_group <path without the leading slash>: creates it, and its parents, if missing.
+ensure_group() {
+  local path=$1 parent="" id name rest=$1
+  while [[ -n "$rest" ]]; do
+    name=${rest%%/*}; [[ "$rest" == */* ]] && rest=${rest#*/} || rest=""
+    if [[ -z "$parent" ]]; then
+      id=$(adm GET "/$REALM/groups?search=$name&exact=true" | jq -r --arg n "$name" '[.[]|select(.name==$n)][0].id // empty')
+      [[ -n "$id" ]] || { adm POST "/$REALM/groups" -d "$(jq -nc --arg g "$name" '{name:$g}')" >/dev/null
+        id=$(adm GET "/$REALM/groups?search=$name&exact=true" | jq -r --arg n "$name" '[.[]|select(.name==$n)][0].id'); }
+    else
+      id=$(adm GET "/$REALM/groups/$parent/children" | jq -r --arg n "$name" '[.[]|select(.name==$n)][0].id // empty')
+      [[ -n "$id" ]] || { adm POST "/$REALM/groups/$parent/children" -d "$(jq -nc --arg g "$name" '{name:$g}')" >/dev/null
+        id=$(adm GET "/$REALM/groups/$parent/children" | jq -r --arg n "$name" '[.[]|select(.name==$n)][0].id'); }
+    fi
+    parent=$id
+  done
+}
+GROUP_PATHS=()
+IFS=, read -ra TEST_GROUPS <<<"$TEST_GROUP"
+for g in "${TEST_GROUPS[@]}"; do ensure_group "$g"; GROUP_PATHS+=("/$g"); done
 OLD=$(adm GET "/$REALM/users?username=$TEST_USER&exact=true" | jq -r '.[0].id // empty')
 [[ -n "$OLD" ]] && adm DELETE "/$REALM/users/$OLD" >/dev/null
-adm POST "/$REALM/users" -d "$(jq -nc --arg u "$TEST_USER" --arg pw "$TEST_PASSWORD" --arg seed "$TOTP_SEED" --arg g "/$TEST_GROUP" '{
+adm POST "/$REALM/users" -d "$(jq -nc --arg u "$TEST_USER" --arg pw "$TEST_PASSWORD" --arg seed "$TOTP_SEED" --argjson g "$(printf '%s\n' "${GROUP_PATHS[@]}" | jq -Rsc 'split("\n")[:-1]')" '{
   username:$u, enabled:true, email:"\($u)@example.com", emailVerified:true, firstName:$u, lastName:"E2E",
-  groups:[$g],
+  groups:$g,
   credentials:[{type:"password", value:$pw, temporary:false},
     {type:"otp", userLabel:"e2e", secretData:({value:$seed}|tojson),
      credentialData:({subType:"totp", digits:6, counter:0, period:30, algorithm:"HmacSHA1"}|tojson)}]}')" >/dev/null
 USER_ID=$(adm GET "/$REALM/users?username=$TEST_USER&exact=true" | jq -r '.[0].id')
 CREDS=$(adm GET "/$REALM/users/$USER_ID/credentials" | jq -c 'map(.type)|sort')
-GROUPS_=$(adm GET "/$REALM/users/$USER_ID/groups" | jq -c 'map(.name)')
+GROUPS_=$(adm GET "/$REALM/users/$USER_ID/groups" | jq -c 'map(.path)')
 log "user $TEST_USER: credentials $CREDS, groups $GROUPS_"
 [[ "$CREDS" == '["otp","password"]' ]] || { log "ERROR: $TEST_USER should have a password and an OTP credential"; exit 1; }
-jq -e --arg g "$TEST_GROUP" 'index($g)' <<<"$GROUPS_" >/dev/null || { log "ERROR: $TEST_USER is not in $TEST_GROUP"; exit 1; }
+for g in "${GROUP_PATHS[@]}"; do
+  jq -e --arg g "$g" 'index($g)' <<<"$GROUPS_" >/dev/null || { log "ERROR: $TEST_USER is not in $g"; exit 1; }
+done
 log "done"

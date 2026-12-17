@@ -204,6 +204,29 @@ but `groups` are read **only** from the ID token (`oidc/support.go:149-156`). An
 that returns groups only on UserInfo will yield a user with no groups (and therefore
 no RBAC), unless a `restActionRef` supplies them.
 
+## Full-path groups ("/admins", "/team/dev") are exact names, and the reserved prefixes don't match them
+Keycloak's group-membership mapper with `full.path` on sends `/admins` and `/team/dev` where it
+sends `admins` and `dev` with it off. authn passes the groups claim through verbatim (it adds or
+strips no slash): the session JWT's `groups`, the certificate's `O=` and `spec.allowedGroups` all
+see the full path. Three consequences:
+- `allowedGroups` is an exact match: `["/admins"]` admits a user whose claim holds `/admins` and
+  refuses one whose claim holds `admins` (`403 GroupNotAllowed`), and the other way round. A
+  parent path does not admit its children (`/team` does not admit `/team/dev`). Switching the
+  mapper means rewriting every `allowedGroups` entry and every RoleBinding or ClusterRoleBinding
+  that names a group, in the same change.
+- Kubernetes RBAC compares group names exactly too: a binding to `/admins` grants the identity
+  whose certificate has `O=/admins`, and a binding to `admins` does not.
+- The reserved-prefix guards (`krateo:pam:`, every `delegation.reservedPrefixes` entry, the
+  `krateo:` platform-group guard for identity sources, and the `system:` guard) match by prefix on
+  the group as sent, so `/krateo:pam:x` does not match them and is issued. That is not a bypass:
+  no platform or Kubernetes group starts with `/`, so `/krateo:pam:x` is a different name that no
+  authn guard and no RBAC rule written for `krateo:pam:x` treats as the reserved one. Do not bind
+  roles to a `/krateo:...` or `/system:...` name expecting the guard to have vetted it; it didn't.
+  The same group with full path off (`krateo:pam:x`) is refused `403 ReservedGroupNotAllowed`.
+
+Tested: `go/authn/internal/routes/auth/oidc` (unit), `go/authn/internal/routes/auth/oidc/integration`
+(kind, workflow `oidc-groups-integration`) and, against a real Keycloak, `hack/e2e/keycloak/fullpath.sh`.
+
 ## RESTAction enrichment can only set six keys
 The `status` map snowplow returns may set exactly `subject`, `name`, `email`,
 `preferredUsername`, `groups`, `avatarURL` (`updateConfig`). Any other key is ignored,

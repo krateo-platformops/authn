@@ -105,6 +105,14 @@ const platformGroupPrefix = "krateo:"
 // `krateo:` group: an IdP, a directory or a RESTAction may not grant itself the
 // platform's rights. authn's own step-up group (userinfo.ReservedGroupPrefix)
 // is authn's, never the source's: the source's are stripped before this.
+//
+// The match is by prefix on the group exactly as the source sent it. A full-path
+// group (Keycloak's group mapper with full path on sends "/admins" and
+// "/team/dev") therefore never matches: "/krateo:x" does not start with
+// "krateo:", and the same holds for the system: guard below and for the
+// reserved delegation prefixes. That is harmless, not a bypass: RBAC compares a
+// group name exactly, no platform or Kubernetes group starts with "/", so
+// "/krateo:pam:x" grants nothing reserved. authn does not strip or add the slash.
 func checkPlatformGroups(strategy storage.Strategy, user userinfo.Info) error {
 	if !fromIdentitySource(strategy) {
 		return nil
