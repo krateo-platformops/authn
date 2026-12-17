@@ -14,30 +14,19 @@
 # findOrInstallKind fetches the kind binary when it is absent. Provisioning one here would add a
 # second, unused cluster (plumbing's test.yaml does the same).
 #
-# A separate workflow rather than a job in release-pullrequest.yaml, because only it can filter by
-# path. It is not a required check, so a PR it doesn't run on isn't held. If it fails with
-# `failed to create cluster`, it is the runner's capacity, not the code.
+# A separate workflow rather than a job in release-pullrequest.yaml. It runs on every pull request and
+# push (no `paths:`, so it can be a required check) and decides in its first step whether the change
+# can affect it; if not, it ends successfully there. If it fails with `failed to create cluster`, it
+# is the runner's capacity, not the code.
 name: storage-integration
 
 on:
   pull_request:
     branches:
       - main
-    paths:
-      - go/authn/internal/helpers/kube/**
-      - go/authn/internal/logintimes/**
-      - go/authn/go.mod
-      - go/authn/go.sum
-      - .github/workflows/storage-integration.yaml
   push:
     branches:
       - main
-    paths:
-      - go/authn/internal/helpers/kube/**
-      - go/authn/internal/logintimes/**
-      - go/authn/go.mod
-      - go/authn/go.sum
-      - .github/workflows/storage-integration.yaml
   workflow_dispatch:
 
 permissions:
@@ -54,12 +43,55 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Reports on EVERY pull request and push to main (no `paths:`), so it can be a required check:
+      # a path-filtered workflow never reports on a PR outside its paths and would block it. When
+      # nothing it proves changed, the job ends successfully here and the suite is skipped.
+      - name: Detect whether this change can affect the suite
+        id: detect
+        working-directory: .
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          relevant='^(go/authn/internal/helpers/kube/|go/authn/internal/logintimes/|go/authn/go\.(mod|sum)$|\.github/workflows/storage-integration\.yaml$)'
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            push)
+              if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = 0000000000000000000000000000000000000000 ]; then range=""; else range="$PUSH_BEFORE..$PUSH_AFTER"; fi ;;
+            *) range="" ;;
+          esac
+          if [ -z "$range" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "No change range for a $EVENT event: running the suite."
+            exit 0
+          fi
+          if ! changed=$(git diff --name-only "$range"); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Could not diff $range: running the suite."
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -Eq "$relevant"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "A file the suite proves changed in $range: running the suite."
+            printf '%s\n' "$changed" | grep -E "$relevant"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No file this suite depends on changed in $range: skipping the suite, reporting success."
+          fi
 
       - name: Set up Go
+        if: steps.detect.outputs.run == 'true'
         uses: actions/setup-go@v6
         with:
           go-version-file: go/authn/go.mod
           cache-dependency-path: go/authn/go.sum
 
       - name: Storage and sign-in times integration suites (kind)
+        if: steps.detect.outputs.run == 'true'
         run: go test -p 1 -tags integration -count=1 -v ./internal/helpers/kube/config/storage/ ./internal/logintimes/
