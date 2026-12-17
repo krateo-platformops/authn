@@ -14,6 +14,16 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-17 (unreleased) — reserved prefixes are checked against ServiceAccount mappings at start
+
+A reserved prefix only has to look like `krateo:<dns-label>:`, so it can name a platform family
+(`krateo:cdc:`, `krateo:services:`) whose groups mapped identities already hold; they would then be refused at
+every login. authn now lists the ServiceAccount mappings at start and refuses to start if a mapping's group falls
+under a built-in or configured reserved prefix, or its name (the username) under a reserved username prefix,
+naming both, as it does for OAuth clients. Mappings are otherwise read per login, so only those that exist at
+start are checked; a failed list is a warning and skips the check. Tests run the real binary against a fake
+apiserver, so losing the call in `main` fails them.
+
 ## 2026-12-17 (unreleased) — namespace-scoped delegation: review follow-ups (#211)
 
 A delegation `groupPrefix` (and every `delegation.reservedPrefixes` entry) must now have the form

@@ -8,13 +8,17 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
 	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,6 +46,46 @@ func TestCheckClientsAgainstReservedPrefixes(t *testing.T) {
 		}
 	}
 }
+
+// A ServiceAccount mapping whose group, or name, falls under a reserved prefix
+// (built-in or configured) refuses start, naming the prefix and the mapping.
+func TestCheckMappingsAgainstReservedPrefixes(t *testing.T) {
+	mapping := func(name string, groups ...string) sav1alpha1.ServiceAccount {
+		m := sav1alpha1.ServiceAccount{Spec: sav1alpha1.ServiceAccountSpec{Groups: groups}}
+		m.Name = name
+		return m
+	}
+	for name, tc := range map[string]struct {
+		m       sav1alpha1.ServiceAccount
+		prefix  []string
+		refused bool
+		names   []string
+	}{
+		"a configured platform family":    {mapping("cdc-sa", "krateo:cdc:readers"), []string{"krateo:cdc:"}, true, []string{`"cdc-sa"`, `"krateo:cdc:"`}},
+		"the built-in krateo:pam:":        {mapping("p", "krateo:pam:ops"), nil, true, []string{`"p"`, `"krateo:pam:"`}},
+		"a reserved username prefix":      {mapping("krateo:pam:ci"), nil, true, []string{`"krateo:pam:ci"`, `"krateo:pam:"`}},
+		"control: another family":         {mapping("s", "krateo:services:x", "devs"), []string{"krateo:cdc:"}, false, nil},
+		"control: configured, unreserved": {mapping("cdc-sa", "krateo:cdc:readers"), nil, false, nil},
+	} {
+		err := checkMappingsAgainstPolicies([]sav1alpha1.ServiceAccount{tc.m}, tc.prefix)
+		if !tc.refused {
+			assert.NoError(t, err, name)
+			continue
+		}
+		require.Error(t, err, name)
+		for _, n := range tc.names {
+			assert.Contains(t, err.Error(), n, name)
+		}
+	}
+}
+
+const kubeconfigYAML = `apiVersion: v1
+kind: Config
+clusters: [{name: c, cluster: {server: "https://127.0.0.1:1"}}]
+users: [{name: u, user: {token: x}}]
+contexts: [{name: c, context: {cluster: c, user: u}}]
+current-context: c
+`
 
 // free is a port nobody listens on now.
 func free(t *testing.T) string {
@@ -87,13 +131,7 @@ func TestStartRefusesBadDelegationConfiguration(t *testing.T) {
 		return p
 	}
 	keyFile := write("key.pem", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})))
-	kubeconfig := write("kubeconfig", `apiVersion: v1
-kind: Config
-clusters: [{name: c, cluster: {server: "https://127.0.0.1:1"}}]
-users: [{name: u, user: {token: x}}]
-contexts: [{name: c, context: {cluster: c, user: u}}]
-current-context: c
-`)
+	kubeconfig := write("kubeconfig", kubeconfigYAML)
 	args := func(extra ...string) []string {
 		return append([]string{"--kubeconfig", kubeconfig, "--jwt-kid", "k", "--jwt-sign-key-file", keyFile,
 			"--port", free(t), "--internal-port", free(t), "--public-url", "https://authn.example"}, extra...)
@@ -120,8 +158,40 @@ current-context: c
 		assert.Contains(t, out, tc.want, name)
 	}
 
+	// ServiceAccount mappings are listed from the apiserver at start. A fake
+	// one answers the list; the real binary must refuse a mapping under a
+	// reserved prefix, and only that one (the controls).
+	mappings := func(groups string) string {
+		return `{"apiVersion":"serviceaccount.authn.krateo.io/v1alpha1","kind":"ServiceAccountList","items":[` +
+			`{"apiVersion":"serviceaccount.authn.krateo.io/v1alpha1","kind":"ServiceAccount","metadata":{"name":"cdc-sa","namespace":"krateo-system"},"spec":{"groups":` + groups + `}}]}`
+	}
+	fakeAPI := func(body string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/serviceaccounts") {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		return write("kc-"+strconv.Itoa(len(body))+".yaml", strings.ReplaceAll(kubeconfigYAML, "https://127.0.0.1:1", srv.URL))
+	}
+	withAPI := func(kc string, extra ...string) []string {
+		return append([]string{"--kubeconfig", kc, "--jwt-kid", "k", "--jwt-sign-key-file", keyFile,
+			"--port", free(t), "--internal-port", free(t), "--public-url", "https://authn.example"}, extra...)
+	}
+	const cdcPolicies = `{"reservedPrefixes":["krateo:cdc:"],"policies":[]}`
+	out, exited := startAuthn(t, bin, 60*time.Second, withAPI(fakeAPI(mappings(`["krateo:cdc:readers"]`)), "--delegation-policies-file", write("cdc.json", cdcPolicies))...)
+	assert.True(t, exited, "a mapping under a reserved prefix: authn exits at start\n%s", out)
+	assert.Contains(t, out, "ServiceAccount mappings and delegation policies")
+	assert.Contains(t, out, `\"cdc-sa\"`)
+	assert.Contains(t, out, `\"krateo:cdc:\"`)
+	out, _ = startAuthn(t, bin, 4*time.Second, withAPI(fakeAPI(mappings(`["krateo:services:x"]`)), "--delegation-policies-file", write("cdc2.json", cdcPolicies))...)
+	assert.NotContains(t, out, "ServiceAccount mappings and delegation policies", "control: a mapping outside the reserved prefixes\n%s", out)
+
 	// Control: good files, same arguments. It must not exit for these reasons.
-	out, exited := startAuthn(t, bin, 4*time.Second, args("--delegation-policies-file", write("good.json", goodPolicies))...)
+	out, exited = startAuthn(t, bin, 4*time.Second, args("--delegation-policies-file", write("good.json", goodPolicies))...)
 	assert.NotContains(t, out, "loading the delegation policies", "control\n%s", out)
 	assert.NotContains(t, out, "OAuth clients and delegation policies", "control")
 	t.Logf("control: exited on its own=%v, output:\n%s", exited, out)

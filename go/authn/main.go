@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"net/http"
 	"net/url"
@@ -266,6 +267,13 @@ func main() {
 	}
 	if err := checkClientsAgainstPolicies(oauthClients.Clients, delegationPolicies.Prefixes()); err != nil {
 		log.Fatal().Err(err).Msg("OAuth clients and delegation policies")
+	}
+	// The mappings known now are checked the same way. They are read per login
+	// afterwards, so one created later is refused at its login instead.
+	if mappings, err := resolvers.ServiceAccountMappings(context.Background(), cfg); err != nil {
+		log.Warn().Err(err).Msg("listing the ServiceAccount mappings to check them against the reserved prefixes: skipped; the login-time refusal still applies")
+	} else if err := checkMappingsAgainstPolicies(mappings, delegationPolicies.Prefixes()); err != nil {
+		log.Fatal().Err(err).Msg("ServiceAccount mappings and delegation policies")
 	}
 	if n := len(delegationPolicies.Policies); n > 0 {
 		log.Info().Int("policies", n).Msg("namespace-scoped delegation policies loaded; their group prefixes are reserved")
@@ -552,6 +560,30 @@ func checkClientsAgainstPolicies(clients []token.Client, prefixes []string) erro
 			for _, p := range prefixes {
 				if strings.HasPrefix(g, p) {
 					return fmt.Errorf("OAuth client %q has a group under the reserved prefix %q, which only the exchange that grants it may issue", c.ClientID, p)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// checkMappingsAgainstPolicies refuses to start when a ServiceAccount mapping
+// holds a group under a reserved group prefix (a delegation prefix or a
+// built-in one), or is named under a reserved username prefix (the mapping's
+// name is the identity's username): the generator would refuse every login of
+// that mapping. Platform families such as krateo:cdc: pass the prefix's shape
+// check, so an operator who reserves one finds out here, once, instead of from
+// the first refused login.
+func checkMappingsAgainstPolicies(mappings []sav1alpha1.ServiceAccount, prefixes []string) error {
+	prefixes = append(append([]string{}, userinfo.BuiltinReservedGroupPrefixes...), prefixes...)
+	for _, m := range mappings {
+		if p, ok := userinfo.ReservedUsername(m.Name); ok {
+			return fmt.Errorf("ServiceAccount mapping %q is named under the reserved prefix %q, which only the exchange that grants it may issue", m.Name, p)
+		}
+		for _, g := range m.Spec.Groups {
+			for _, p := range prefixes {
+				if strings.HasPrefix(g, p) {
+					return fmt.Errorf("ServiceAccount mapping %q has the group %q under the reserved prefix %q, which only the exchange that grants it may issue; change the mapping's groups or remove the prefix from delegation.reservedPrefixes", m.Name, g, p)
 				}
 			}
 		}
