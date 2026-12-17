@@ -213,6 +213,55 @@ publicURL: ""
 oauthClients:
   clients: []
 
+# Namespace-scoped delegation. A trusted caller (a ServiceAccount mapping, such as a controller) may ask
+# POST /delegate for the identity of ONE namespace: a delegated user whose only group is <groupPrefix><namespace>,
+# valid for at most the policy's ttl, with the caller recorded as the token's actor. Empty by default: no policy,
+# so POST /delegate answers only a person's token exchange, as before. Rendered as a ConfigMap authn reads at
+# start, so changing a policy rolls the pod.
+#
+# THE PREFIX IS RESERVED, AND STAYS RESERVED. reservedPrefixes lists the group prefixes authn refuses to issue a
+# credential for, on EVERY path (basic, ldap, oauth, oidc, step-up, a ServiceAccount mapping, an OAuth client, an
+# ordinary delegation): the login fails 403 ReservedGroupNotAllowed. It holds whether or not a policy uses the
+# prefix, and every policy's groupPrefix must be in it (authn refuses to start otherwise). REMOVING A POLICY NEVER
+# UN-RESERVES ITS PREFIX: take a prefix out of reservedPrefixes only after every RoleBinding for it is gone.
+# Tokens already issued stay valid until their exp (no revocation). Choose a prefix nobody's directory or IdP
+# uses, and bind RBAC to <groupPrefix><namespace> in that namespace only.
+#
+# Each policy:
+#   name:        the policy's name in a request: a DNS-1123 label, unique. Part of the issued username
+#                (krateo:delegated:<name>:<namespace>), which no real user can have
+#   callers:     {usernames: [...]}: the ServiceAccount mappings that may ask, matched by the mapping's name
+#                ONLY (never by its spec.groups, which whoever can write a mapping chooses). At least one
+#   audience:    required: the aud of every token the policy issues. A request can't choose it. The hop that
+#                accepts the token MUST check it
+#   groupPrefix: what the group starts with, such as "krateo:incident-analysis:". Prefixes of different
+#                policies don't overlap, and don't overlap krateo:loa:, krateo:principal:human or system:
+#   namespaces:  an allowlist of RE2 patterns, each matched against the whole namespace name and each
+#                compiling on its own; at least one
+#   ttl:         the longest a token lives, a Go duration (default 10m). A request may ask for less. THERE IS NO
+#                REFRESH: set it to at least the caller's overall task deadline plus 2 minutes, and have the
+#                caller ask for a ttl that covers its whole task
+#
+# A namespace the policy doesn't allow and one that doesn't exist (or is terminating) get the same 403
+# NamespaceNotAllowed, so a caller can't probe which exist. The chart grants authn "get" on namespaces for the check.
+# rateLimit bounds scoped issuance per caller (each grant costs a certificate signing request): over it, 429.
+# Example:
+#   delegation:
+#     reservedPrefixes: ["krateo:incident-analysis:"]
+#     policies:
+#       - name: incident-analysis
+#         callers: {usernames: [alert-provider]}
+#         audience: krateo-incident-analysis
+#         groupPrefix: "krateo:incident-analysis:"
+#         namespaces: ["tenant-.*"]
+#         ttl: 30m
+delegation:
+  reservedPrefixes: []
+  rateLimit:
+    perMinute: 30
+    burst: 10
+  policies: []
+
 ingress:
   enabled: false
   className: ""

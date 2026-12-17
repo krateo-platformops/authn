@@ -57,6 +57,8 @@ func (a *api) set(name string, data map[string][]byte) {
 
 // gen is a Generator that records what it was asked to issue.
 type gen struct {
+	// real, when set, is the generator that decides (the reserved-prefix test).
+	real     kubeconfig.Generator
 	mu       sync.Mutex
 	calls    int
 	strategy storage.Strategy
@@ -71,6 +73,9 @@ func (g *gen) Generate(s storage.Strategy, u userinfo.Info, opts ...kubeconfig.I
 	defer g.mu.Unlock()
 	g.calls++
 	g.strategy, g.user, g.opts = s, u, kubeconfig.NewIssueOptions(opts...)
+	if g.real != nil {
+		return g.real.Generate(s, u, opts...)
+	}
 	if g.err != nil {
 		return kubeconfig.Issued{}, g.err
 	}

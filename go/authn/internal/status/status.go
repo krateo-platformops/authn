@@ -153,6 +153,11 @@ const (
 	// asserted a `krateo:` group. Those carry platform rights and come only
 	// from identities an administrator provisions.
 	CausePlatformGroupNotAllowed CauseType = "PlatformGroupNotAllowed"
+	// CauseReservedGroupNotAllowed: the identity carries a group that starts
+	// with a delegation policy's groupPrefix, or a delegated-identity
+	// username. Only POST /delegate, for a caller a policy names, grants
+	// those: no login, ServiceAccount mapping or client may assert one.
+	CauseReservedGroupNotAllowed CauseType = "ReservedGroupNotAllowed"
 	// CauseSubjectNotSignedIn: a token exchange's subject verified, but
 	// their username has no credential Secret yet (authn#155): the person
 	// must sign in to the portal once, which gives the username its claim,
@@ -297,6 +302,12 @@ func Refused(cause CauseType, err error) CauseError {
 // caller something it must not learn, such as whether a user exists.
 func RefusedPrivately(cause CauseType, public, private error) CauseError {
 	return CauseError{Code: http.StatusForbidden, Cause: cause, Err: public, Private: private}
+}
+
+// RateLimited is a refusal (429) of a caller who asked too fast; retry says
+// when to ask again (Retry-After).
+func RateLimited(cause CauseType, retry time.Duration, err error) CauseError {
+	return CauseError{Code: http.StatusTooManyRequests, Cause: cause, Err: err, RetryAfter: retry}
 }
 
 // Failed is a failure on authn's side (500).

@@ -13,6 +13,44 @@ import (
 // mapping, so every Info built here drops it.
 const ReservedGroupPrefix = "krateo:loa:"
 
+// ScopedUsernamePrefix starts the username of an identity that exists for one
+// namespace only (delegation.policies, docs/design/namespace-scoped-delegation.md).
+// authn issues such a username to nobody but the delegation endpoint: no
+// identity source may take a "krateo:" name (usernames.Reserved), and the
+// generator refuses it on every other path.
+const ScopedUsernamePrefix = "krateo:delegated:"
+
+// PAMPrefix starts the usernames and groups of the platform's privileged-access
+// identities, which a later exchange grants. It is reserved NOW, on every
+// path, as a built-in (never configured, never removable), so no login,
+// mapping or client can already hold an identity under it when that exchange
+// arrives.
+const PAMPrefix = "krateo:pam:"
+
+// ReservedUsernamePrefixes are the username prefixes no login, mapping or
+// client may assert: only the exchange that grants them may issue one.
+var ReservedUsernamePrefixes = []string{ScopedUsernamePrefix, PAMPrefix}
+
+// BuiltinReservedGroupPrefixes are the group prefixes reserved on every path
+// whatever the configuration (delegation.reservedPrefixes adds to them).
+var BuiltinReservedGroupPrefixes = []string{PAMPrefix}
+
+// ReservedUsername reports whether name starts a reserved username prefix, and
+// which.
+func ReservedUsername(name string) (string, bool) {
+	for _, p := range ReservedUsernamePrefixes {
+		if strings.HasPrefix(name, p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// ScopedUsername is the username of the identity policy gives namespace.
+func ScopedUsername(policy, namespace string) string {
+	return ScopedUsernamePrefix + policy + ":" + namespace
+}
+
 // HumanGroup marks a credential issued for a person's interactive sign-in.
 // Cluster admission policies match it positively (for example to require
 // krateo:loa:2 for dangerous actions), so the contract is strict:

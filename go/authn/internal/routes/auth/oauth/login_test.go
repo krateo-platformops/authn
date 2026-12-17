@@ -27,6 +27,8 @@ import (
 )
 
 type fakeGenerator struct {
+	// real, when set, is the generator that decides (the reserved-prefix tests).
+	real kubeconfig.Generator
 	// records holds what the route's audit Recorder wrote (AUDIT-4).
 	records *audittest.Recorder
 	calls   int
@@ -36,9 +38,12 @@ type fakeGenerator struct {
 	written storage.Written
 }
 
-func (g *fakeGenerator) Generate(_ storage.Strategy, nfo userinfo.Info, _ ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+func (g *fakeGenerator) Generate(strategy storage.Strategy, nfo userinfo.Info, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
 	g.calls++
 	g.info = nfo
+	if g.real != nil {
+		return g.real.Generate(strategy, nfo, opts...)
+	}
 	if g.err != nil {
 		return kubeconfig.Issued{Secret: g.written}, g.err
 	}

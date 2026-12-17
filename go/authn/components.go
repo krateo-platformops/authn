@@ -30,6 +30,11 @@ type componentConfig struct {
 	ClusterName   string
 	CertDuration  time.Duration
 
+	// ReservedPrefixes are the delegation policies' group prefixes: no
+	// credential is issued to an identity with a group under one
+	// (kubeconfig.ReservedGroupPrefixes). None by default.
+	ReservedPrefixes []string
+
 	// LoginTimesNamespace is where each person's sign-in times are recorded
 	// (internal/logintimes); empty records none.
 	LoginTimesNamespace string
@@ -60,6 +65,7 @@ func newComponents(c componentConfig) components {
 		kubeconfig.CertDuration(c.CertDuration),
 		kubeconfig.ClusterName(c.ClusterName),
 		kubeconfig.Log(c.Log),
+		kubeconfig.ReservedGroupPrefixes(c.ReservedPrefixes...),
 	}
 	if c.LoginTimesNamespace != "" {
 		if cli, err := kubernetes.NewForConfig(c.RestConfig); err != nil {

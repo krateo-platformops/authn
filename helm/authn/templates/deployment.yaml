@@ -18,6 +18,9 @@ spec:
         {{- if (.Values.oauthClients).clients }}
         checksum/oauth-clients: {{ printf "%s" (include (print $.Template.BasePath "/oauth-clients.yaml") .) | sha256sum }}
         {{- end }}
+        {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
+        checksum/delegation-policies: {{ printf "%s" (include (print $.Template.BasePath "/delegation-policies.yaml") .) | sha256sum }}
+        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -94,6 +97,11 @@ spec:
               mountPath: /etc/authn/oauth-clients
               readOnly: true
             {{- end }}
+            {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
+            - name: delegation-policies
+              mountPath: /etc/authn/delegation
+              readOnly: true
+            {{- end }}
             {{- with .Values.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -127,6 +135,11 @@ spec:
         - name: oauth-clients
           configMap:
             name: {{ include "authn.fullname" . }}-oauth-clients
+        {{- end }}
+        {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
+        - name: delegation-policies
+          configMap:
+            name: {{ include "authn.fullname" . }}-delegation-policies
         {{- end }}
         {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}

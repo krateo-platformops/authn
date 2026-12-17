@@ -146,6 +146,8 @@ func TestStepUpExtensions(t *testing.T) {
 
 // stepUpGenerator records what the handler asks the generator to mint.
 type stepUpGenerator struct {
+	// real, when set, is the generator that decides (the reserved-prefix tests).
+	real     kubeconfig.Generator
 	sessions []userinfo.Info
 	stepUps  []userinfo.Info
 	ttls     []time.Duration
@@ -163,7 +165,10 @@ func (g *stepUpGenerator) Generate(_ storage.Strategy, u userinfo.Info, opts ...
 	return kubeconfig.Issued{Kubeconfig: []byte(`{}`), NotAfter: g.notAfter, Secret: auditlogtest.Created(u.GetUserName())}, nil
 }
 
-func (g *stepUpGenerator) GenerateStepUp(_ storage.Strategy, u userinfo.Info, ttl time.Duration, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+func (g *stepUpGenerator) GenerateStepUp(strategy storage.Strategy, u userinfo.Info, ttl time.Duration, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+	if g.real != nil {
+		return g.real.GenerateStepUp(strategy, u, ttl, opts...)
+	}
 	stepUpSecret := storage.Written{Namespace: "krateo-system", Name: storage.StepUpSecretName(u.GetUserName()), Verb: "create"}
 	if err := kubeconfig.NewIssueOptions(opts...).CheckAdmit(u); err != nil {
 		return kubeconfig.Issued{Secret: stepUpSecret}, err

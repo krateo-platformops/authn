@@ -52,6 +52,13 @@ data:
   {{- if .Values.publicURL }}
   AUTHN_PUBLIC_URL: {{ .Values.publicURL | quote }}
   {{- end }}
+  # The namespace-scoped delegation policies of POST /delegate: see values.yaml, delegation.
+  {{- if hasKey ($.Values.env | default dict) "AUTHN_DELEGATION_POLICIES_FILE" }}
+  {{- fail "env.AUTHN_DELEGATION_POLICIES_FILE is set: set delegation.policies instead, which renders it (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
+  AUTHN_DELEGATION_POLICIES_FILE: /etc/authn/delegation/policies.json
+  {{- end }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

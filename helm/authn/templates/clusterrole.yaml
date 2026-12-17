@@ -71,6 +71,16 @@ rules:
   - {{ .Release.Namespace }}
   verbs:
   - get
+{{- if (.Values.delegation).policies }}
+# A namespace-scoped delegation (delegation.policies) is issued only for a namespace that exists:
+# authn reads the one it is asked for. Rendered only when a policy is declared.
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
