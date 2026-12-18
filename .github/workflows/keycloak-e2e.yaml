@@ -1,0 +1,34 @@
+# The Keycloak e2e (go/authn/hack/e2e/keycloak) on kind: authn built from the pull request, a real
+# Keycloak, and the step-up, name-guard and full-path-groups scripts. The slow step-up scenarios that wait
+# for real expiries (d, e, f, g: about 20 minutes together) are skipped; run the script by hand for them.
+#
+# It runs only when the scripts or this workflow change, or by hand, so it is not a required check.
+name: keycloak-e2e
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'go/authn/hack/e2e/keycloak/**'
+      - '.github/workflows/keycloak-e2e.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keycloak:
+    name: keycloak (kind)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Keycloak e2e on kind
+        env:
+          SKIP: 'd e f g'
+        run: go/authn/hack/e2e/keycloak/kind.sh

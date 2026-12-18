@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"net/http"
 	"net/url"
@@ -593,7 +594,7 @@ func checkMappingsAgainstPolicies(mappings []sav1alpha1.ServiceAccount, prefixes
 		}
 		for _, g := range m.Spec.Groups {
 			for _, p := range prefixes {
-				if strings.HasPrefix(g, p) {
+				if strings.HasPrefix(kubeconfig.Unslash(g), p) {
 					errs = append(errs, fmt.Errorf("ServiceAccount mapping %q has the group %q under the reserved prefix %q, which only the exchange that grants it may issue; change the mapping's groups or remove the prefix from delegation.reservedPrefixes", m.Name, g, p))
 				}
 			}

@@ -1,0 +1,87 @@
+# The full-path OIDC groups suite against a real apiserver (kind), on every PR that can change what it
+# proves: an OIDC login whose groups claim holds full paths ("/admins", "/team/dev", what Keycloak's group
+# mapper sends with full path on) carries them verbatim into the issued credential; RBAC bound to "/admins"
+# grants and a binding to bare "admins" does not (and the reverse); allowedGroups matches exactly; and a
+# leading slash is no bypass of the reserved-prefix guards.
+#
+# No kind setup action: the suite creates and destroys its OWN cluster through e2e-framework (cluster
+# "authn-oidc-groups-test"), as delegation-integration does, and decides in its first step whether the
+# change can affect it (no `paths:`, so it reports on every pull request and push). If it fails with
+# `failed to create cluster`, it is the runner's capacity, not the code.
+name: oidc-groups-integration
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  oidc-groups:
+    name: oidc groups (real apiserver, kind)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: go/authn
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Reports on EVERY pull request and push to main (no `paths:`), so it can be a required check:
+      # a path-filtered workflow never reports on a PR outside its paths and would block it. When
+      # nothing it proves changed, the job ends successfully here and the suite is skipped.
+      - name: Detect whether this change can affect the suite
+        id: detect
+        working-directory: .
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          relevant='^(go/authn/|helm/|\.github/workflows/oidc-groups-integration\.yaml$)'
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            push)
+              if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = 0000000000000000000000000000000000000000 ]; then range=""; else range="$PUSH_BEFORE..$PUSH_AFTER"; fi ;;
+            *) range="" ;;
+          esac
+          if [ -z "$range" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "No change range for a $EVENT event: running the suite."
+            exit 0
+          fi
+          if ! changed=$(git diff --name-only "$range"); then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Could not diff $range: running the suite."
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -Eq "$relevant"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "A file the suite proves changed in $range: running the suite."
+            printf '%s\n' "$changed" | grep -E "$relevant"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No file this suite depends on changed in $range: skipping the suite, reporting success."
+          fi
+
+      - name: Set up Go
+        if: steps.detect.outputs.run == 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go/authn/go.mod
+          cache-dependency-path: go/authn/go.sum
+
+      - name: Full-path OIDC groups suite (kind)
+        if: steps.detect.outputs.run == 'true'
+        run: go test -p 1 -tags integration -count=1 -v ./internal/routes/auth/oidc/integration/

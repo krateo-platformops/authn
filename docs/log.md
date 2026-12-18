@@ -14,6 +14,22 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-17 (unreleased) — full-path OIDC groups are covered end to end (#208)
+
+A Keycloak groups mapper with full path on sends `/admins` and `/team/dev`. authn needed no change (the claim is
+passed through, `allowedGroups` is an exact match), but nothing proved it. Now: unit tests on the login route
+(groups verbatim in the token and the certificate; `["/admins"]` admits and `["admins"]` refuses, and the reverse),
+a kind suite with the real route, generator, CSR signing and RBAC (`internal/routes/auth/oidc/integration`,
+workflow `oidc-groups-integration`), and a Keycloak scenario (`hack/e2e/keycloak/fullpath.sh`; `realm.sh` takes
+`FULL_PATH` and nested groups; a `keycloak-e2e` workflow runs the Keycloak scripts on kind when they change). The
+reserved-prefix guards (`krateo:` for identity sources, `system:`, every reserved delegation prefix, `krateo:pam:`
+built in) now match a group with one leading slash trimmed, so `/krateo:pam:x`, `/krateo:services` and
+`/system:masters` are refused as their bare forms are: a migration that rewrites every binding naming a group to
+its `/...` form and also catches a binding to a platform group would otherwise let an IdP group of that name
+match it with no guard in the way. A nested path (`/team/krateo:x`) is untouched. Documented in the gotchas, with
+a unit case per guard, a kind case and a Keycloak scenario, each with a full-path control. The startup check
+of ServiceAccount mappings trims the slash too, so a mapping holding `/krateo:pam:x` is reported.
+
 ## 2026-12-17 (unreleased) — reserved prefixes are checked against ServiceAccount mappings at start
 
 A reserved prefix only has to look like `krateo:<dns-label>:`, so it can name a platform family

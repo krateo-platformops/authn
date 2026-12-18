@@ -65,6 +65,9 @@ func TestCheckMappingsAgainstReservedPrefixes(t *testing.T) {
 		"a configured platform family":    {mapping("cdc-sa", "krateo:cdc:readers"), []string{"krateo:cdc:"}, true, []string{`"cdc-sa"`, `"krateo:cdc:"`}},
 		"the built-in krateo:pam:":        {mapping("p", "krateo:pam:ops"), nil, true, []string{`"p"`, `"krateo:pam:"`}},
 		"a reserved username prefix":      {mapping("krateo:pam:ci"), nil, true, []string{`"krateo:pam:ci"`, `"krateo:pam:"`}},
+		"a full-path built-in group":      {mapping("fp", "/krateo:pam:ops"), nil, true, []string{`"fp"`, `"/krateo:pam:ops"`, `"krateo:pam:"`}},
+		"a full-path configured family":   {mapping("fp2", "/krateo:cdc:readers"), []string{"krateo:cdc:"}, true, []string{`"fp2"`, `"krateo:cdc:"`}},
+		"control: a nested path":          {mapping("n", "/team/krateo:pam:ops", "/admins"), []string{"krateo:cdc:"}, false, nil},
 		"control: another family":         {mapping("s", "krateo:services:x", "devs"), []string{"krateo:cdc:"}, false, nil},
 		"control: configured, unreserved": {mapping("cdc-sa", "krateo:cdc:readers"), nil, false, nil},
 	} {

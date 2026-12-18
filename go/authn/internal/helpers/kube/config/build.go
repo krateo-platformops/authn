@@ -341,7 +341,7 @@ func (g *kubeconfigGenerator) checkReserved(user userinfo.Info, scoped string) e
 		}
 		for _, grp := range user.GetGroups() {
 			for _, p := range append(append([]string{}, userinfo.BuiltinReservedGroupPrefixes...), g.reservedPrefixes...) {
-				if strings.HasPrefix(grp, p) {
+				if strings.HasPrefix(Unslash(grp), p) {
 					return refuse("a group under the prefix " + p)
 				}
 			}

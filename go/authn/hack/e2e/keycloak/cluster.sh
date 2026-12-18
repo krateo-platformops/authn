@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Keycloak step-up e2e on an existing cluster, the one in KUBECONFIG: authn
 # installed with helm, Keycloak in start-dev and the OIDCConfigs, all in
-# namespace NS; then realm.sh and stepup.sh. kind.sh runs it on a kind cluster
+# namespace NS; then realm.sh, stepup.sh, guard.sh and fullpath.sh. kind.sh runs it on a kind cluster
 # with authn built from git. On any other cluster (GKE, ...) run it directly,
 # against a published release:
 #
@@ -150,6 +150,13 @@ for _ in $(seq 1 60); do curl -sf -o /dev/null $KC_CURL_ARGS "$KC_URL/realms/mas
 step "realm.sh"
 "$HERE/realm.sh" || die "realm.sh"
 TEST_USER=$REWRITE_USER "$HERE/realm.sh" >/dev/null || die "realm.sh ($REWRITE_USER)"
+# The full-path groups e2e (fullpath.sh): a second client whose groups mapper sends full paths
+# ("/admins", "/team/dev"), and two users: $FP_USER in admins and team/dev, $FP_RESERVED_USER
+# in a group named krateo:pam:x. They are also in the full-path-off client's realm, so the same
+# people sign in through either client.
+FP_CLIENT=portal-fullpath FP_USER=carol FP_RESERVED_USER=frank
+CLIENT_ID=$FP_CLIENT FULL_PATH=true TEST_USER=$FP_USER TEST_GROUP=admins,team/dev "$HERE/realm.sh" >/dev/null || die "realm.sh ($FP_USER)"
+CLIENT_ID=$FP_CLIENT FULL_PATH=true TEST_USER=$FP_RESERVED_USER TEST_GROUP=krateo:pam:x "$HERE/realm.sh" >/dev/null || die "realm.sh ($FP_RESERVED_USER)"
 
 step "OIDCConfigs keycloak (stepUp maxAge 5m), keycloak-stale (maxAge 60s, for d and e), keycloak-sweep (ttl 10m, for f), keycloak-nomaxage (maxAge 60s, sendMaxAge false, for g)"
 kubectl -n "$NS" create secret generic keycloak-portal --from-literal=clientSecret="$CLIENT_SECRET" \
@@ -170,6 +177,24 @@ spec:
 EOF
 done
 
+step "OIDCConfigs for fullpath.sh (client $FP_CLIENT has full-path groups; keycloak has bare names)"
+# name:clientID:allowedGroups (a JSON list, or empty)
+for c in 'keycloak-fullpath:portal-fullpath:["/admins"]' 'keycloak-fullpath-bare:portal-fullpath:["admins"]' \
+  'keycloak-fullpath-open:portal-fullpath:' 'keycloak-bare-fullpath:portal:["/admins"]'; do
+IFS=: read -r name client allowed <<<"$c"
+cat <<EOF | kubectl apply -f - >/dev/null
+apiVersion: oidc.authn.krateo.io/v1alpha1
+kind: OIDCConfig
+metadata: { name: $name, namespace: $NS }
+spec:
+  discoveryURL: $KC_URL/realms/$REALM/.well-known/openid-configuration
+  redirectURI: "$REDIRECT_URI"
+  clientID: $client
+  clientSecret: { name: keycloak-portal, namespace: $NS, key: clientSecret }${allowed:+
+  allowedGroups: $allowed}
+EOF
+done
+
 step "stepup.sh"
 OIDC_NAME=keycloak OIDC_NAME_STALE=keycloak-stale OIDC_NAME_SWEEP=keycloak-sweep OIDC_NAME_NOMAXAGE=keycloak-nomaxage SWEEP_REWRITE_USER=$REWRITE_USER \
   KUBECTL_CHECKS=1 AUTHN_NAMESPACE=$NS AUTHN_SELECTOR=app.kubernetes.io/name=authn WORKDIR=$WORKDIR/run \
@@ -178,6 +203,9 @@ RC=$?
 
 step "guard.sh"
 OIDC_NAME=keycloak AUTHN_NAMESPACE=$NS WORKDIR=$WORKDIR/guard "$HERE/guard.sh" || RC=1
+
+step "fullpath.sh"
+AUTHN_NAMESPACE=$NS FP_USER=$FP_USER FP_RESERVED_USER=$FP_RESERVED_USER WORKDIR=$WORKDIR/fullpath "$HERE/fullpath.sh" || RC=1
 
 step "authn warnings and errors"
 kubectl -n "$NS" logs deploy/authn | jq -Rrc 'fromjson? | select(.level=="error" or .level=="warn") | {level, message, error}' 2>/dev/null | sort | uniq -c | head -20

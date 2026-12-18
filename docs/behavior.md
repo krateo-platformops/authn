@@ -477,6 +477,8 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   `/oidc/stepup`, and nothing is minted. Empty: everyone the IdP authenticates is
   admitted and RBAC alone decides. It's defence in depth on top of the IdP's own gate,
   e.g. a per-child Keycloak client admitting `child:<name>:member`.
+  Entries match exactly, as the groups are sent: with Keycloak's group mapper at full path,
+  list `/admins`, not `admins` (see the gotcha "Full-path groups").
 - `spec.stepUp` (optional) — enables `POST /oidc/stepup` (#49): `acrValues` (≥1, the
   `acr` values that prove LoA2; each non-empty and without whitespace), `maxAge` (default 5m, how recent `auth_time` must be), `sendMaxAge` (default `true`; `false` leaves `max_age` out of the step-up request only),
   `ttl` (default 15m, ≥10m, the step-up credential's requested lifetime, never
