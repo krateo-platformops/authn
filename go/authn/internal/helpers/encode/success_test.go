@@ -194,3 +194,34 @@ func TestSuccessBodyStrategy(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{}`, string(body))
 }
+
+// A certificate that has already expired leaves no life for the token: Success
+// answers IssuanceFailed from its own check, and signs nothing (authn#215). A
+// certificate with life left is the control.
+func TestSuccessRefusesACertificateThatHasExpired(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	extras := func(notAfter time.Time) *Extras {
+		return &Extras{
+			UserInfo:      userinfo.NewDefaultUser("alice", "1", []string{"devs"}, userinfo.Extensions{}),
+			JwtDuration:   time.Hour,
+			JwtPrivateKey: key,
+			JwtKeyID:      "test-key",
+			CertNotAfter:  notAfter,
+			Principal:     jwtutil.PrincipalHuman,
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	err = Success(rec, []byte(`{"kind":"Config"}`), extras(time.Now().Add(-time.Minute)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "already expired")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), "IssuanceFailed")
+	assert.NotContains(t, rec.Body.String(), "accessToken")
+
+	rec = httptest.NewRecorder()
+	require.NoError(t, Success(rec, []byte(`{"kind":"Config"}`), extras(time.Now().Add(time.Hour))))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "accessToken")
+}
