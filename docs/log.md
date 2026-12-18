@@ -14,6 +14,22 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-18 (unreleased) — plumbing v1.144.0; no credential for a token with no life left (#215)
+
+plumbing v1.143.0/v1.144.0 tightened `jwtutil`: validation requires `exp` and accepts RS256 only, and `CreateToken`
+refuses a duration that is not positive. Nothing changes on the wire for authn: every token it issues is RS256 and
+carries `exp`, so every token it validates already does. Tests that minted an expired token with `CreateToken(-d)`
+now sign it directly with an `exp` in the past.
+
+The #215 guard: a subject token accepted within the 5 s validation leeway but already past `exp` gives a delegated
+ttl of zero or less. `POST /delegate` now refuses it (401 `SubjectTokenInvalid`, audited as denied
+`subject_token_expired`) before any credential is issued; the subject checks already refused it first, so this holds
+the invariant where the duration is derived. After issuing, a signer that granted a credential no life left (ttl of
+zero or less once clamped to `NotAfter`) is `IssuanceFailed` (500, audited as a failure; the credential was issued
+and its write is recorded) in `delegate.go` and `scoped.go`, and `encode.Success` fails `IssuanceFailed` for an
+expired certificate by its own check, not by `CreateToken`'s error. Nothing calls `CreateToken` with a non-positive
+duration.
+
 ## 2026-12-17 (unreleased) — full-path OIDC groups are covered end to end (#208)
 
 A Keycloak groups mapper with full path on sends `/admins` and `/team/dev`. authn needed no change (the claim is

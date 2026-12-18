@@ -3,6 +3,7 @@ package encode
 import (
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -115,10 +116,16 @@ func successBody(dat []byte, extras *Extras) (_ []byte, err error) {
 				if !extras.Principal.Known() {
 					return nil, fmt.Errorf("the login set no principal kind (got %q)", extras.Principal)
 				}
+				// A certificate that has already expired leaves no life for a
+				// token: refuse here, not by CreateToken's error (authn#215).
+				dur := tokenDuration(extras.JwtDuration, extras.CertNotAfter)
+				if dur <= 0 {
+					return nil, errors.New("the credential has already expired")
+				}
 				out.AccessToken, err = jwtutil.CreateToken(jwtutil.CreateTokenOptions{
 					Username:   nfo.GetUserName(),
 					Groups:     nfo.GetGroups(),
-					Duration:   tokenDuration(extras.JwtDuration, extras.CertNotAfter),
+					Duration:   dur,
 					KeyID:      extras.JwtKeyID,
 					PrivateKey: extras.JwtPrivateKey,
 					Principal:  extras.Principal,

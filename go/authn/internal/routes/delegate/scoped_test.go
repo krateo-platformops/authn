@@ -179,6 +179,19 @@ func TestScopedTokenIsBoundedByItsCredential(t *testing.T) {
 	assert.InDelta(t, (3 * time.Minute).Seconds(), out.ExpiresIn, 2)
 }
 
+// A signer that grants a credential no life left, an already expired one, gets
+// no token for it: IssuanceFailed from the route's own check, recorded as a
+// failure, with the credential's write recorded too (authn#215).
+func TestScopedNoTokenForACredentialWithNoLife(t *testing.T) {
+	k := newKeys(t)
+	rc, _ := apiserver(t, mapping(""))
+	h, _ := k.scopedRoute(t, rc, scopedPolicies, clusterWith("tenant-a"), &fakeGenerator{grant: -time.Minute})
+	rec := exchange(h, "sa", scopedForm("incident-analysis", "tenant-a"))
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "IssuanceFailed")
+	assert.NotContains(t, rec.Body.String(), "access_token")
+}
+
 // Every refusal is 403 with its own cause, mints nothing, and is recorded as a
 // denied record of the caller, for the policy and namespace it asked.
 func TestScopedRefusals(t *testing.T) {

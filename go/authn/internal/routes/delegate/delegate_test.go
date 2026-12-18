@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/plumbing/jwtutil"
@@ -124,10 +125,33 @@ func token(t *testing.T, key *rsa.PrivateKey, kid string, ttl time.Duration, act
 // before 0.39 issued it).
 func tokenAs(t *testing.T, key *rsa.PrivateKey, kid string, ttl time.Duration, act *jwtutil.Actor, p jwtutil.Principal) string {
 	t.Helper()
-	tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
-		Username: "alice", Groups: []string{"devs", userinfo.HumanGroup, "krateo:loa:2"}, Duration: ttl,
-		KeyID: kid, PrivateKey: key, Act: act, Principal: p,
+	return mint(t, "alice", []string{"devs", userinfo.HumanGroup, "krateo:loa:2"}, key, kid, ttl, act, p)
+}
+
+// mint signs an authn token expiring ttl from now. plumbing's CreateToken
+// refuses a duration that isn't positive (v1.143.0), so a token that has
+// already expired, which only a test needs, is signed directly with the same
+// claims and an exp in the past.
+func mint(t *testing.T, user string, groups []string, key *rsa.PrivateKey, kid string, ttl time.Duration, act *jwtutil.Actor, p jwtutil.Principal) string {
+	t.Helper()
+	if ttl > 0 {
+		tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
+			Username: user, Groups: groups, Duration: ttl,
+			KeyID: kid, PrivateKey: key, Act: act, Principal: p,
+		})
+		require.NoError(t, err)
+		return tok
+	}
+	now := time.Now()
+	tk := jwt.NewWithClaims(jwt.SigningMethodRS256, jwtutil.KrateoClaims{
+		UserInfo: jwtutil.UserInfo{Username: user, Groups: groups, Act: act, Principal: p},
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer: "krateo.io", ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+			IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), Subject: user,
+		},
 	})
+	tk.Header["kid"] = kid
+	tok, err := tk.SignedString(key)
 	require.NoError(t, err)
 	return tok
 }

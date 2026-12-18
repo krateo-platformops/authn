@@ -229,6 +229,12 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 	// The token never outlives its credential: the signer may grant less, and
 	// an earlier, longer certificate may be kept (authn#181).
 	ttl = min(ttl, time.Until(issued.NotAfter))
+	if ttl <= 0 {
+		// Issued and recorded, but granted no life: no token for it, and
+		// CreateToken is not asked for a duration it refuses.
+		failed(status.Failed(CauseIssuanceFailed, errors.New("the delegated credential has no life left")), "namespace-scoped delegation failed")
+		return
+	}
 
 	tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
 		Username:   username,

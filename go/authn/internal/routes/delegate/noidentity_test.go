@@ -33,12 +33,7 @@ func TestDelegationLogsNoIdentity(t *testing.T) {
 	k := newKeys(t)
 	subject := func(t *testing.T, ttl time.Duration, act *jwtutil.Actor) string {
 		t.Helper()
-		tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
-			Username: logtest.User, Groups: []string{logtest.Marker + "-group"}, Duration: ttl,
-			KeyID: "current", PrivateKey: k.current, Act: act, Principal: jwtutil.PrincipalHuman,
-		})
-		require.NoError(t, err)
-		return tok
+		return mint(t, logtest.User, []string{logtest.Marker + "-group"}, k.current, "current", ttl, act, jwtutil.PrincipalHuman)
 	}
 	portal := &jwtutil.Actor{Sub: logtest.Marker + "-portal", Principal: jwtutil.PrincipalAgent}
 

@@ -318,6 +318,16 @@ func TestTokenIsClampedToTheCertificate(t *testing.T) {
 	assert.InDelta(t, 300, body.ExpiresIn, 2)
 }
 
+// A credential that is already expired leaves no life for a token: the route
+// refuses it itself, with a 500 and no token (authn#215).
+func TestNoTokenForAnExpiredCertificate(t *testing.T) {
+	r := newRig(t)
+	r.gen.notAfter = time.Now().Add(-time.Minute)
+	rec := r.post(grant(), basicHeader("ci-pipeline", goodSecret))
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "access_token")
+}
+
 // A reserved group can't be declared, so a client's token never carries one.
 func TestReservedGroupsAreRefusedAtLoad(t *testing.T) {
 	for _, g := range []string{"krateo:principal:human", "krateo:loa:2"} {

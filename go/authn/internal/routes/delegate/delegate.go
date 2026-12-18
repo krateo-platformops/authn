@@ -319,6 +319,16 @@ func (r *route) Handler() http.HandlerFunc {
 		// never finds them apart.
 		groups := withoutReserved(subject.Groups)
 		ttl := min(r.opts.TTL, time.Until(exp))
+		// A subject token accepted within the validation leeway can already be
+		// past its exp. Refuse before a credential is issued: a credential
+		// for a token with no life left is a certificate signed for nothing
+		// (authn#215). verifySubject and verifyIdPSubject refuse it first;
+		// this keeps the invariant at the one place a duration is derived.
+		if ttl <= 0 {
+			r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeDenied, auditlog.SubjectTokenExpired, "")
+			fail(subjectInvalid(errors.New("the subject token has expired")), "delegation subject token refused")
+			return
+		}
 		credential, err := r.issueCredential(req, *log, strategy, subject, groups, actor.Name, claim, ttl)
 		if err != nil {
 			if why := kubeconfig.RefusalOf(err); why != "" {
@@ -333,6 +343,14 @@ func (r *route) Handler() http.HandlerFunc {
 		// The token never outlives its credential: the signer may grant less
 		// than was asked.
 		ttl = min(ttl, time.Until(credential.NotAfter))
+		if ttl <= 0 {
+			// The credential was issued, and recorded, but the signer granted
+			// it no life: no token is minted for it, and CreateToken is not
+			// asked for a duration it refuses.
+			r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeFailure, auditlog.NoDelegationDenial, "")
+			fail(status.Failed(CauseIssuanceFailed, errors.New("the delegated credential has no life left")), "delegation failed")
+			return
+		}
 
 		issued, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
 			Username:   subject.Username,
