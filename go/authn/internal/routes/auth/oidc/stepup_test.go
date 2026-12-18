@@ -610,3 +610,65 @@ func TestStepUpTokenIsClampedToTheStepUpCertificate(t *testing.T) {
 		})
 	}
 }
+
+// The step-up token states when the person authenticated at the IdP: the
+// verified ID token's auth_time, in whole seconds, never the request time or the
+// token's iat. A step-up whose ID token has none is refused (403
+// StaleAuthentication) and nothing is minted; the same flow with auth_time
+// present is issued (the control). A login token carries no auth_time. Each
+// case reads the clock inside its own subtest.
+func TestStepUpTokenCarriesTheIDTokensAuthTime(t *testing.T) {
+	claimOf := func(t *testing.T, body []byte, name string) (any, bool) {
+		t.Helper()
+		var out struct {
+			AccessToken string `json:"accessToken"`
+		}
+		require.NoError(t, json.Unmarshal(body, &out))
+		claims := jwt.MapClaims{}
+		_, _, err := jwt.NewParser().ParseUnverified(out.AccessToken, claims)
+		require.NoError(t, err)
+		v, ok := claims[name]
+		return v, ok
+	}
+	for name, tc := range map[string]struct {
+		authTime func(now time.Time) any // nil: the ID token has none
+		code     int
+	}{
+		"auth_time present: issued (control)": {func(n time.Time) any { return float64(n.Add(-time.Minute).Unix()) }, http.StatusOK},
+		"3s ahead of authn's clock: issued":   {func(n time.Time) any { return float64(n.Add(3 * time.Second).Unix()) }, http.StatusOK},
+		"no auth_time: refused":               {nil, http.StatusForbidden},
+		"a minute ahead of authn's clock":     {func(n time.Time) any { return float64(n.Add(time.Minute).Unix()) }, http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			claims := map[string]any{"acr": "gold"}
+			var want float64
+			if tc.authTime != nil {
+				claims["auth_time"] = tc.authTime(now)
+				want = claims["auth_time"].(float64)
+			}
+			gen := &stepUpGenerator{notAfter: time.Now().Add(15 * time.Minute)}
+			rec := stepUpRequest(t, stepUpEnv(t, stepUpGold, claims), gen)
+			require.Equal(t, tc.code, rec.Code, rec.Body.String())
+			if tc.code != http.StatusOK {
+				assert.Equal(t, "StaleAuthentication", causeOf(t, rec))
+				assert.Empty(t, gen.stepUps, "nothing is minted for a refused step-up")
+				assert.NotContains(t, rec.Body.String(), "accessToken")
+				return
+			}
+			got, ok := claimOf(t, rec.Body.Bytes(), "auth_time")
+			require.True(t, ok, "the token has auth_time")
+			assert.Equal(t, want, got, "the ID token's auth_time, as given")
+			iat, _ := claimOf(t, rec.Body.Bytes(), "iat")
+			assert.NotEqual(t, iat, got, "never iat")
+		})
+	}
+
+	t.Run("a login token has no auth_time", func(t *testing.T) {
+		gen := &stepUpGenerator{notAfter: time.Now().Add(time.Hour)}
+		rec := loginRequest(t, oidcEnv(t, "", map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix())}), gen)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		_, ok := claimOf(t, rec.Body.Bytes(), "auth_time")
+		assert.False(t, ok)
+	})
+}

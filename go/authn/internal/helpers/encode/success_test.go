@@ -225,3 +225,57 @@ func TestSuccessRefusesACertificateThatHasExpired(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "accessToken")
 }
+
+// An AuthTime is signed as the token's auth_time claim, exactly as given in
+// whole seconds; the zero time leaves it out. One more than the leeway after
+// the token's issue time is refused by CreateToken, and Success answers that
+// as an explicit IssuanceFailed (500) with a body, never an empty one.
+// Each case reads the clock inside its own subtest.
+func TestSuccessCarriesAuthTime(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	for name, tc := range map[string]struct {
+		at      func(now time.Time) time.Time
+		want    bool // the claim is signed
+		refused bool
+	}{
+		"control: none":             {func(time.Time) time.Time { return time.Time{} }, false, false},
+		"a minute ago":              {func(n time.Time) time.Time { return n.Add(-time.Minute) }, true, false},
+		"3s ahead (skew) is signed": {func(n time.Time) time.Time { return n.Add(3 * time.Second) }, true, false},
+		"a minute ahead is refused": {func(n time.Time) time.Time { return n.Add(time.Minute) }, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			at := tc.at(now)
+			rec := httptest.NewRecorder()
+			err := Success(rec, nil, &Extras{
+				UserInfo:      userinfo.NewDefaultUser("alice", "1", []string{"devs"}, nil),
+				JwtDuration:   time.Minute,
+				JwtPrivateKey: key,
+				JwtKeyID:      "k",
+				Principal:     jwtutil.PrincipalHuman,
+				AuthTime:      at,
+			})
+			if tc.refused {
+				require.Error(t, err)
+				assert.Equal(t, http.StatusInternalServerError, rec.Code)
+				assert.Contains(t, rec.Body.String(), "IssuanceFailed", "an explicit refusal with a cause")
+				assert.NotContains(t, rec.Body.String(), "accessToken")
+				return
+			}
+			require.NoError(t, err)
+			var out struct {
+				AccessToken string `json:"accessToken"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+			claims := jwt.MapClaims{}
+			_, _, err = jwt.NewParser().ParseUnverified(out.AccessToken, claims)
+			require.NoError(t, err)
+			if !tc.want {
+				assert.NotContains(t, claims, "auth_time")
+				return
+			}
+			assert.EqualValues(t, at.Unix(), claims["auth_time"])
+		})
+	}
+}

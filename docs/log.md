@@ -14,6 +14,18 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-18 (unreleased) — the step-up token carries `auth_time`; plumbing v1.145.0
+
+A step-up token now carries the OIDC `auth_time` claim, taken from the verified ID token's `auth_time` (never
+`iat` or the request time), so a consumer can tell how recently the person authenticated at the identity provider.
+Session tokens and every other issuer carry none. A step-up whose ID token has no `auth_time` was already refused
+(`403 StaleAuthentication`); an `auth_time` more than 5 seconds ahead of authn's clock is now refused the same way
+before any credential is issued, because plumbing v1.145.0's `CreateToken` refuses an `auth_time` more than its 5s
+leeway after the token's `iat`; should that refusal ever reach `Success`, it answers `500 IssuanceFailed` with a
+body and the route logs it. Bumps plumbing v1.144.0 to v1.145.0. Tests: the route (present and absent, skew
+accepted and refused, a login token without it), `Success` (signed as given, refused ahead), each with its removal
+control.
+
 ## 2026-12-18 (unreleased) — plumbing v1.144.0; no credential for a token with no life left (#215)
 
 plumbing v1.143.0/v1.144.0 tightened `jwtutil`: validation requires `exp` and accepts RS256 only, and `CreateToken`

@@ -108,6 +108,13 @@ return:
   `encode.Extras.Principal`: `human` for basic, LDAP, OAuth, OIDC and step-up, and the
   mapping's kind for a service. `successBody` refuses to sign without a known one
   (`500 IssuanceFailed`), so a login can't issue a token that omits it.
+  A step-up token also carries the OIDC `auth_time` claim (`encode.Extras.AuthTime`):
+  the verified ID token's `auth_time`, never `iat` or the request time. `checkStepUp`
+  refuses an ID token with none, or more than 5 seconds ahead of authn's clock (the
+  skew plumbing's `CreateToken` allows between `auth_time` and `iat`), as
+  `403 StaleAuthentication` before any credential is issued; should `CreateToken`
+  refuse it anyway, `Success` answers `500 IssuanceFailed` with a body and the route
+  logs "step-up access token creation failure". Login tokens carry none.
 - `/basic/login?d` instead returns the kubeconfig as a file download
   (`Content-Disposition`, `basic/login.go:94-96` → `encode/attach.go`).
 
