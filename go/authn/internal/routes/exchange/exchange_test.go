@@ -353,6 +353,20 @@ func TestStepUpMaxAgeIsPerAudience(t *testing.T) {
 	assert.Equal(t, http.StatusOK, f.exchange(tok, "other").code, "10m audience, the same token")
 }
 
+func TestFutureAuthTimeIsRefused(t *testing.T) {
+	// The check clock runs 2 minutes behind the signer, so the token's
+	// auth_time (1 minute ago on the signer) is 1 minute in its future.
+	f := newFixture(t, func(o *Options) { o.Now = func() time.Time { return time.Now().Add(-2 * time.Minute) } })
+	res := f.exchange(f.fresh(), aud)
+	assert.Equal(t, http.StatusForbidden, res.code)
+	assert.Equal(t, "stepup_missing", res.cause)
+	assert.Equal(t, audit.DenialReasonStepUpRequired, auditlogtest.String(f.rec(), "krateo.audit.denial_reason"))
+
+	// Control: on the signer's own clock the same kind of token is exchanged.
+	ok := newFixture(t, nil)
+	assert.Equal(t, http.StatusOK, ok.exchange(ok.fresh(), aud).code)
+}
+
 func TestRouteNeedsAnAllowList(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	_, err := Route(Options{Config: &Config{}, PrivateKey: key, KeyID: kid})

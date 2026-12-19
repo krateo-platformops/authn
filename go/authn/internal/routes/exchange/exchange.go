@@ -38,6 +38,10 @@ const (
 	StepUpLevel = 2
 
 	maxBody = 4 << 10
+
+	// authTimeLeeway is how far in the future an auth_time may be on this
+	// clock: the same 5s plumbing's CreateToken allows past a token's iat.
+	authTimeLeeway = 5 * time.Second
 )
 
 // The causes of an exchange, the values of details.causes[0].reason
@@ -129,7 +133,7 @@ func refusal(cause status.CauseType, msg string) status.CauseError {
 //  2. token not authn's, unexpired, or without a username: token_invalid (401)
 //  3. body malformed or audience empty: invalid_request (400)
 //  4. the token carries any aud: stepup_missing (403)
-//  5. not a person's step-up token: stepup_missing (403)
+//  5. not a person's step-up token, or its auth_time is in the future: stepup_missing (403)
 //  6. audience reserved or not in the allow-list: audience_not_allowed (403)
 //  7. auth_time older than that audience's stepUpMaxAge: stepup_stale (403)
 //  8. internal failure: exchange_failed (500)
@@ -185,6 +189,12 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 	if !slices.Contains(claims.Groups, userinfo.StepUpGroup(StepUpLevel)) || claims.AuthTime == nil ||
 		claims.Principal != jwtutil.PrincipalHuman || claims.Act != nil {
 		deny(CauseStepUpMissing, "a fresh step-up sign-in is required")
+		return
+	}
+	// An auth_time ahead of this clock is no evidence of a sign-in: refuse it
+	// here rather than let the age check pass it as a negative age.
+	if claims.AuthTime.Time.After(now.Add(authTimeLeeway)) {
+		deny(CauseStepUpMissing, "the step-up sign-in time is in the future")
 		return
 	}
 

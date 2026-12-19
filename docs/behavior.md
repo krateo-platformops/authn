@@ -196,7 +196,7 @@ Order of checks (each refusal is the cause of that name in [api](./api.md#exchan
 3. **The body.** One `audience`, form or JSON, not empty; else `invalid_request`.
 4. **No `aud`.** A token that carries any `aud` is `stepup_missing`: only a person's own session or step-up
    token qualifies, never one already addressed to a hop (break-glass included).
-5. **Step-up.** `krateo:loa:2` in the groups, `principal` `human`, no `act`, an `auth_time`; else `stepup_missing`.
+5. **Step-up.** `krateo:loa:2` in the groups, `principal` `human`, no `act`, an `auth_time` no more than 5s ahead of authn's clock; else `stepup_missing`.
 6. **The audience.** Not in the allow-list, or reserved (`krateo-pam`): `audience_not_allowed`.
 7. **Freshness.** `now - auth_time` greater than THAT audience's `stepUpMaxAge`: `stepup_stale`.
 8. **Signing.** A failure is `exchange_failed` (500), class-logged only. A token that expired in the instant

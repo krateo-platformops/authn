@@ -422,7 +422,7 @@ order, and the first that refuses answers.
 | `token_missing` | 401 | No `Authorization: Bearer` (`WWW-Authenticate: Bearer realm="krateo"`) | Fix the client |
 | `token_invalid` | 401 | Not a valid, unexpired token signed with one of authn's keys, or it names no user | Sign in again |
 | `invalid_request` | 400 | The body is not exactly one `audience`, or it is empty | Fix the client |
-| `stepup_missing` | 403 | The token is not a step-up of the person's own: it carries any `aud` (a break-glass token, a token already exchanged, a delegated one), or no `krateo:loa:2` group, no `auth_time`, not `principal` `human`, or an `act` | Do the in-portal step-up |
+| `stepup_missing` | 403 | The token is not a step-up of the person's own: it carries any `aud` (a break-glass token, a token already exchanged, a delegated one), or no `krateo:loa:2` group, no `auth_time` or one more than 5s in the future, not `principal` `human`, or an `act` | Do the in-portal step-up |
 | `audience_not_allowed` | 403 | The audience is not in the allow-list, or is reserved (`krateo-pam`) | Fix the client; tell an administrator if it should be allowed |
 | `stepup_stale` | 403 | `auth_time` is older than that audience's `stepUpMaxAge` | Do the step-up again |
 | `exchange_failed` | 500 | authn could not sign the token. The answer names nothing | Retry later |
