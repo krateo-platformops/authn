@@ -27,6 +27,7 @@ Every route is registered in `main.go:169-233` and implements `routes.Route`.
 | POST   | `/serviceaccount/login` | Kubernetes intra-service auth: SA token (TokenReview) → kubeconfig (+JWT) | `internal/routes/auth/serviceaccount/login.go` |
 | POST   | `/delegate`     | Agent delegation: a mapped service's SA token plus a person's authn JWT → a short-lived JWT naming the person (`sub`) and the service (`act`) | `internal/routes/delegate/delegate.go` |
 | POST   | `/pam/exchange` | Break-glass exchange (only with `pam.credentialsNamespace`): a fresh step-up token plus one approved Grant → a token for audience `krateo-pam`, after the Grant's certificate is stored in `pam-<grant>` | `internal/routes/pam/pam.go` |
+| POST   | `/exchange` | Audience exchange (only with `audienceExchange.audiences`): a fresh step-up token plus one allowed audience → a short token for that audience, the person's username and groups unchanged | `internal/routes/exchange/exchange.go` |
 | POST   | `/ldap/login`   | LDAP login (JSON body) → kubeconfig (+JWT) | `internal/routes/auth/ldap/login.go` |
 | GET    | `/oauth/login`  | OAuth2 code exchange → kubeconfig (+JWT) | `internal/routes/auth/oauth/login.go` |
 | GET    | `/oidc/login`   | OIDC code exchange → kubeconfig (+JWT) | `internal/routes/auth/oidc/login.go` |
@@ -179,6 +180,52 @@ and `expires`.
 RBAC (chart, only with `pam.credentialsNamespace`): a ClusterRole `get` on `grants.breakglass.krateo.io`
 (cluster-scoped objects), and a Role in the credentials namespace only: `get` and `create` on Secrets. Nothing
 else: authn never updates or deletes a break-glass Secret.
+
+### The audience exchange (`/exchange`)
+
+Served only when `--audience-exchange-file` (`AUTHN_AUDIENCE_EXCHANGE_FILE`, rendered by the chart from
+`audienceExchange.audiences`) names at least one audience, on the public listener, for the person's own step-up
+token (`internal/routes/exchange`). It reads and writes nothing in the cluster. It exists so a hop that must know
+"this person authenticated again a moment ago" can be handed a token addressed to it alone.
+
+Order of checks (each refusal is the cause of that name in [api](./api.md#exchange-failures)):
+
+1. **The bearer.** Missing: `token_missing`.
+2. **The token.** Verified against authn's current and previous keys, `exp` required, a `username` present;
+   else `token_invalid`. From here the requester is verified and every outcome is audited.
+3. **The body.** One `audience`, form or JSON, not empty; else `invalid_request`.
+4. **No `aud`.** A token that carries any `aud` is `stepup_missing`: only a person's own session or step-up
+   token qualifies, never one already addressed to a hop (break-glass included).
+5. **Step-up.** `krateo:loa:2` in the groups, `principal` `human`, no `act`, an `auth_time`; else `stepup_missing`.
+6. **The audience.** Not in the allow-list, or reserved (`krateo-pam`): `audience_not_allowed`.
+7. **Freshness.** `now - auth_time` greater than THAT audience's `stepUpMaxAge`: `stepup_stale`.
+8. **Signing.** A failure is `exchange_failed` (500), class-logged only. A token that expired in the instant
+   between check 2 and signing is `token_invalid`.
+
+The audience (6) is checked after 4 and 5, so only a person holding a step-up token can tell allowed from
+disallowed audiences, and before 7, because the maximum age is the entry's own. A request for a reserved audience
+is refused here whether or not the file could ever hold it (startup refuses a file that does).
+
+The token: RS256 with authn's current key, `iss` `krateo.io`, `aud` exactly `[<audience>]`, `sub` and `username` the
+input's `username` byte for byte, `groups` the input's, unchanged and in order (authn adds nothing, so there is no
+`system:authenticated`), `principal` `human`, `auth_time` the input's, `exp = now + min(ttl, input exp - now)`.
+Never `act` and never `pam_grant`. The consumer reads `principal` = `human` as the signal; the
+`krateo:principal:human` group is only one of the groups.
+
+**The two windows.** The consumer applies its own maximum age to `auth_time`, so the smaller limit wins, and raising
+`stepUpMaxAge` here does not lengthen the consumer's access. The window is measured from `auth_time`, not from
+`iat`: a token issued 4 minutes after the step-up is usable for about 1 minute at a 5-minute consumer, whatever its
+`exp`. The own-session check compares usernames, not people.
+
+Startup refuses the allow-list when an audience is empty, repeated, has whitespace, is reserved (`krateo-pam`, one
+list in `exchange.ReservedAudiences`), or when a `ttl` or `stepUpMaxAge` is not positive and at most 15m (defaults
+5m).
+
+Logging: a refusal is a `warn` with the fixed text, `code` and `cause`; a success is `info` "audience token issued"
+with `outcome`, the configured `audience` and `expires`. Never a username, a group, a token or the body. The audit
+record (`krateo.action` `token.exchange`, an exchange of a person's own fresh credential for a short token bound to
+ONE configured audience: no delegation, no mapping object) has `url.path` `/exchange` as its target and no
+`object_ref` key, and `krateo.audit.token.audience` on an issued record and on an `audience_not_allowed` denial.
 
 ### Log level of a failed login
 

@@ -14,6 +14,21 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-19 (unreleased) — the audience exchange, `POST /exchange` (authn#228)
+
+A person's fresh step-up token is exchanged for a short token addressed to ONE configured audience: the same
+username (byte for byte) and the same groups (unchanged, same order), `principal` `human`, the input's `auth_time`,
+`aud` exactly the audience, never `act` and never `pam_grant`. Served only with `audienceExchange.audiences`; each
+entry sets its `ttl` and `stepUpMaxAge` (default 5m, at most 15m). The input must carry no `aud` at all, so a
+break-glass or already-exchanged token cannot be exchanged. `krateo-pam` is reserved: refused at startup in the
+allow-list and per request (`audience_not_allowed`). Causes: `token_missing`, `token_invalid`, `invalid_request`,
+`stepup_missing`, `audience_not_allowed`, `stepup_stale`, `exchange_failed`. Audit: one `token.exchange` record per
+exchange of a verified requester, target `url.path`, no object. Added: values `audienceExchange.audiences`, env
+`AUTHN_AUDIENCE_EXCHANGE_FILE`, flag `--audience-exchange-file`. Choices a reviewer should check: the audience is
+checked after the step-up checks and before freshness (the age is the entry's own); the consumer's own maximum age
+applies to `auth_time`, so a token issued 4 minutes after the step-up is usable about 1 minute at a 5-minute
+consumer.
+
 ## 2026-12-19 (unreleased) — the break-glass exchange, `POST /pam/exchange`
 
 authn serves the issuing side of break-glass (privileged access): a person holding a fresh step-up token
