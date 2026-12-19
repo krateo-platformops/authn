@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -268,6 +270,18 @@ func TestExchangeIssues(t *testing.T) {
 	assert.Equal(t, requester, auditlogtest.String(rec, "user.name"))
 	assert.Equal(t, grantName, auditlogtest.String(rec, "krateo.audit.object_ref.name"))
 	assert.Equal(t, grantUID, auditlogtest.String(rec, "krateo.audit.object_ref.uid"))
+	// The approver is the Grant's status.approvedBy.
+	assert.Equal(t, approver, auditlogtest.String(rec, audit.KeyApproverUserName))
+}
+
+// attrKeys is the record's attribute keys.
+func attrKeys(r sdklog.Record) []string {
+	var ks []string
+	for _, kv := range audittest.Attributes(r) {
+		ks = append(ks, string(kv.Key))
+	}
+	sort.Strings(ks)
+	return ks
 }
 
 // Every refusal cause, as the machine-readable enum, each with its positive
@@ -304,43 +318,43 @@ func TestRefusalCauses(t *testing.T) {
 			grant: func() *unstructured.Unstructured {
 				return grantObj(func(o map[string]any) { o["metadata"].(map[string]any)["name"] = "other" })
 			},
-			want: "grant_not_found", code: 404, denial: audit.DenialReasonInvalidRequest},
+			want: "grant_not_found", code: 404, denial: audit.DenialReasonGrantNotFound},
 		{name: "grant_not_active: Requested",
 			grant: func() *unstructured.Unstructured { return grantObj(setStatus("phase", "Requested")) },
-			want:  "grant_not_active", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want:  "grant_not_active", code: 403, denial: audit.DenialReasonGrantNotActive},
 		{name: "grant_not_active: Denied",
 			grant: func() *unstructured.Unstructured { return grantObj(setStatus("phase", "Denied")) },
-			want:  "grant_not_active", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want:  "grant_not_active", code: 403, denial: audit.DenialReasonGrantNotActive},
 		{name: "grant_expired: expiresAt in the past",
 			grant: func() *unstructured.Unstructured {
 				return grantObj(setStatus("expiresAt", time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)))
 			},
-			want: "grant_expired", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want: "grant_expired", code: 403, denial: audit.DenialReasonGrantExpired},
 		{name: "grant_expired: phase Expired",
 			grant: func() *unstructured.Unstructured { return grantObj(setStatus("phase", PhaseExpired)) },
-			want:  "grant_expired", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want:  "grant_expired", code: 403, denial: audit.DenialReasonGrantExpired},
 		{name: "grant_expired: too little time left for a certificate",
 			grant: func() *unstructured.Unstructured {
 				return grantObj(setStatus("expiresAt", time.Now().Add(5*time.Minute).UTC().Format(time.RFC3339)))
 			},
-			want: "grant_expired", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want: "grant_expired", code: 403, denial: audit.DenialReasonGrantExpired},
 		{name: "grant_revoked: revokedBy set on an Active grant (controller paused)",
 			grant: func() *unstructured.Unstructured { return grantObj(setStatus("revokedBy", "admin-2")) },
-			want:  "grant_revoked", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want:  "grant_revoked", code: 403, denial: audit.DenialReasonGrantRevoked},
 		{name: "grant_revoked: phase Revoked",
 			grant: func() *unstructured.Unstructured { return grantObj(setStatus("phase", PhaseRevoked)) },
-			want:  "grant_revoked", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want:  "grant_revoked", code: 403, denial: audit.DenialReasonGrantRevoked},
 		{name: "requester_mismatch",
 			grant: func() *unstructured.Unstructured {
 				return grantObj(func(o map[string]any) { o["spec"].(map[string]any)["requester"] = "someone-who-asked" })
 			},
-			want: "requester_mismatch", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want: "requester_mismatch", code: 403, denial: audit.DenialReasonRequesterMismatch},
 		{name: "grant_not_approved: approvedBy empty",
 			grant: func() *unstructured.Unstructured { return grantObj(setStatus("approvedBy", "")) },
-			want:  "grant_not_approved", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want:  "grant_not_approved", code: 403, denial: audit.DenialReasonGrantNotApproved},
 		{name: "grant_not_approved: self-approved",
 			grant: func() *unstructured.Unstructured { return grantObj(setStatus("approvedBy", requester)) },
-			want:  "grant_not_approved", code: 403, denial: audit.DenialReasonInvalidRequest},
+			want:  "grant_not_approved", code: 403, denial: audit.DenialReasonGrantNotApproved},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -369,6 +383,13 @@ func TestRefusalCauses(t *testing.T) {
 			assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(rec, "krateo.audit.outcome"))
 			assert.Equal(t, tc.denial, auditlogtest.String(rec, audit.KeyDenialReason))
 			assert.Contains(t, rec.Body().AsString(), tc.want)
+			assert.NotEqual(t, audit.DenialReasonInvalidRequest, auditlogtest.String(rec, audit.KeyDenialReason), "no cause falls back to invalid_request")
+			// The approver: only a self-approval's, on grant_not_approved.
+			if tc.name == "grant_not_approved: self-approved" {
+				assert.Equal(t, requester, auditlogtest.String(rec, audit.KeyApproverUserName))
+			} else {
+				assert.NotContains(t, attrKeys(rec), audit.KeyApproverUserName)
+			}
 
 			// The control: the same setup minus the defect passes.
 			ctl := newFixture(t, grantObj(nil))
@@ -431,7 +452,8 @@ func TestSecretOfAnotherGrantUIDIsRefused(t *testing.T) {
 	assert.Equal(t, "existing-cert", string(sec.Data[corev1.TLSCertKey]))
 	rec := auditlogtest.OnlyAction(t, f.audits, auditlog.ActionPAMExchange)
 	assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(rec, "krateo.audit.outcome"))
-	assert.Contains(t, rec.Body().AsString(), "credential_grant_mismatch")
+	assert.Equal(t, audit.DenialReasonCredentialGrantMismatch, auditlogtest.String(rec, audit.KeyDenialReason))
+	assert.NotContains(t, attrKeys(rec), audit.KeyApproverUserName)
 
 	ctl := newFixture(t, grantObj(nil), secretFor(grantUID))
 	ok := ctl.exchange(ctl.fresh(), grantName)
@@ -548,7 +570,31 @@ func TestACertificateOutlivingTheGrantIsNotStored(t *testing.T) {
 	assert.Empty(t, secrets.Items)
 	rec := auditlogtest.OnlyAction(t, f.audits, auditlog.ActionPAMExchange)
 	assert.Equal(t, audit.OutcomeFailure, auditlogtest.String(rec, "krateo.audit.outcome"))
+	assert.NotContains(t, attrKeys(rec), audit.KeyApproverUserName)
 	res.assertClean(t)
+}
+
+// A verified requester's malformed request names no Grant: it is recorded
+// denied, invalid_request, aimed at the endpoint's path, with no object_ref
+// and no k8s.* key, and no approver.
+func TestMalformedBodyIsRecorded(t *testing.T) {
+	f := newFixture(t, grantObj(nil))
+	res := f.exchange(f.fresh(), "Not_A_Name!")
+	assert.Equal(t, 400, res.code, res.body)
+	assert.Equal(t, "invalid_request", res.cause)
+	rec := auditlogtest.OnlyAction(t, f.audits, auditlog.ActionPAMExchange)
+	assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(rec, "krateo.audit.outcome"))
+	assert.Equal(t, audit.DenialReasonInvalidRequest, auditlogtest.String(rec, audit.KeyDenialReason))
+	assert.Equal(t, requester, auditlogtest.String(rec, "user.name"))
+	assert.Equal(t, Path, auditlogtest.String(rec, "url.path"))
+	for _, k := range attrKeys(rec) {
+		assert.False(t, strings.HasPrefix(k, "krateo.audit.object_ref.") || strings.HasPrefix(k, "k8s."), "unexpected key %s", k)
+	}
+	assert.NotContains(t, attrKeys(rec), audit.KeyApproverUserName)
+	// No token, no record: only a verified requester is recorded.
+	g := newFixture(t, grantObj(nil))
+	g.exchange("", "Not_A_Name!")
+	assert.Empty(t, g.audits.Records())
 }
 
 // An apiserver failure reading the Grant is a logged 500, never a bare one,
@@ -563,6 +609,9 @@ func TestGrantReadFailureIsRefusedNotPassed(t *testing.T) {
 	assert.Equal(t, "exchange_failed", res.cause)
 	assert.Empty(t, *f.csrs)
 	res.assertClean(t)
+	rec := auditlogtest.OnlyAction(t, f.audits, auditlog.ActionPAMExchange)
+	assert.Equal(t, audit.OutcomeFailure, auditlogtest.String(rec, "krateo.audit.outcome"))
+	assert.NotContains(t, attrKeys(rec), audit.KeyApproverUserName)
 }
 
 // The configuration's prefixes can't leave the reserved one.
