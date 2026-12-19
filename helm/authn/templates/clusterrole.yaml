@@ -81,6 +81,17 @@ rules:
   verbs:
   - get
 {{- end }}
+{{- if (.Values.pam).credentialsNamespace }}
+# The break-glass exchange (pam.credentialsNamespace) re-reads the Grant live on every exchange. Grants are
+# cluster-scoped, so this one read is cluster-wide; it is `get` only, on that one resource. authn's Secret rights
+# for the exchange are a Role in the credentials namespace alone (pam.yaml).
+- apiGroups:
+  - breakglass.krateo.io
+  resources:
+  - grants
+  verbs:
+  - get
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

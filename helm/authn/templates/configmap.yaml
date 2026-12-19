@@ -59,6 +59,29 @@ data:
   {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
   AUTHN_DELEGATION_POLICIES_FILE: /etc/authn/delegation/policies.json
   {{- end }}
+  # The break-glass exchange of POST /pam/exchange: see values.yaml, pam.
+  {{- range $k := list "AUTHN_PAM_CREDENTIALS_NAMESPACE" "AUTHN_PAM_CERT_SUBJECT_PREFIX" "AUTHN_PAM_CERT_GROUP_PREFIX" "AUTHN_PAM_STEPUP_MAX_AGE" "AUTHN_PAM_TOKEN_TTL" }}
+  {{- if hasKey ($.Values.env | default dict) $k }}
+  {{- fail (printf "env.%s is set: set pam.* instead, which renders it (a ConfigMap can't hold the key twice)" $k) }}
+  {{- end }}
+  {{- end }}
+  {{- with .Values.pam }}
+  {{- if .credentialsNamespace }}
+  AUTHN_PAM_CREDENTIALS_NAMESPACE: {{ .credentialsNamespace | quote }}
+  {{- with .certSubjectPrefix }}
+  AUTHN_PAM_CERT_SUBJECT_PREFIX: {{ . | quote }}
+  {{- end }}
+  {{- with .certGroupPrefix }}
+  AUTHN_PAM_CERT_GROUP_PREFIX: {{ . | quote }}
+  {{- end }}
+  {{- with .stepUpMaxAge }}
+  AUTHN_PAM_STEPUP_MAX_AGE: {{ . | quote }}
+  {{- end }}
+  {{- with .tokenTTL }}
+  AUTHN_PAM_TOKEN_TTL: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}

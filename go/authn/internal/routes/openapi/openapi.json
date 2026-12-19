@@ -657,6 +657,138 @@
         ]
       }
     },
+    "/pam/exchange": {
+      "post": {
+        "summary": "Exchange a fresh step-up token for one approved break-glass Grant's credential",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "A short-lived token for audience krateo-pam: sub krateo:pam:user:<username>, pam_grant, no groups. The Grant's certificate is stored in the Secret pam-<grant>; it is never returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "issued_token_type": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "const": "Bearer"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: the body is not exactly one grant name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "token_missing or token_invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A refusal, by details.causes[0].reason: stepup_missing, stepup_stale, grant_not_active, grant_expired, grant_revoked, requester_mismatch, grant_not_approved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "grant_not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "credential_grant_mismatch: a Secret of another Grant of this name exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "exchange_failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "description": "Served only when pam.credentialsNamespace is set. The Authorization bearer is the person's own step-up token (group krateo:loa:2 and an auth_time within pam.stepUpMaxAge).",
+        "operationId": "pamExchange",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "grant"
+                ],
+                "properties": {
+                  "grant": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "grant"
+                ],
+                "properties": {
+                  "grant": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/token": {
       "post": {
         "summary": "OAuth 2.0 token endpoint: client credentials grant (RFC 6749 section 4.4)",

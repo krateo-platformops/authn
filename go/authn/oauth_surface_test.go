@@ -59,6 +59,8 @@ func oauthOptions(t *testing.T, clients bool) routeOptions {
 		JwtDuration: time.Hour, ServiceAccountAudience: "authn", SelfUsername: "authn",
 		SnowplowURL: "http://127.0.0.1:1", Healthy: &healthy, Version: "test", ServiceName: "authn",
 		PublicURL: surfaceBase,
+		// The break-glass exchange is part of the described surface.
+		PAM: &PAMConfig{CredentialsNamespace: "krateo-pam-credentials", Grants: noGrants{}, Store: noStore{}, Issuer: noIssuer{}},
 	}
 	if clients {
 		o.OAuthClients = []token.Client{{ClientID: "ci", Username: "ci", Groups: []string{"ci"}, Principal: "service",

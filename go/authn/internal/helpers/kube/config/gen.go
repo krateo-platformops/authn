@@ -102,3 +102,26 @@ func generateClientCertAndKey(client kubernetes.Interface, l zerolog.Logger, o g
 	}))
 	return crtStr, keyStr, leaf, nil
 }
+
+// ClientCertificate mints a client certificate through the Kubernetes CSR API
+// for username and groups, valid for duration, and returns it with its key
+// both PEM-encoded, and the parsed leaf, whose NotAfter is the granted expiry
+// (the signer may grant less). It stores nothing: the caller decides where the
+// credential goes. Neither the key nor the certificate is logged.
+func ClientCertificate(client kubernetes.Interface, l zerolog.Logger, userID, username string, groups []string, duration time.Duration) (certPEM, keyPEM []byte, leaf *x509.Certificate, err error) {
+	crtB64, keyB64, leaf, err := generateClientCertAndKey(client, l, generateClientCertAndKeyOpts{
+		duration: duration, userID: userID, username: username, groups: groups,
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// generateClientCertAndKey returns both base64-encoded, as a kubeconfig
+	// holds them; a kubernetes.io/tls Secret holds the PEM itself.
+	if certPEM, err = base64.StdEncoding.DecodeString(crtB64); err != nil {
+		return nil, nil, nil, fmt.Errorf("decoding the issued certificate: %w", err)
+	}
+	if keyPEM, err = base64.StdEncoding.DecodeString(keyB64); err != nil {
+		return nil, nil, nil, fmt.Errorf("decoding the issued key: %w", err)
+	}
+	return certPEM, keyPEM, leaf, nil
+}
