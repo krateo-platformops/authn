@@ -402,6 +402,45 @@
         }
       }
     },
+    "pam": {
+      "type": "object",
+      "title": "Break-glass exchange",
+      "additionalProperties": false,
+      "description": "POST /pam/exchange: a person's fresh step-up token for one approved Grant's credential (a client certificate in the Secret pam-<grant>) and a short token for audience krateo-pam. Off unless credentialsNamespace is set. With it authn gets get on grants.breakglass.krateo.io (cluster-scoped) and get/create on Secrets in that namespace only; the namespace must exist.",
+      "properties": {
+        "credentialsNamespace": {
+          "type": "string",
+          "title": "Credentials namespace",
+          "description": "The namespace of the credential Secrets pam-<grant>. A DNS-1123 label; empty turns the exchange off.",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        },
+        "certSubjectPrefix": {
+          "type": "string",
+          "title": "Certificate subject prefix",
+          "description": "The certificate's CN is this prefix followed by the username. Must start with the reserved krateo:pam:.",
+          "pattern": "^krateo:pam:.*$"
+        },
+        "certGroupPrefix": {
+          "type": "string",
+          "title": "Certificate group prefix",
+          "description": "The certificate's O is exactly this prefix followed by the Grant's name. Must start with the reserved krateo:pam:.",
+          "pattern": "^krateo:pam:.*$"
+        },
+        "stepUpMaxAge": {
+          "type": "string",
+          "title": "Step-up max age",
+          "description": "How old the step-up's auth_time may be at the exchange: a positive Go duration.",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))*$"
+        },
+        "tokenTTL": {
+          "type": "string",
+          "title": "Token TTL",
+          "description": "The longest life of the exchange's token; never past the Grant. A positive Go duration.",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))*$"
+        }
+      }
+    },
     "delegation": {
       "type": "object",
       "title": "Namespace-scoped delegation",

@@ -24,10 +24,12 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/health"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/authn/internal/routes/openapi"
+	"github.com/krateo-platformops/authn/internal/routes/pam"
 	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/krateo-platformops/authn/internal/routes/usernames"
 	xcontext "github.com/krateo-platformops/plumbing/context"
 	"github.com/krateo-platformops/plumbing/jwtutil"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -69,6 +71,25 @@ type routeOptions struct {
 	// PublicURL is where authn is served: the base of the discovery
 	// document's endpoints. Required with OAuthClients.
 	PublicURL string
+	// PAM configures POST /pam/exchange, the break-glass exchange. Nil (the
+	// default) serves no such route.
+	PAM *PAMConfig
+}
+
+// PAMConfig is what POST /pam/exchange needs from main: where the credentials
+// live and the exchange's parameters. Grants, Store and Issuer are for tests;
+// nil builds them from RestConfig.
+type PAMConfig struct {
+	CredentialsNamespace string
+	CertSubjectPrefix    string
+	CertGroupPrefix      string
+	StepUpMaxAge         time.Duration
+	TokenTTL             time.Duration
+
+	Grants pam.Grants
+	Store  pam.Store
+	Issuer pam.Issuer
+	Now    func() time.Time
 }
 
 // buildRoutes returns every route authn serves. It is the whole HTTP surface:
@@ -164,6 +185,16 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtKeyID:            o.KeyID,
 	}))
 
+	// The break-glass exchange: a fresh step-up token for one approved Grant's
+	// credential. Served only when a credentials namespace is configured.
+	if o.PAM != nil && o.PAM.CredentialsNamespace != "" {
+		r, err := pamRoute(o)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+
 	all = append(all, token.Route(token.Options{
 		RestConfig:  o.RestConfig,
 		Clients:     o.OAuthClients,
@@ -178,6 +209,41 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 	all = append(all, openapi.Route())
 
 	return all, nil
+}
+
+// pamRoute builds POST /pam/exchange from the configuration, on the real
+// apiserver unless the configuration hands in its own readers.
+func pamRoute(o routeOptions) (routes.Route, error) {
+	c := o.PAM
+	opts := pam.Options{
+		Grants: c.Grants, Store: c.Store, Issuer: c.Issuer,
+		PrivateKey: o.PrivateKey, KeyID: o.KeyID, PreviousKeys: o.PreviousKeys,
+		CertSubjectPrefix: c.CertSubjectPrefix, CertGroupPrefix: c.CertGroupPrefix,
+		StepUpMaxAge: c.StepUpMaxAge, TokenTTL: c.TokenTTL,
+		Audit: o.Audit, Now: c.Now,
+	}
+	if opts.Grants == nil {
+		g, err := pam.NewClusterGrants(o.RestConfig)
+		if err != nil {
+			return nil, fmt.Errorf("building the Grant reader: %w", err)
+		}
+		opts.Grants = g
+	}
+	if opts.Store == nil {
+		s, err := pam.NewClusterStore(o.RestConfig, c.CredentialsNamespace)
+		if err != nil {
+			return nil, fmt.Errorf("building the credential store: %w", err)
+		}
+		opts.Store = s
+	}
+	if opts.Issuer == nil {
+		cs, err := kubernetes.NewForConfig(o.RestConfig)
+		if err != nil {
+			return nil, fmt.Errorf("building the certificate issuer: %w", err)
+		}
+		opts.Issuer = pam.CSRIssuer{Client: cs}
+	}
+	return pam.Route(opts)
 }
 
 // discoveryOptions is what the discovery document says, from the routes

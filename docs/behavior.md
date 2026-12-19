@@ -26,6 +26,7 @@ Every route is registered in `main.go:169-233` and implements `routes.Route`.
 | GET    | `/basic/login`  | HTTP Basic login → kubeconfig (+JWT) | `internal/routes/auth/basic/login.go` |
 | POST   | `/serviceaccount/login` | Kubernetes intra-service auth: SA token (TokenReview) → kubeconfig (+JWT) | `internal/routes/auth/serviceaccount/login.go` |
 | POST   | `/delegate`     | Agent delegation: a mapped service's SA token plus a person's authn JWT → a short-lived JWT naming the person (`sub`) and the service (`act`) | `internal/routes/delegate/delegate.go` |
+| POST   | `/pam/exchange` | Break-glass exchange (only with `pam.credentialsNamespace`): a fresh step-up token plus one approved Grant → a token for audience `krateo-pam`, after the Grant's certificate is stored in `pam-<grant>` | `internal/routes/pam/pam.go` |
 | POST   | `/ldap/login`   | LDAP login (JSON body) → kubeconfig (+JWT) | `internal/routes/auth/ldap/login.go` |
 | GET    | `/oauth/login`  | OAuth2 code exchange → kubeconfig (+JWT) | `internal/routes/auth/oauth/login.go` |
 | GET    | `/oidc/login`   | OIDC code exchange → kubeconfig (+JWT) | `internal/routes/auth/oidc/login.go` |
@@ -117,6 +118,67 @@ return:
   logs "step-up access token creation failure". Login tokens carry none.
 - `/basic/login?d` instead returns the kubeconfig as a file download
   (`Content-Disposition`, `basic/login.go:94-96` → `encode/attach.go`).
+
+### The break-glass exchange (`/pam/exchange`)
+
+Served only when `--pam-credentials-namespace` (`AUTHN_PAM_CREDENTIALS_NAMESPACE`) is set, on the public
+listener, for the person's own step-up token (`internal/routes/pam`). It is the issuing side of a pairing
+with the hop that uses the credential; the hop does not trust authn's word, it re-reads the Grant itself.
+
+Order of checks (each refusal is the cause of that name in [api](./api.md#pamexchange-failures)):
+
+1. **The token.** `Authorization: Bearer`, verified against authn's current and previous keys (`token_missing`,
+   `token_invalid`). The person is its `username`.
+2. **Step-up and freshness.** The token must carry `krateo:loa:2`, the `principal` `human`, no `act` and an
+   `auth_time`; else `stepup_missing` (a token issued before `auth_time` existed has none, and neither does a
+   session token or a break-glass token, which has no groups). `now - auth_time > pam.stepUpMaxAge` (5m) is
+   `stepup_stale`. `auth_time` is the ID token's, set by the step-up route, never `iat`.
+3. **The Grant, read live**: a `get` on `grants.breakglass.krateo.io`, no informer, no cache. Not found is
+   `grant_not_found`. Then, from that one read, in this order: `spec.requester` must equal the token's person
+   (`requester_mismatch`); `status.revokedBy` empty and the phase not `Revoked` (`grant_revoked`); the phase not
+   `Expired` and `now < status.expiresAt` (`grant_expired`); the phase `Active`, not being deleted, with a valid
+   `expiresAt` (`grant_not_active`); `status.approvedBy` non-empty and not the requester
+   (`grant_not_approved`, the four-eyes rule: the admission policy that stamps `approvedBy` is not trusted
+   alone). No field is trusted by itself: a revoked Grant whose controller has not yet moved its phase is refused
+   by `revokedBy`. A Grant with under 10m30s left is `grant_expired`, because the CSR API issues no certificate
+   under 10 minutes and authn takes 30 seconds off the requested life for the signing.
+4. **The token is signed** (before anything is stored, so a signing failure leaves nothing to clean up). Claims:
+   `iss` `krateo.io`, `sub` = `username` = `krateo:pam:user:<username>` (the reserved prefix, fixed in code),
+   `aud` `["krateo-pam"]`, `pam_grant` = the Grant's name, `principal` `human`, a random `jti`, `iat`/`nbf`/`exp`
+   with `exp = now + min(pam.tokenTTL, expiresAt - now)`; **no `groups` claim and no `act`**, so a consumer that
+   ignored the audience would still see a reserved principal with no groups. plumbing's `CreateToken` can neither
+   omit groups nor carry `pam_grant`, so the exchange signs these claims itself (RS256, `kid`), like
+   `CreateToken`; it verifies with `ValidateWithKeySource` like any authn token.
+5. **The credential Secret** `pam-<grant>` in `pam.credentialsNamespace`, type `kubernetes.io/tls`, annotated
+   `breakglass.krateo.io/grant-uid` (the live Grant's UID) and `breakglass.krateo.io/requester`. It is **created and
+   never updated**. authn reads the Secret's annotations first, as metadata only (the data is never read): if it
+   exists it is reused only when `grant-uid` equals the live Grant's UID, else `credential_grant_mismatch` (a Grant
+   re-created over a surviving Secret; the break-glass controller cleans up, authn never deletes). If it does
+   not exist, authn issues the certificate through the CSR API (CN `<certSubjectPrefix><username>`, O exactly
+   `<certGroupPrefix><grant>`; requested life = time to `expiresAt` minus 30s, so notAfter stays at or before it; one
+   that would outlive the Grant is refused `exchange_failed` and not stored) and creates the Secret. A create
+   that loses a race (`AlreadyExists`) reads the winner and decides the same way. A repeat exchange therefore spends
+   no certificate and mints only a fresh token.
+
+`pam.certSubjectPrefix` and `pam.certGroupPrefix` must start with the reserved `krateo:pam:`, or authn does not
+start. That prefix is reserved on every other path (logins, mappings, clients, delegation policies).
+
+Audit: one `authn.pam.exchange` record per exchange of a verified requester (`verb` create, object the
+Grant, `subresource` credential, `krateo.audit.object_ref.uid` the Grant's UID), outcome success, denied or
+failure. audit v0.18.0 declares no denial reason for a Grant's causes, so a refusal's `denial_reason` is the nearest
+declared one (`step_up_required` for `stepup_missing`, `stale_authentication` for `stepup_stale`, `invalid_request`
+for the rest) and the exact cause is the record's body (`break-glass exchange refused: <cause>`); the approver is
+not recorded either, for want of a field. Both wait on audit's release. A request that fails before the token
+verifies has no requester and no record.
+
+Log line (zerolog, joined to the audit record by `session.id`): a refusal is `warn` ("break-glass exchange
+refused"), authn's own failure `error`, each with `error` (a fixed text), `code` and `cause`, never an identity,
+a Grant name, a token or a credential; a success is `info` "break-glass token issued" with `outcome`, `reused`
+and `expires`.
+
+RBAC (chart, only with `pam.credentialsNamespace`): a ClusterRole `get` on `grants.breakglass.krateo.io`
+(cluster-scoped objects), and a Role in the credentials namespace only: `get` and `create` on Secrets. Nothing
+else: authn never updates or deletes a break-glass Secret.
 
 ### Log level of a failed login
 

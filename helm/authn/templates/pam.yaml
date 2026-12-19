@@ -1,0 +1,38 @@
+{{- /*
+The break-glass exchange (pam.credentialsNamespace; see values.yaml). Rendered only when it is set: authn's rights in
+the namespace that holds the Grants' credential Secrets (pam-<grant>), and nothing else here. `get` reads a
+Secret's annotations (authn never reads its data), `create` stores a new one. No update, patch or delete: a
+Secret is created once per Grant and never changed, and the break-glass controller deletes it. The namespace is not
+created here (the break-glass chart owns it): it must exist when this chart is installed. The `get` on Grants is
+cluster-scoped and lives in clusterrole.yaml.
+*/}}
+{{- $ns := (.Values.pam).credentialsNamespace }}
+{{- if $ns }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "authn.fullname" . }}-pam-exchange
+  namespace: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "authn.fullname" . }}-pam-exchange
+  namespace: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "authn.fullname" . }}-pam-exchange
+subjects:
+- kind: ServiceAccount
+  name: {{ include "authn.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}
+{{- end }}

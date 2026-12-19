@@ -14,6 +14,24 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-19 (unreleased) — the break-glass exchange, `POST /pam/exchange`
+
+authn serves the issuing side of break-glass (privileged access): a person holding a fresh step-up token
+(`krateo:loa:2`, `auth_time` within `pam.stepUpMaxAge`) exchanges it for one approved Grant's credential. authn
+re-checks the Grant from a live read, whatever its phase says (requester, revoked, expired, active, approved by
+someone other than the requester), makes sure the Secret `pam-<grant>` holds a certificate for the Grant, and
+answers a short token for audience `krateo-pam` (`sub` `krateo:pam:user:<username>`, `pam_grant`, no groups). Each
+refusal is a distinct lowercase cause (`grant_not_found`, `grant_not_active`, `grant_expired`, `grant_revoked`,
+`requester_mismatch`, `grant_not_approved`, `stepup_missing`, `stepup_stale`, `credential_grant_mismatch`) with a
+log line and an audit record, never a bare 500. The Secret is created and never updated: a repeat exchange reuses
+it only when its `grant-uid` annotation is the live Grant's UID. Off unless `pam.credentialsNamespace` is set; the
+chart then grants `get` on Grants and `get`/`create` on Secrets in that namespace only. Added: values
+`pam.credentialsNamespace`, `pam.certSubjectPrefix`, `pam.certGroupPrefix`, `pam.stepUpMaxAge`, `pam.tokenTTL`.
+Choices a reviewer should check: the Secret's annotations are read before the create, so a
+repeat exchange issues no certificate; the certificate is requested 30s short of the Grant's expiry and a Grant with
+under 10m30s left is `grant_expired`; no `delete` verb is granted, since nothing is deleted; audit has no denial
+reason or approver field for these causes yet (see [behavior](./behavior.md#the-break-glass-exchange-pamexchange)).
+
 ## 2026-12-18 (unreleased) — the step-up token carries `auth_time`; plumbing v1.145.0
 
 A step-up token now carries the OIDC `auth_time` claim, taken from the verified ID token's `auth_time` (never

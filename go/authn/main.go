@@ -31,6 +31,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
 	"github.com/krateo-platformops/authn/internal/routes/delegate"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
+	"github.com/krateo-platformops/authn/internal/routes/pam"
 	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/krateo-platformops/authn/internal/stepupsweep"
 	"github.com/krateo-platformops/authn/internal/telemetry"
@@ -124,6 +125,16 @@ func main() {
 		"file declaring the OAuth 2.0 clients that may use POST /token (client credentials); empty declares none")
 	delegationPoliciesFile := flag.String("delegation-policies-file", env.String("AUTHN_DELEGATION_POLICIES_FILE", ""),
 		"file declaring the namespace-scoped delegation policies POST /delegate answers (policy and namespace); empty declares none")
+	pamNamespace := flag.String("pam-credentials-namespace", env.String("AUTHN_PAM_CREDENTIALS_NAMESPACE", ""),
+		"namespace of the break-glass credential Secrets (pam-<grant>); setting it serves POST /pam/exchange, empty serves no such route")
+	pamSubjectPrefix := flag.String("pam-cert-subject-prefix", env.String("AUTHN_PAM_CERT_SUBJECT_PREFIX", pam.DefaultCertSubjectPrefix),
+		"prefix of the break-glass certificate's CN; must start with the reserved krateo:pam:")
+	pamGroupPrefix := flag.String("pam-cert-group-prefix", env.String("AUTHN_PAM_CERT_GROUP_PREFIX", pam.DefaultCertGroupPrefix),
+		"prefix of the break-glass certificate's O (the grant's name follows); must start with the reserved krateo:pam:")
+	pamStepUpMaxAge := flag.Duration("pam-stepup-max-age", env.Duration("AUTHN_PAM_STEPUP_MAX_AGE", pam.DefaultStepUpMaxAge),
+		"how old the step-up's auth_time may be for the break-glass exchange")
+	pamTokenTTL := flag.Duration("pam-token-ttl", env.Duration("AUTHN_PAM_TOKEN_TTL", pam.DefaultTokenTTL),
+		"longest life of a break-glass token (never past its grant)")
 	publicURL := flag.String("public-url", env.String("AUTHN_PUBLIC_URL", ""),
 		"the public URL authn is served at: the issuer and endpoints of GET /.well-known/oauth-authorization-server are absolute under it, and a client assertion must be addressed to <url>/token; https only; required when clients are declared")
 
@@ -333,6 +344,16 @@ func main() {
 		ServiceName:            serviceName,
 		Audit:                  auditRec,
 		Naming:                 naming,
+	}
+	if *pamNamespace != "" {
+		ro.PAM = &PAMConfig{
+			CredentialsNamespace: *pamNamespace,
+			CertSubjectPrefix:    *pamSubjectPrefix,
+			CertGroupPrefix:      *pamGroupPrefix,
+			StepUpMaxAge:         *pamStepUpMaxAge,
+			TokenTTL:             *pamTokenTTL,
+		}
+		log.Info().Str("namespace", *pamNamespace).Msg("break-glass exchange served at POST /pam/exchange")
 	}
 
 	// An OIDCConfig with no issuer refuses every login (#50). Name each one at

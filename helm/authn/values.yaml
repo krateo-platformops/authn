@@ -217,6 +217,24 @@ publicURL: ""
 oauthClients:
   clients: []
 
+# The break-glass exchange (privileged access): POST /pam/exchange swaps a person's FRESH step-up token for one
+# approved Grant's credential, a client certificate stored in the Secret pam-<grant> in credentialsNamespace, and
+# answers a short token for audience krateo-pam. Off by default: with no credentialsNamespace the route is not
+# served and the chart grants nothing for it. With one, authn gets `get` on grants.breakglass.krateo.io (a ClusterRole
+# rule: Grants are cluster-scoped) and `get`/`create` on Secrets in that namespace only (a Role there: the namespace
+# must exist; it is not created here). See docs/behavior.md.
+pam:
+  # Namespace of the credential Secrets. Empty: the exchange is off.
+  credentialsNamespace: ""
+  # The certificate's CN is <certSubjectPrefix><username>, its O exactly <certGroupPrefix><grant>. Both must start
+  # with the reserved krateo:pam: (authn refuses to start otherwise). Unset: the defaults below.
+  certSubjectPrefix: "krateo:pam:user:"
+  certGroupPrefix: "krateo:pam:"
+  # How old the step-up's auth_time may be.
+  stepUpMaxAge: 5m
+  # The longest life of the exchange's token; it never outlives the Grant.
+  tokenTTL: 10m
+
 # Namespace-scoped delegation. A trusted caller (a ServiceAccount mapping, such as a controller) may ask
 # POST /delegate for the identity of ONE namespace: a delegated user whose only group is <groupPrefix><namespace>,
 # valid for at most the policy's ttl, with the caller recorded as the token's actor. Empty by default: no policy,
