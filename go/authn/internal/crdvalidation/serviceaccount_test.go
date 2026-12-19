@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/plumbing/e2e"
@@ -41,6 +42,7 @@ func TestMain(m *testing.M) {
 	testenv.Setup(
 		envfuncs.CreateCluster(kind.NewProvider(), clusterName),
 		envfuncs.SetupCRDs("../../crds", "serviceaccount.authn.krateo.io_serviceaccounts.yaml"),
+		waitServed(mappings),
 		e2e.CreateNamespace(namespace),
 	).Finish(
 		envfuncs.DeleteNamespace(namespace),
@@ -65,6 +67,29 @@ func mapping(name string, delegation map[string]any) *unstructured.Unstructured 
 			"delegation":        delegation,
 		},
 	}}
+}
+
+// waitServed waits until the apiserver serves gvr. SetupCRDs only applies the
+// CRD: until it is established, a create answers "the server could not find
+// the requested resource", which a case would read as the CRD's refusal.
+func waitServed(gvr schema.GroupVersionResource) env.Func {
+	return func(ctx context.Context, c *envconf.Config) (context.Context, error) {
+		dyn, err := dynamic.NewForConfig(c.Client().RESTConfig())
+		if err != nil {
+			return ctx, err
+		}
+		deadline := time.Now().Add(2 * time.Minute)
+		for {
+			_, err := dyn.Resource(gvr).List(ctx, metav1.ListOptions{Limit: 1})
+			if err == nil {
+				return ctx, nil
+			}
+			if time.Now().After(deadline) {
+				return ctx, fmt.Errorf("%s is not served after 2m: %w", gvr, err)
+			}
+			time.Sleep(time.Second)
+		}
+	}
 }
 
 func strs(v ...string) []any {
