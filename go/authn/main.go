@@ -130,7 +130,7 @@ func main() {
 	pamSubjectPrefix := flag.String("pam-cert-subject-prefix", env.String("AUTHN_PAM_CERT_SUBJECT_PREFIX", pam.DefaultCertSubjectPrefix),
 		"prefix of the break-glass certificate's CN; must start with the reserved krateo:pam:")
 	pamGroupPrefix := flag.String("pam-cert-group-prefix", env.String("AUTHN_PAM_CERT_GROUP_PREFIX", pam.DefaultCertGroupPrefix),
-		"prefix of the break-glass certificate's O (the grant's name follows); must start with the reserved krateo:pam:")
+		"prefix of the break-glass certificate's O (the O is exactly one value: prefix, the grant's name, \":\", the grant's UID); must start with the reserved krateo:pam:")
 	pamStepUpMaxAge := flag.Duration("pam-stepup-max-age", env.Duration("AUTHN_PAM_STEPUP_MAX_AGE", pam.DefaultStepUpMaxAge),
 		"how old the step-up's auth_time may be for the break-glass exchange")
 	pamTokenTTL := flag.Duration("pam-token-ttl", env.Duration("AUTHN_PAM_TOKEN_TTL", pam.DefaultTokenTTL),

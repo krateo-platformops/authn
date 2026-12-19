@@ -154,8 +154,8 @@ Order of checks (each refusal is the cause of that name in [api](./api.md#pamexc
    never updated**. authn reads the Secret's annotations first, as metadata only (the data is never read): if it
    exists it is reused only when `grant-uid` equals the live Grant's UID, else `credential_grant_mismatch` (a Grant
    re-created over a surviving Secret; the break-glass controller cleans up, authn never deletes). If it does
-   not exist, authn issues the certificate through the CSR API (CN `<certSubjectPrefix><username>`, O exactly
-   `<certGroupPrefix><grant>`; requested life = time to `expiresAt` minus 30s, so notAfter stays at or before it; one
+   not exist, authn issues the certificate through the CSR API (CN `<certSubjectPrefix><username>`, O exactly one value,
+   `<certGroupPrefix><grant>:<grant UID>` (the live Grant's `metadata.uid`, so a Grant re-created under the same name never re-binds an old certificate's group); requested life = time to `expiresAt` minus 30s, so notAfter stays at or before it; one
    that would outlive the Grant is refused `exchange_failed` and not stored) and creates the Secret. A create
    that loses a race (`AlreadyExists`) reads the winner and decides the same way. A repeat exchange therefore spends
    no certificate and mints only a fresh token.
