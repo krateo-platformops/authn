@@ -14,6 +14,17 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-19 (unreleased) — the break-glass exchange's audit reasons and approver (authn#226)
+
+audit v0.20.0 declares the Grant causes on the request writer, so `grant.exchange` denials stop falling back to
+`invalid_request`: `grant_not_found`, `grant_expired`, `grant_revoked`, `grant_not_active`, `grant_not_approved`,
+`requester_mismatch` and `credential_grant_mismatch` are each their own `krateo.audit.denial_reason`
+(`step_up_required`, `stale_authentication` and `invalid_request` as before). The record carries the approver
+(`krateo.audit.approver.user.name`, the Grant's `status.approvedBy`) on a success, and on a `grant_not_approved`
+refusal only when the requester approved their own Grant. A verified requester's malformed request is now recorded
+(denied, `invalid_request`, the endpoint's `url.path`, no object). The body keeps the cause. No behavior of the
+endpoint itself changes.
+
 ## 2026-12-19 (unreleased) — the audience exchange, `POST /exchange` (authn#228)
 
 A person's fresh step-up token is exchanged for a short token addressed to ONE configured audience: the same

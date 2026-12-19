@@ -166,11 +166,17 @@ start. That prefix is reserved on every other path (logins, mappings, clients, d
 
 Audit: one `grant.exchange` record per exchange of a verified requester (`verb` create, object the
 Grant, `subresource` credential, `krateo.audit.object_ref.uid` the Grant's UID), outcome success, denied or
-failure. audit v0.18.0 declares no denial reason for a Grant's causes, so a refusal's `denial_reason` is the nearest
-declared one (`step_up_required` for `stepup_missing`, `stale_authentication` for `stepup_stale`, `invalid_request`
-for the rest) and the exact cause is the record's body (`break-glass exchange refused: <cause>`); the approver is
-not recorded either, for want of a field. Both wait on audit's release. A request that fails before the token
-verifies has no requester and no record.
+failure. Since audit v0.20.0 every refusal has its own `denial_reason`, the cause's own name: `grant_not_found`,
+`grant_expired`, `grant_revoked`, `grant_not_active`, `grant_not_approved`, `requester_mismatch`,
+`credential_grant_mismatch`, `step_up_required` (for `stepup_missing`), `stale_authentication` (for `stepup_stale`)
+and `invalid_request`. The record's body still ends with the cause (`break-glass exchange refused: <cause>`), a closed
+set. The approver, `krateo.audit.approver.user.name`, is the live Grant's `status.approvedBy`: on a success always
+(non-empty and not the requester's, by the checks above); on a `grant_not_approved` refusal only for a self-approval
+(`approvedBy` equal to the requester), and absent when nobody approved; never on any other refusal or on a failure. A
+value that is not printable text is omitted and marked `approver` in `krateo.audit.incomplete`. A verified requester
+whose body is malformed (`invalid_request`) is recorded too: denied, `invalid_request`, its target the endpoint's
+`url.path` (no query) and no `object_ref` or `k8s.*` key, since no Grant is named. A request that fails before the
+token verifies has no requester and no record.
 
 Log line (zerolog, joined to the audit record by `session.id`): a refusal is `warn` ("break-glass exchange
 refused"), authn's own failure `error`, each with `error` (a fixed text), `code` and `cause`, never an identity,
