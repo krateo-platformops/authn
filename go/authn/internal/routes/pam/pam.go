@@ -138,7 +138,9 @@ type Options struct {
 	KeyID        string
 	PreviousKeys []jwks.Key
 
-	// CertSubjectPrefix and CertGroupPrefix build the certificate's CN and O.
+	// CertSubjectPrefix and CertGroupPrefix build the certificate's CN and O:
+	// CN is CertSubjectPrefix+username, O is exactly one value,
+	// CertGroupPrefix+grant name+":"+grant UID (see CertGroup).
 	CertSubjectPrefix string
 	CertGroupPrefix   string
 	// StepUpMaxAge is how old the step-up's auth_time may be.
@@ -342,6 +344,17 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 
 var errTooLate = errors.New("too little life left to issue a certificate")
 
+// CertGroup is the certificate's one organization (the Kubernetes group), the
+// contract's v1.4 rule: prefix + grant name + ":" + the Grant's metadata.uid,
+// read live in the same exchange. The UID is in the group so a Grant deleted
+// and re-created under the same name gets a different group: an old copied
+// certificate then matches no binding made for the new Grant. A Grant name is a
+// DNS-1123 subdomain and cannot contain ":", so the last ":"-separated field is
+// always the UID. The break-glass controller binds the same group.
+func CertGroup(prefix, grantName, grantUID string) string {
+	return prefix + grantName + ":" + grantUID
+}
+
 var errGrantMismatch = errors.New("credential belongs to another grant")
 
 // credential makes sure Secret pam-<grant> exists for g's live UID and reports
@@ -371,8 +384,13 @@ func (r *route) credential(ctx context.Context, log zerolog.Logger, g *Grant, re
 		return false, errTooLate
 	}
 
+	if g.UID == "" {
+		// Never issue a group ending in ":"; Check already refuses a Grant
+		// without a UID, so this is a guard, not a path.
+		return false, errors.New("the grant has no UID")
+	}
 	certPEM, keyPEM, notAfter, err := r.opts.Issuer.Issue(ctx, log, g.UID,
-		r.opts.CertSubjectPrefix+requester, []string{r.opts.CertGroupPrefix + g.Name}, life)
+		r.opts.CertSubjectPrefix+requester, []string{CertGroup(r.opts.CertGroupPrefix, g.Name, g.UID)}, life)
 	if err != nil {
 		return false, fmt.Errorf("issuing the certificate: %w", err)
 	}

@@ -226,7 +226,8 @@ oauthClients:
 pam:
   # Namespace of the credential Secrets. Empty: the exchange is off.
   credentialsNamespace: ""
-  # The certificate's CN is <certSubjectPrefix><username>, its O exactly <certGroupPrefix><grant>. Both must start
+  # The certificate's CN is <certSubjectPrefix><username>, its O exactly one value, <certGroupPrefix><grant>:<grant UID>
+  # (the UID keeps a re-created Grant from re-binding an old certificate's group). Both must start
   # with the reserved krateo:pam: (authn refuses to start otherwise). Unset: the defaults below.
   certSubjectPrefix: "krateo:pam:user:"
   certGroupPrefix: "krateo:pam:"

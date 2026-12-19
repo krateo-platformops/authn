@@ -257,7 +257,7 @@ func TestExchangeIssues(t *testing.T) {
 	cert, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
 	assert.Equal(t, "krateo:pam:user:"+requester, cert.Subject.CommonName)
-	assert.Equal(t, []string{"krateo:pam:" + grantName}, cert.Subject.Organization)
+	assert.Equal(t, []string{"krateo:pam:" + grantName + ":" + grantUID}, cert.Subject.Organization)
 	g, _ := f.dyn.Resource(GrantGVR).Get(context.Background(), grantName, metav1.GetOptions{})
 	assert.False(t, cert.NotAfter.After(grantFrom(g).ExpiresAt), "notAfter %s past the grant's %s", cert.NotAfter, grantFrom(g).ExpiresAt)
 	assert.Contains(t, string(sec.Data[corev1.TLSPrivateKeyKey]), "PRIVATE KEY")
@@ -627,4 +627,28 @@ func TestATokenWithAnAudienceIsNotAStepUp(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "stepup_missing", f.exchange(tok, grantName).cause)
 	assert.Equal(t, 200, f.exchange(f.fresh(), grantName).code, "control")
+}
+
+// Contract v1.4: O is exactly one value, prefix + grant name + ":" + the live
+// Grant's UID. The same name under a different UID is a different group, so a
+// copied certificate of a deleted Grant matches no binding of the new one.
+func TestCertificateGroupCarriesTheGrantUID(t *testing.T) {
+	groupOf := func(uid string) []string {
+		f := newFixture(t, grantObj(func(o map[string]any) {
+			o["metadata"].(map[string]any)["uid"] = uid
+		}))
+		res := f.exchange(f.fresh(), grantName)
+		require.Equal(t, http.StatusOK, res.code, res.body)
+		sec, err := f.kube.CoreV1().Secrets(credNS).Get(context.Background(), "pam-"+grantName, metav1.GetOptions{})
+		require.NoError(t, err)
+		block, _ := pem.Decode(sec.Data[corev1.TLSCertKey])
+		cert, err := x509.ParseCertificate(block.Bytes)
+		require.NoError(t, err)
+		return cert.Subject.Organization
+	}
+	a, b := groupOf(grantUID), groupOf("uid-of-a-recreated-grant")
+	assert.Equal(t, []string{"krateo:pam:" + grantName + ":" + grantUID}, a)
+	assert.Equal(t, []string{"krateo:pam:" + grantName + ":uid-of-a-recreated-grant"}, b)
+	assert.NotEqual(t, a, b)
+	assert.Equal(t, "p:g:u", CertGroup("p:", "g", "u"))
 }

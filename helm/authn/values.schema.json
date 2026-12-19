@@ -424,7 +424,7 @@
         "certGroupPrefix": {
           "type": "string",
           "title": "Certificate group prefix",
-          "description": "The certificate's O is exactly this prefix followed by the Grant's name. Must start with the reserved krateo:pam:.",
+          "description": "The certificate's O is exactly one value: this prefix, the Grant's name, a colon and the Grant's UID (so a re-created Grant never re-binds an old certificate's group). Must start with the reserved krateo:pam:.",
           "pattern": "^krateo:pam:.*$"
         },
         "stepUpMaxAge": {

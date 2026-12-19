@@ -217,7 +217,7 @@ func TestBreakGlassExchange(t *testing.T) {
 				cert, err := x509.ParseCertificate(block.Bytes)
 				require.NoError(t, err)
 				assert.Equal(t, "krateo:pam:user:"+requester, cert.Subject.CommonName)
-				assert.Equal(t, []string{"krateo:pam:g-ok"}, cert.Subject.Organization)
+				assert.Equal(t, []string{pam.CertGroup("krateo:pam:", "g-ok", string(g.GetUID()))}, cert.Subject.Organization)
 				assert.False(t, cert.NotAfter.After(time.Now().Add(time.Hour)), "never past the grant's expiry: %s", cert.NotAfter)
 
 				// The certificate authenticates as that person and group: a
@@ -235,7 +235,7 @@ func TestBreakGlassExchange(t *testing.T) {
 				assert.False(t, canList(), "no binding yet")
 				_, err = cs.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "pam-g-ok"},
 					RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "view"},
-					Subjects: []rbacv1.Subject{{Kind: "Group", APIGroup: "rbac.authorization.k8s.io", Name: "krateo:pam:g-ok"}}}, metav1.CreateOptions{})
+					Subjects: []rbacv1.Subject{{Kind: "Group", APIGroup: "rbac.authorization.k8s.io", Name: pam.CertGroup("krateo:pam:", "g-ok", string(g.GetUID()))}}}, metav1.CreateOptions{})
 				require.NoError(t, err)
 				var ok bool
 				for i := 0; i < 30 && !ok; i++ {
