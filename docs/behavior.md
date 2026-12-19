@@ -163,7 +163,7 @@ Order of checks (each refusal is the cause of that name in [api](./api.md#pamexc
 `pam.certSubjectPrefix` and `pam.certGroupPrefix` must start with the reserved `krateo:pam:`, or authn does not
 start. That prefix is reserved on every other path (logins, mappings, clients, delegation policies).
 
-Audit: one `authn.pam.exchange` record per exchange of a verified requester (`verb` create, object the
+Audit: one `grant.exchange` record per exchange of a verified requester (`verb` create, object the
 Grant, `subresource` credential, `krateo.audit.object_ref.uid` the Grant's UID), outcome success, denied or
 failure. audit v0.18.0 declares no denial reason for a Grant's causes, so a refusal's `denial_reason` is the nearest
 declared one (`step_up_required` for `stepup_missing`, `stale_authentication` for `stepup_stale`, `invalid_request`

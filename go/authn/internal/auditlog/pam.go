@@ -9,7 +9,7 @@ import (
 // ActionPAMExchange is the krateo.action of one break-glass exchange: a
 // requester's fresh step-up token swapped for the credential of an approved
 // Grant.
-const ActionPAMExchange = "authn.pam.exchange"
+const ActionPAMExchange = "grant.exchange"
 
 // The break-glass exchange's record bodies: a closed set. The refusal's cause
 // is one more of a closed set, appended; never an error's text.
