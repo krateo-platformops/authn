@@ -215,7 +215,7 @@ Never `act` and never `pam_grant`. The consumer reads `principal` = `human` as t
 **The two windows.** The consumer applies its own maximum age to `auth_time`, so the smaller limit wins, and raising
 `stepUpMaxAge` here does not lengthen the consumer's access. The window is measured from `auth_time`, not from
 `iat`: a token issued 4 minutes after the step-up is usable for about 1 minute at a 5-minute consumer, whatever its
-`exp`. The own-session check compares usernames, not people.
+`exp`. The token keeps the username byte for byte, so a consumer that refuses a person replaying their own session compares usernames: it cannot tell one person signed in under two usernames.
 
 Startup refuses the allow-list when an audience is empty, repeated, has whitespace, is reserved (`krateo-pam`, one
 list in `exchange.ReservedAudiences`), or when a `ttl` or `stepUpMaxAge` is not positive and at most 15m (defaults
