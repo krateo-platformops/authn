@@ -18,6 +18,9 @@ spec:
         {{- if (.Values.oauthClients).clients }}
         checksum/oauth-clients: {{ printf "%s" (include (print $.Template.BasePath "/oauth-clients.yaml") .) | sha256sum }}
         {{- end }}
+        {{- if (.Values.audienceExchange).audiences }}
+        checksum/audience-exchange: {{ printf "%s" (include (print $.Template.BasePath "/audience-exchange.yaml") .) | sha256sum }}
+        {{- end }}
         {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
         checksum/delegation-policies: {{ printf "%s" (include (print $.Template.BasePath "/delegation-policies.yaml") .) | sha256sum }}
         {{- end }}
@@ -97,6 +100,11 @@ spec:
               mountPath: /etc/authn/oauth-clients
               readOnly: true
             {{- end }}
+            {{- if (.Values.audienceExchange).audiences }}
+            - name: audience-exchange
+              mountPath: /etc/authn/audience-exchange
+              readOnly: true
+            {{- end }}
             {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
             - name: delegation-policies
               mountPath: /etc/authn/delegation
@@ -135,6 +143,11 @@ spec:
         - name: oauth-clients
           configMap:
             name: {{ include "authn.fullname" . }}-oauth-clients
+        {{- end }}
+        {{- if (.Values.audienceExchange).audiences }}
+        - name: audience-exchange
+          configMap:
+            name: {{ include "authn.fullname" . }}-audience-exchange
         {{- end }}
         {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
         - name: delegation-policies

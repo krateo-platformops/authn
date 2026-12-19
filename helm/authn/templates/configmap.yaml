@@ -52,6 +52,13 @@ data:
   {{- if .Values.publicURL }}
   AUTHN_PUBLIC_URL: {{ .Values.publicURL | quote }}
   {{- end }}
+  # The audience allow-list of POST /exchange: see values.yaml, audienceExchange.
+  {{- if hasKey ($.Values.env | default dict) "AUTHN_AUDIENCE_EXCHANGE_FILE" }}
+  {{- fail "env.AUTHN_AUDIENCE_EXCHANGE_FILE is set: set audienceExchange.audiences instead, which renders it (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if (.Values.audienceExchange).audiences }}
+  AUTHN_AUDIENCE_EXCHANGE_FILE: /etc/authn/audience-exchange/audiences.json
+  {{- end }}
   # The namespace-scoped delegation policies of POST /delegate: see values.yaml, delegation.
   {{- if hasKey ($.Values.env | default dict) "AUTHN_DELEGATION_POLICIES_FILE" }}
   {{- fail "env.AUTHN_DELEGATION_POLICIES_FILE is set: set delegation.policies instead, which renders it (a ConfigMap can't hold the key twice)" }}
