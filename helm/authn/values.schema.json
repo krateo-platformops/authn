@@ -812,6 +812,49 @@
           "description": "Registry-host override applied to every image (mirror / air-gapped installs). Replaces the per-image registry host; repository paths are preserved."
         }
       }
+    },
+    "audienceExchange": {
+      "type": "object",
+      "title": "Audience exchange",
+      "additionalProperties": false,
+      "description": "POST /exchange: a person's fresh step-up token for a short token addressed to ONE audience listed here, carrying the person's username and groups unchanged. Off by default: no audiences, no route. authn refuses to start on a duplicate, whitespace-bearing or reserved audience (krateo-pam) or a ttl / stepUpMaxAge that is not positive and at most 15m. Rendered as a ConfigMap read at start.",
+      "properties": {
+        "audiences": {
+          "type": "array",
+          "title": "Audiences",
+          "default": [],
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "audience"
+            ],
+            "properties": {
+              "audience": {
+                "type": "string",
+                "title": "Audience",
+                "minLength": 1,
+                "maxLength": 253,
+                "pattern": "^[^\\s]+$",
+                "description": "The aud of every token issued for it; no whitespace. Must not be reserved (krateo-pam) or listed twice."
+              },
+              "ttl": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))*$",
+                "title": "Token life",
+                "description": "The longest the token lives: a Go duration, positive and at most 15m (default 5m). Never past the input token's exp."
+              },
+              "stepUpMaxAge": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h)([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))*$",
+                "title": "Step-up max age",
+                "description": "How old the input's auth_time may be for this audience: a Go duration, positive and at most 15m (default 5m)."
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

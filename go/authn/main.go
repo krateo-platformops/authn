@@ -30,6 +30,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
 	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
 	"github.com/krateo-platformops/authn/internal/routes/delegate"
+	"github.com/krateo-platformops/authn/internal/routes/exchange"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/authn/internal/routes/pam"
 	"github.com/krateo-platformops/authn/internal/routes/token"
@@ -125,6 +126,8 @@ func main() {
 		"file declaring the OAuth 2.0 clients that may use POST /token (client credentials); empty declares none")
 	delegationPoliciesFile := flag.String("delegation-policies-file", env.String("AUTHN_DELEGATION_POLICIES_FILE", ""),
 		"file declaring the namespace-scoped delegation policies POST /delegate answers (policy and namespace); empty declares none")
+	audienceExchangeFile := flag.String("audience-exchange-file", env.String("AUTHN_AUDIENCE_EXCHANGE_FILE", ""),
+		"file declaring the audiences POST /exchange may issue a token for (audience, ttl, stepUpMaxAge); empty serves no such route")
 	pamNamespace := flag.String("pam-credentials-namespace", env.String("AUTHN_PAM_CREDENTIALS_NAMESPACE", ""),
 		"namespace of the break-glass credential Secrets (pam-<grant>); setting it serves POST /pam/exchange, empty serves no such route")
 	pamSubjectPrefix := flag.String("pam-cert-subject-prefix", env.String("AUTHN_PAM_CERT_SUBJECT_PREFIX", pam.DefaultCertSubjectPrefix),
@@ -273,6 +276,11 @@ func main() {
 		log.Fatal().Err(err).Msg("the public URL")
 	}
 
+	audienceExchange, err := exchange.LoadConfig(*audienceExchangeFile)
+	if err != nil {
+		log.Fatal().Err(err).Msg("loading the audience exchange allow-list")
+	}
+
 	delegationPolicies, err := delegate.LoadPolicies(*delegationPoliciesFile)
 	if err != nil {
 		log.Fatal().Err(err).Msg("loading the delegation policies")
@@ -344,6 +352,10 @@ func main() {
 		ServiceName:            serviceName,
 		Audit:                  auditRec,
 		Naming:                 naming,
+	}
+	if n := len(audienceExchange.Audiences); n > 0 {
+		ro.AudienceExchange = audienceExchange
+		log.Info().Int("audiences", n).Msg("audience exchange served at POST /exchange")
 	}
 	if *pamNamespace != "" {
 		ro.PAM = &PAMConfig{

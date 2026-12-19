@@ -5,6 +5,7 @@ package auditlogtest
 
 import (
 	"context"
+	"sort"
 	"testing"
 
 	"github.com/krateo-platformops/audit"
@@ -120,4 +121,14 @@ func NewController(t testing.TB, serviceAccount string) (*auditlog.Controller, *
 	t.Helper()
 	rec := audittest.NewRecorder(t)
 	return auditlog.NewController(provider{rec: rec}, serviceAccount, func(context.Context, string) (bool, bool) { return false, true }), rec
+}
+
+// Keys returns the sorted attribute keys of the record.
+func Keys(r sdklog.Record) []string {
+	var keys []string
+	for _, kv := range audittest.Attributes(r) {
+		keys = append(keys, string(kv.Key))
+	}
+	sort.Strings(keys)
+	return keys
 }

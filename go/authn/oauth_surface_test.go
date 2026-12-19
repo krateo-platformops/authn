@@ -20,6 +20,7 @@ import (
 	"github.com/krateo-platformops/authn/apis/core"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/routes/discovery"
+	"github.com/krateo-platformops/authn/internal/routes/exchange"
 	"github.com/krateo-platformops/authn/internal/routes/openapi"
 	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/stretchr/testify/assert"
@@ -61,6 +62,8 @@ func oauthOptions(t *testing.T, clients bool) routeOptions {
 		PublicURL: surfaceBase,
 		// The break-glass exchange is part of the described surface.
 		PAM: &PAMConfig{CredentialsNamespace: "krateo-pam-credentials", Grants: noGrants{}, Store: noStore{}, Issuer: noIssuer{}},
+		// So is the audience exchange.
+		AudienceExchange: &exchange.Config{Audiences: []exchange.Audience{{Audience: "krateo-test", TTL: time.Minute, StepUpMaxAge: time.Minute}}},
 	}
 	if clients {
 		o.OAuthClients = []token.Client{{ClientID: "ci", Username: "ci", Groups: []string{"ci"}, Principal: "service",

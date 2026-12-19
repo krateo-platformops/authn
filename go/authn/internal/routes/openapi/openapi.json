@@ -789,6 +789,118 @@
         ]
       }
     },
+    "/exchange": {
+      "post": {
+        "summary": "Exchange a fresh step-up token for a short token addressed to one configured audience",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "A short token addressed to the one audience (aud), with the person's username and groups unchanged, principal human, the input's auth_time, and no act or pam_grant. Its life is min(the audience's ttl, the input token's remaining life).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "issued_token_type": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "const": "Bearer"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: the body is not exactly one audience.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "token_missing or token_invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A refusal, by details.causes[0].reason: stepup_missing, stepup_stale, audience_not_allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "exchange_failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "description": "Served only when audienceExchange.audiences is not empty. The Authorization bearer is the person's own step-up token: group krateo:loa:2, principal human, no act, no aud, an auth_time within the audience's stepUpMaxAge.",
+        "operationId": "audienceExchange",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "audience"
+                ],
+                "properties": {
+                  "audience": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "audience"
+                ],
+                "properties": {
+                  "audience": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/token": {
       "post": {
         "summary": "OAuth 2.0 token endpoint: client credentials grant (RFC 6749 section 4.4)",

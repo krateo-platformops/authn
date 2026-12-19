@@ -1,0 +1,17 @@
+{{- /*
+The audiences POST /exchange may issue a token for (audienceExchange.audiences; see values.yaml). Rendered only when
+at least one is declared. The ConfigMap holds the entries as written and nothing secret; authn reads it at start and
+refuses to start on an invalid one (empty, duplicate or reserved audience, a ttl or stepUpMaxAge not in (0, 15m]).
+*/}}
+{{- $audiences := ((.Values.audienceExchange).audiences) | default list }}
+{{- if $audiences }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "authn.fullname" . }}-audience-exchange
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+data:
+  audiences.json: |
+    {{- dict "audiences" $audiences | toPrettyJson | nindent 4 }}
+{{- end }}

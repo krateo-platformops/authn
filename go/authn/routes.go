@@ -21,6 +21,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
 	"github.com/krateo-platformops/authn/internal/routes/delegate"
 	"github.com/krateo-platformops/authn/internal/routes/discovery"
+	"github.com/krateo-platformops/authn/internal/routes/exchange"
 	"github.com/krateo-platformops/authn/internal/routes/health"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/authn/internal/routes/openapi"
@@ -74,6 +75,11 @@ type routeOptions struct {
 	// PAM configures POST /pam/exchange, the break-glass exchange. Nil (the
 	// default) serves no such route.
 	PAM *PAMConfig
+	// AudienceExchange is the allow-list of POST /exchange. Nil or empty (the
+	// default) serves no such route.
+	AudienceExchange *exchange.Config
+	// Now is the audience exchange's clock for tests; nil is time.Now.
+	Now func() time.Time
 }
 
 // PAMConfig is what POST /pam/exchange needs from main: where the credentials
@@ -189,6 +195,19 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 	// credential. Served only when a credentials namespace is configured.
 	if o.PAM != nil && o.PAM.CredentialsNamespace != "" {
 		r, err := pamRoute(o)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+
+	// The audience exchange: a fresh step-up token for a short token addressed
+	// to one configured audience. Served only with a non-empty allow-list.
+	if o.AudienceExchange != nil && len(o.AudienceExchange.Audiences) > 0 {
+		r, err := exchange.Route(exchange.Options{
+			Config: o.AudienceExchange, PrivateKey: o.PrivateKey, KeyID: o.KeyID,
+			PreviousKeys: o.PreviousKeys, Audit: o.Audit, Now: o.Now,
+		})
 		if err != nil {
 			return nil, err
 		}

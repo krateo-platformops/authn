@@ -236,6 +236,27 @@ pam:
   # The longest life of the exchange's token; it never outlives the Grant.
   tokenTTL: 10m
 
+# The audience exchange: POST /exchange swaps a person's FRESH step-up token (group krateo:loa:2, principal human, no
+# act, no aud, an auth_time within the audience's stepUpMaxAge) for a short token addressed to ONE audience listed here.
+# The token keeps the person's username and groups unchanged and carries the input's auth_time, so the hop that accepts
+# it applies its own maximum age to auth_time and the smaller limit wins. Off by default: with no audiences the route is
+# not served. Rendered as a ConfigMap authn reads at start, so changing an entry rolls the pod. authn refuses to start
+# on an empty, duplicate or whitespace-bearing audience, a reserved one (krateo-pam, the break-glass audience) or a
+# ttl / stepUpMaxAge that is not positive and at most 15m. The hop that accepts the token MUST check its audience.
+#
+# Each audience:
+#   audience:     required: the aud of every token issued for it. A request names it; it must match exactly
+#   ttl:          the longest the token lives, a Go duration (default 5m, at most 15m); never past the input token's exp
+#   stepUpMaxAge: how old the input's auth_time may be for this audience, a Go duration (default 5m, at most 15m)
+# Example:
+#   audienceExchange:
+#     audiences:
+#       - audience: krateo-replay
+#         ttl: 5m
+#         stepUpMaxAge: 5m
+audienceExchange:
+  audiences: []
+
 # Namespace-scoped delegation. A trusted caller (a ServiceAccount mapping, such as a controller) may ask
 # POST /delegate for the identity of ONE namespace: a delegated user whose only group is <groupPrefix><namespace>,
 # valid for at most the policy's ttl, with the caller recorded as the token's actor. Empty by default: no policy,
