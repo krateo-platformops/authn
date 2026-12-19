@@ -260,6 +260,10 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 
 	grantName, err := readGrantName(req)
 	if err != nil {
+		// A verified requester's malformed request is recorded too, with no
+		// Grant name: the record's target is the endpoint's path.
+		r.opts.Audit.PAMExchange(req, auditlog.PAMExchangeRecord{Requester: requester, Roles: claims.Groups,
+			Outcome: audit.OutcomeDenied, Cause: string(CauseInvalidRequest)})
 		fail(err, "break-glass exchange refused")
 		return
 	}
@@ -299,7 +303,7 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 		failed("break-glass exchange failed reading the grant", err)
 		return
 	}
-	rec.GrantUID = g.UID
+	rec.GrantUID, rec.ApprovedBy = g.UID, g.ApprovedBy
 	if cause, msg := g.Check(requester, now); cause != "" {
 		deny(cause, msg)
 		return
