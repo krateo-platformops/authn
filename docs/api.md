@@ -403,7 +403,7 @@ failed). The checks run in this order, and the first that refuses answers.
 | `grant_not_found` | 404 | No such Grant (read live) | Fix the client |
 | `requester_mismatch` | 403 | The Grant's `spec.requester` is not the token's person | None: it is another person's grant |
 | `grant_revoked` | 403 | `status.revokedBy` is set, or the phase is `Revoked`, whatever the phase says otherwise | Request a new grant |
-| `grant_expired` | 403 | The phase is `Expired`, `status.expiresAt` has passed, or it is under 10m30s away: the CSR API issues no certificate under 10 minutes and authn keeps 30 seconds for the signing, so none can end by `expiresAt` | Request a new grant |
+| `grant_expired` | 403 | The phase is `Expired`, `status.expiresAt` has passed, or it is under 10m30s away and has no credential Secret yet (a repeat exchange, whose Secret exists, still gets a token): the CSR API issues no certificate under 10 minutes and authn keeps 30 seconds for the signing, so none can end by `expiresAt` | Request a new grant |
 | `grant_not_active` | 403 | The phase is not `Active` (`Requested`, `Approved`, `Denied`), the Grant is being deleted, or an `Active` one has no valid `status.expiresAt` | Wait for approval, or request a grant |
 | `grant_not_approved` | 403 | `status.approvedBy` is empty, or equals the requester (four-eyes: nobody approves their own grant) | Ask another administrator to approve |
 | `credential_grant_mismatch` | 409 | The Secret `pam-<grant>` exists with a `breakglass.krateo.io/grant-uid` other than the live Grant's UID (a Grant re-created over a surviving Secret). authn neither reuses nor overwrites it | Tell an administrator: the break-glass controller removes it |

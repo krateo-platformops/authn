@@ -140,7 +140,7 @@ Order of checks (each refusal is the cause of that name in [api](./api.md#pamexc
    `expiresAt` (`grant_not_active`); `status.approvedBy` non-empty and not the requester
    (`grant_not_approved`, the four-eyes rule: the admission policy that stamps `approvedBy` is not trusted
    alone). No field is trusted by itself: a revoked Grant whose controller has not yet moved its phase is refused
-   by `revokedBy`. A Grant with under 10m30s left is `grant_expired`, because the CSR API issues no certificate
+   by `revokedBy`. A Grant with under 10m30s left and no credential Secret yet is `grant_expired` (a repeat exchange reuses the Secret and still gets a token), because the CSR API issues no certificate
    under 10 minutes and authn takes 30 seconds off the requested life for the signing.
 4. **The token is signed** (before anything is stored, so a signing failure leaves nothing to clean up). Claims:
    `iss` `krateo.io`, `sub` = `username` = `krateo:pam:user:<username>` (the reserved prefix, fixed in code),

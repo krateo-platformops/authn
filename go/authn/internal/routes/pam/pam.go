@@ -277,7 +277,7 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 
 	// 2. Step-up and freshness. A token with no auth_time
 	// (a session token, or one from before it existed) is not a step-up.
-	if !slices.Contains(claims.Groups, userinfo.StepUpGroup(StepUpLevel)) || claims.AuthTime == nil ||
+	if !slices.Contains(claims.Groups, userinfo.StepUpGroup(StepUpLevel)) || claims.AuthTime == nil || len(claims.Audience) > 0 ||
 		claims.Principal != jwtutil.PrincipalHuman || claims.Act != nil {
 		deny(CauseStepUpMissing, "a fresh step-up sign-in is required")
 		return
@@ -302,13 +302,10 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 		deny(cause, msg)
 		return
 	}
-	// The certificate's notAfter is the Grant's expiry; the CSR API issues no
-	// life under MinCertLife, so a Grant about to end can't be given one.
+	// The certificate's notAfter is the Grant's expiry. The CSR API issues no
+	// life under MinCertLife, so credential() refuses to ISSUE one for a Grant
+	// about to end; an existing credential is reused whatever time is left.
 	life := g.ExpiresAt.Sub(now) - signingMargin
-	if life < MinCertLife {
-		deny(CauseGrantExpired, "the grant has too little time left to issue a credential for")
-		return
-	}
 
 	// 4. The token, signed before anything is stored: a signing failure then
 	// leaves nothing to clean up.
@@ -324,6 +321,9 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 	secretName := SecretPrefix + g.Name
 	reused, err := r.credential(req.Context(), *log, g, requester, secretName, life)
 	switch {
+	case errors.Is(err, errTooLate):
+		deny(CauseGrantExpired, "the grant has too little time left to issue a credential for")
+		return
 	case errors.Is(err, errGrantMismatch):
 		deny(CauseCredentialGrantMismatch, "a credential exists for another grant of this name; an administrator must remove it")
 		return
@@ -340,6 +340,8 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 	writeIssued(wri, tok, ttl)
 }
 
+var errTooLate = errors.New("too little life left to issue a certificate")
+
 var errGrantMismatch = errors.New("credential belongs to another grant")
 
 // credential makes sure Secret pam-<grant> exists for g's live UID and reports
@@ -348,6 +350,9 @@ var errGrantMismatch = errors.New("credential belongs to another grant")
 // and never updates: on AlreadyExists (a lost race, or the read raced a
 // create) it reads again, and reuses only a Secret whose grant-uid is g's.
 func (r *route) credential(ctx context.Context, log zerolog.Logger, g *Grant, requester, name string, life time.Duration) (reused bool, err error) {
+	// Reuse is decided on grant-uid alone: the Grant's spec (spec.requester
+	// included) is immutable, enforced by the break-glass admission policy, so
+	// the same UID means the same requester.
 	check := func(ann map[string]string) error {
 		if ann[AnnotationGrantUID] != g.UID {
 			return errGrantMismatch
@@ -360,6 +365,10 @@ func (r *route) credential(ctx context.Context, log zerolog.Logger, g *Grant, re
 		return true, check(ann)
 	case !apierrors.IsNotFound(err):
 		return false, fmt.Errorf("reading the credential Secret: %w", err)
+	}
+	// Only issuing needs a certificate's minimum life.
+	if life < MinCertLife {
+		return false, errTooLate
 	}
 
 	certPEM, keyPEM, notAfter, err := r.opts.Issuer.Issue(ctx, log, g.UID,

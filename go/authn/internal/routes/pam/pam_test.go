@@ -593,3 +593,38 @@ type issuerFunc func(ctx context.Context, l zerolog.Logger, uid, u string, g []s
 func (f issuerFunc) Issue(ctx context.Context, l zerolog.Logger, uid, u string, g []string, d time.Duration) ([]byte, []byte, time.Time, error) {
 	return f(ctx, l, uid, u, g, d)
 }
+
+// The minimum certificate life applies to ISSUING one: with the Grant's
+// Secret already there, a repeat exchange in the last minutes still gets a
+// token (never past the Grant) and no certificate; with no Secret it is
+// grant_expired.
+func TestRepeatExchangeInTheLastMinutesStillGetsAToken(t *testing.T) {
+	soon := time.Now().Add(3 * time.Minute)
+	g := func() *unstructured.Unstructured {
+		return grantObj(setStatus("expiresAt", soon.UTC().Format(time.RFC3339)))
+	}
+	f := newFixture(t, g(), secretFor(grantUID))
+	res := f.exchange(f.fresh(), grantName)
+	require.Equal(t, http.StatusOK, res.code, res.body)
+	exp := time.Unix(int64(claimsOf(t, res.body["access_token"].(string))["exp"].(float64)), 0)
+	assert.False(t, exp.After(soon.Add(time.Second)), "exp %s past the grant's %s", exp, soon)
+	assert.Empty(t, *f.csrs, "no certificate is issued")
+	assert.Empty(t, f.updates)
+
+	ctl := newFixture(t, g())
+	res = ctl.exchange(ctl.fresh(), grantName)
+	assert.Equal(t, 403, res.code)
+	assert.Equal(t, "grant_expired", res.cause)
+	assert.Empty(t, *ctl.csrs)
+}
+
+// A token with an audience (a delegated or scoped one) is no step-up.
+func TestATokenWithAnAudienceIsNotAStepUp(t *testing.T) {
+	f := newFixture(t, grantObj(nil))
+	tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{Username: requester,
+		Groups: []string{userinfo.HumanGroup, userinfo.StepUpGroup(2)}, Duration: 10 * time.Minute, KeyID: kid,
+		PrivateKey: f.key, Principal: jwtutil.PrincipalHuman, AuthTime: time.Now().Add(-time.Minute), Audience: []string{"x"}})
+	require.NoError(t, err)
+	assert.Equal(t, "stepup_missing", f.exchange(tok, grantName).cause)
+	assert.Equal(t, 200, f.exchange(f.fresh(), grantName).code, "control")
+}
