@@ -100,6 +100,11 @@ func (cfg *stepUpConfig) validate() error {
 	return nil
 }
 
+// authTimeSkew is how far ahead of authn's clock an ID token's auth_time may
+// be: the leeway plumbing's CreateToken allows between a token's auth_time and
+// its iat, for clock skew between the identity provider and authn.
+const authTimeSkew = 5 * time.Second
+
 // checkStepUp decides whether a validated ID token proves a step-up:
 // - step-up is enabled for the provider;
 // - its acr is one of the configured values;
@@ -122,6 +127,13 @@ func checkStepUp(cfg *stepUpConfig, tok idToken, now time.Time) error {
 	if tok.authTime.IsZero() {
 		return kubeconfig.Refused(kubeconfig.RefusalStaleAuthentication,
 			status.Refused(CauseStaleAuthentication, errors.New("ID token has no auth_time, so the authentication's age is unknown")))
+	}
+	// The token signed from it may not state an authentication more than the
+	// leeway after its own issue time (plumbing's CreateToken refuses one):
+	// refuse here, before a credential is issued, with a reason.
+	if ahead := tok.authTime.Sub(now); ahead > authTimeSkew {
+		return kubeconfig.Refused(kubeconfig.RefusalStaleAuthentication,
+			status.Refused(CauseStaleAuthentication, fmt.Errorf("ID token auth_time is %s in the future, more than the %s of clock skew allowed", ahead.Truncate(time.Second), authTimeSkew)))
 	}
 	if age := now.Sub(tok.authTime); age > cfg.maxAge {
 		return kubeconfig.Refused(kubeconfig.RefusalStaleAuthentication,
@@ -292,6 +304,9 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 			JwtKeyID:      r.jwtKeyID,
 			CertNotAfter:  notAfter,
 			Principal:     jwtutil.PrincipalHuman,
+			// The verified ID token's auth_time (checkStepUp refused a step-up
+			// without one), never the request time or iat.
+			AuthTime: tok.authTime,
 		})
 		if err != nil {
 			// Success has already answered with IssuanceFailed.
