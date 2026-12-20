@@ -55,8 +55,10 @@ pkce_challenge() { printf '%s' "$1" | openssl dgst -sha256 -binary | openssl bas
 authorize() {
   local jar=$1 n=0 hdr=$W/h.txt body=$W/b.html loc action page url=$2
   CODE=""; PAGES=""
-  VERIFIER=$(openssl rand -base64 48 | tr -d '\n' | tr '+/' '-_' | tr -d '=') # 64 unreserved chars
-  url="$url&code_challenge=$(pkce_challenge "$VERIFIER")&code_challenge_method=S256"
+  if [[ -z "${URL_HAS_PKCE:-}" ]]; then # URL_HAS_PKCE=1: the caller's URL already carries its own challenge (a CLI's)
+    VERIFIER=$(openssl rand -base64 48 | tr -d '\n' | tr '+/' '-_' | tr -d '=') # 64 unreserved chars
+    url="$url&code_challenge=$(pkce_challenge "$VERIFIER")&code_challenge_method=S256"
+  fi
   kc -b "$jar" -c "$jar" -D "$hdr" -o "$body" "$url"
   while (( n++ < 8 )); do
     loc=$(sed -nE 's/^[Ll]ocation: (.*)$/\1/p' "$hdr" | tr -d '\r')

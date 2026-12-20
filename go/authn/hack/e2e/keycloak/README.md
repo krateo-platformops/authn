@@ -13,6 +13,7 @@ request gets a fresh verifier and its S256 `code_challenge`, and the verifier go
 | `stepup.sh` | Drives Keycloak's login pages with curl, starting from the URLs authn's `/strategies` advertises. It posts the codes to authn and checks the answers. | bash ≥ 4.4, curl, jq, openssl, od/sed/awk/base64 (kubectl only with `KUBECTL_CHECKS=1`) |
 | `cluster.sh` | The harness on an existing cluster (`KUBECONFIG`): authn from its helm chart (a published release, or a local chart), Keycloak, OIDCConfigs in `NS`, then the two scripts above. | kubectl, helm, plus the above |
 | `kind.sh` | A kind cluster and authn built from `REF`, then `cluster.sh` on it. | git, docker, kind, plus the above |
+| `pam-plugin.sh` | The `kubectl-krateo-pam` credential plugin (`go/kubectl-krateo-pam`) end to end on kind: a real Keycloak, `/oidc/stepup`, `/pam/exchange` and the PAM gateway hop (authn#231). See [the section below](#the-kubectl-krateo-pam-e2e). It starts `kind.sh` itself (cluster `pam-plugin-e2e`). `pam-browser.sh` (the plugin's `--browser-command`) and `pam-session-shell.sh` (its `--shell`) are its helpers. | git, docker, kind, kubectl, helm, go, gh (a login that reads the private hop kit), plus the above |
 | `fullpath.sh` | Full-path groups (authn#208): a second client whose groups mapper has `full.path` on, and checks that `/admins` and `/team/dev` reach the JWT and the certificate verbatim, that RBAC and `allowedGroups` tell `/admins` from `admins` (both ways), and that a group `krateo:pam:x` is refused (`ReservedGroupNotAllowed`) with full path off and as `/krateo:pam:x` with it on. `cluster.sh` runs it last. It creates and deletes the namespaces `fp-*`. | kubectl, plus the above |
 | `guard.sh` | The name guard against the same Keycloak and apiserver: a name a ClusterRoleBinding names as a User, the same name re-created in Keycloak with a new `sub`, a `system:` group, a reserved name. `cluster.sh` runs it after `stepup.sh`. It creates and deletes the ClusterRoleBinding `guard-e2e-bound`. | kubectl, plus the above |
 
@@ -35,6 +36,46 @@ Keycloak gets `KC_HOSTNAME=http://keycloak.<NS>.svc:8080`, so its issuer is the
 in-cluster URL. The script reaches that same URL through a port-forward with
 `curl --connect-to` (`KC_CURL_ARGS`). The Host header, cookies and issuer are therefore the
 ones authn sees, and issuer validation stays on.
+
+## The kubectl-krateo-pam e2e
+
+```sh
+HEAVY_PRIO=other ~/krateo/heavy.sh go/authn/hack/e2e/keycloak/pam-plugin.sh      # CLUSTER=pam-plugin-e2e, deleted at the end (KEEP=1 keeps it)
+```
+
+It builds the plugin, then follows the demo's terminal sequence with two administrators of group `admins`, `pamr` (R, the requester)
+and `pama` (A), each with a password and an OTP, on one Grant G (scope `view`, 30m, requested by R):
+
+| | |
+|---|---|
+| T1 | R runs `session --grant G` before approval: step-up succeeds, the exchange is refused `grant_not_active`, and the `--shell` script (which records that it ran) never does |
+| T2 | A approves G (`status.phase=Approved`, `status.approvedBy=pama`, written as A through impersonation, so the break-glass admission policy decides as it does for the portal); A runs `session --grant G`: `requester_mismatch`, no shell |
+| T3 | R runs it: step-up, exchange, the shell starts with `KUBECONFIG`, `KRATEO_PAM_SOCKET` and `KUBECACHEDIR` inside one session directory |
+| T4 | inside: `kubectl get pods -A` through the gateway and the hop succeeds |
+| T6 | inside: `kubectl exec` is refused, and the same request by curl shows the hop's `Status`: 403, `details.causes[0].reason` `subresource_not_allowed` |
+| T7 | after the shell exits: the session directory is gone; nothing under the run's `$HOME/.kube` mentions `krateo-pam` (`HOME` is a temp directory for the run); `kubectl-krateo-pam credential` outside a session exits non-zero with "not inside a session" |
+| T8 | R revokes G; `session --grant G` is refused `grant_revoked`, no shell |
+| audit | in the kit's ClickHouse (`default.krateo_audit`): `grant.exchange` success with approver A and user R; `grant.exchange` denied for `grant_not_active`, `requester_mismatch` and `grant_revoked`; `pam.request` success (T4) and denied `subresource_not_allowed` (T6). If ClickHouse cannot be queried the script says `audit: NOT EXPOSED` and asserts nothing |
+
+How it is wired, and why:
+- **Browser hook.** `--browser-command pam-browser.sh` gets the plugin's authorization URL, signs the test user in on Keycloak with curl
+  (`lib.sh`'s `authorize`: password form, OTP form, `URL_HAS_PKCE=1` because the URL carries the plugin's own PKCE challenge), and GETs the plugin's
+  loopback callback with the code and state. On failure it sends the callback an `error`, so the plugin stops at once. The last OTP window used
+  per user is kept in a file, because Keycloak refuses a code reused within its window (each hook call is a new process).
+- **Keycloak** runs with `KC_DYNAMIC_HOSTNAME=1` (`cluster.sh`): no fixed `KC_HOSTNAME`, so the issuer follows the host of the request. The plugin
+  requires an `https` issuer or a loopback one, and checks that the discovery document names exactly that issuer, so it uses
+  `http://127.0.0.1:<port-forward>/realms/krateo`. authn sends its token request to the in-cluster URL and sees the in-cluster issuer. The client
+  `krateo-pam-cli` is public with PKCE S256 and redirect URI `http://127.0.0.1:8250/callback` (so port 8250 must be free); its OIDCConfig
+  `keycloak-pam` has `listed: false` and a `stepUp` block.
+- **The hop** comes from the PAM hop kit (`hack/pam-hop-kit` of the private repo `krateo-agentiko/agentgateway-policies`), read with `gh api` at the commit in
+  `HOP_KIT_SHA` (a full SHA; or `HOP_KIT_DIR` for a local copy). It installs the real break-glass chart (Grant CRD, admission policy, controller, credentials
+  namespace), the audit collector with a ClickHouse fixture, the gateway and the hop. Its private chart and image use your own
+  `helm registry login ghcr.io` and `docker login ghcr.io`. The pin is the head of the still-open PR #292: TODO move it to the merge commit.
+  authn is upgraded after the kit (the credentials namespace does not exist before it) with `pam.credentialsNamespace` and its OTLP endpoint on the
+  kit's collector, so `grant.exchange` records land in the same table as the hop's.
+- **Grants** are made, approved and revoked with the kind cluster's admin credentials, `--as` the test user and `--as-group admins` (and `krateo:loa:2` for A's
+  approval, the step-up group the policy asks of an approver); `status.approvedBy` is A's own name, as the policy requires.
+- It deletes only its own kind cluster, and never changes your default kubectl context (everything uses the run's own kubeconfig and `--context`).
 
 ## On an existing cluster (GKE, ...), against a published release
 
