@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net"
 	"net/http"
@@ -191,30 +192,30 @@ func TestPlanRenewal(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	exp := now.Add(10 * time.Minute)
 	// Renew 60s early, re-exchange while step-up (auth 4 min ago) is fresh enough: at = +9m, limit = auth+270s.
-	at, act := planRenewal(now, exp, now.Add(-30*time.Second))
+	at, act := planRenewal(now, exp, now.Add(-30*time.Second), 5*time.Minute)
 	if !at.Equal(now.Add(9*time.Minute)) || act != newStepUp {
 		t.Fatalf("%v %v", at, act)
 	}
 	// An authentication 9 minutes in the future is not realistic; use a fresh token: expires in 2m.
-	at, act = planRenewal(now, now.Add(2*time.Minute), now)
+	at, act = planRenewal(now, now.Add(2*time.Minute), now, 5*time.Minute)
 	if !at.Equal(now.Add(time.Minute)) || act != reExchange {
 		t.Fatalf("%v %v", at, act)
 	}
 	// Just past the limit (auth + 270s) a new step-up is needed.
-	at, act = planRenewal(now, now.Add(2*time.Minute), now.Add(-211*time.Second))
+	at, act = planRenewal(now, now.Add(2*time.Minute), now.Add(-211*time.Second), 5*time.Minute)
 	if act != newStepUp {
 		t.Fatalf("%v %v", at, act)
 	}
-	_, act = planRenewal(now, now.Add(2*time.Minute), now.Add(-210*time.Second))
+	_, act = planRenewal(now, now.Add(2*time.Minute), now.Add(-210*time.Second), 5*time.Minute)
 	if act != reExchange {
 		t.Fatal(act)
 	}
 	// Overdue: renew now. Unknown auth_time: always a new step-up.
-	at, _ = planRenewal(now, now.Add(-time.Hour), now)
+	at, _ = planRenewal(now, now.Add(-time.Hour), now, 5*time.Minute)
 	if !at.Equal(now) {
 		t.Fatal(at)
 	}
-	if _, act = planRenewal(now, now.Add(2*time.Minute), time.Time{}); act != newStepUp {
+	if _, act = planRenewal(now, now.Add(2*time.Minute), time.Time{}, 5*time.Minute); act != newStepUp {
 		t.Fatal(act)
 	}
 }
@@ -251,7 +252,7 @@ func TestClientStepUpAndExchange(t *testing.T) {
 	mux.HandleFunc("/pam/exchange-refused", func(w http.ResponseWriter, r *http.Request) {})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	c := newClient(srv.URL)
+	c := newClient(srv.URL, nil)
 	ctx := context.Background()
 	tok, err := c.StepUp(ctx, "cli", "code1", "ver1")
 	if err != nil || tok != "step-tok" {
@@ -270,7 +271,7 @@ func TestClientStatusRefusals(t *testing.T) {
 		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"refused","reason":"Forbidden","code":403,"details":{"causes":[{"reason":"grant_not_active","message":"the grant is Requested"}]}}`))
 	}))
 	defer srv.Close()
-	_, err := newClient(srv.URL).Exchange(context.Background(), "t", "g", time.Now())
+	_, err := newClient(srv.URL, nil).Exchange(context.Background(), "t", "g", time.Now())
 	var ae *AuthnError
 	if !errors.As(err, &ae) || ae.Reason != "grant_not_active" || ae.HTTP != 403 || !ae.GrantEnded() {
 		t.Fatalf("%v", err)
@@ -284,7 +285,7 @@ func TestClientStatusRefusals(t *testing.T) {
 	// A non-Status answer.
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(502) }))
 	defer bad.Close()
-	if _, err := newClient(bad.URL).StepUp(context.Background(), "c", "x", "y"); err == nil || !strings.Contains(err.Error(), "502") {
+	if _, err := newClient(bad.URL, nil).StepUp(context.Background(), "c", "x", "y"); err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatal(err)
 	}
 	// stale is not a grant end.
@@ -314,7 +315,7 @@ func TestDiscovery(t *testing.T) {
 }
 
 func TestKubeconfigHasNoSecret(t *testing.T) {
-	kc := kubeconfigFor("https://gw.example/pam/k8s", "/usr/bin/kubectl-krateo-pam", "g1")
+	kc := kubeconfigFor("https://gw.example/pam/k8s", "/usr/bin/kubectl-krateo-pam", "g1", nil)
 	for _, want := range []string{"client.authentication.k8s.io/v1", `["credential"]`, "interactiveMode: Never", `"https://gw.example/pam/k8s"`} {
 		if !strings.Contains(kc, want) {
 			t.Errorf("missing %s", want)
@@ -470,7 +471,7 @@ curl -s "http://127.0.0.1:$port/callback?state=$state&code=the-code" >/dev/null 
 	cfg := &config{Grant: "g", Authn: authn.URL, Issuer: issuer, Server: "https://gw.example/pam/k8s", ClientID: "c", OIDCConfig: "cli",
 		ACR: "gold", MaxAge: 240 * time.Second, Scope: "openid", CallbackPort: port, BrowserCommand: script}
 	var logs bytes.Buffer
-	s := &session{cfg: cfg, client: newClient(authn.URL), timeout: 10 * time.Second, now: time.Now,
+	s := &session{cfg: cfg, client: newClient(authn.URL, nil), timeout: 10 * time.Second, now: time.Now,
 		stderr: func(f string, a ...any) { logs.WriteString(strings.TrimSpace(f)) }}
 	r, err := s.stepUp(context.Background())
 	if err != nil {
@@ -489,5 +490,86 @@ curl -s "http://127.0.0.1:$port/callback?state=$state&code=the-code" >/dev/null 
 	}
 	if time.Since(s.authTime) > time.Minute {
 		t.Fatal("auth_time not read")
+	}
+}
+
+func TestCustomCA(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "pam", "expires_in": 60})
+	}))
+	defer srv.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	// Without the CA the server is not trusted.
+	if _, err := newClient(srv.URL, nil).Exchange(context.Background(), "t", "g", time.Now()); err == nil {
+		t.Fatal("an unknown CA was trusted")
+	}
+	pool, err := poolWith(caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newClient(srv.URL, pool).Exchange(context.Background(), "t", "g", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// The file path: loaded by validate, carried into the kubeconfig as data.
+	f := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(f, caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &config{CAFile: f}
+	if err := c.loadCA(); err != nil || c.CAPool == nil {
+		t.Fatal(err)
+	}
+	kc := kubeconfigFor("https://gw.example/pam/k8s", "/x", "g", c.CAPEM)
+	if !strings.Contains(kc, "certificate-authority-data: "+base64.StdEncoding.EncodeToString(caPEM)) {
+		t.Fatal(kc)
+	}
+}
+
+func TestCustomCARefusesNonPEM(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "ca.pem")
+	_ = os.WriteFile(f, []byte("not a certificate"), 0o600)
+	c := &config{CAFile: f}
+	if err := c.loadCA(); err == nil {
+		t.Fatal("non-PEM accepted")
+	}
+	c = &config{CAFile: filepath.Join(t.TempDir(), "missing")}
+	if err := c.loadCA(); err == nil {
+		t.Fatal("missing file accepted")
+	}
+}
+
+func TestStepUpMaxAgeValidation(t *testing.T) {
+	base := func() *config {
+		return &config{Grant: "g", OIDCConfig: "o", Authn: "https://a", Issuer: "https://i", Server: "https://s",
+			CallbackPort: 8250, MaxAge: 240 * time.Second, StepUpMaxAge: 5 * time.Minute}
+	}
+	if err := base().validate(); err != nil {
+		t.Fatal(err)
+	}
+	c := base()
+	c.StepUpMaxAge = 30 * time.Second
+	if c.validate() == nil {
+		t.Fatal("30s accepted")
+	}
+	c = base()
+	c.StepUpMaxAge, c.MaxAge = 2*time.Minute, 240*time.Second
+	if c.validate() == nil {
+		t.Fatal("max-age above the limit accepted")
+	}
+	c.MaxAge = 90 * time.Second
+	if err := c.validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlanRenewalUsesGivenLimit(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	exp := now.Add(2 * time.Minute) // renewal at now+1m
+	// Authenticated now: with a 2m limit the budget is 90s, so re-exchange at +1m; with 80s it is 50s, so a new step-up.
+	if _, a := planRenewal(now, exp, now, 2*time.Minute); a != reExchange {
+		t.Fatal(a)
+	}
+	if _, a := planRenewal(now, exp, now, 80*time.Second); a != newStepUp {
+		t.Fatal(a)
 	}
 }

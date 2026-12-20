@@ -41,7 +41,9 @@ krateo-pam: session ended; the tokens were held in memory only and are gone
 | `--oidc-config` (`KRATEO_PAM_OIDC_CONFIG`) | required | authn's OIDCConfig for the CLI client (`/oidc/stepup?name=`) |
 | `--client-id` (`KRATEO_PAM_CLIENT_ID`) | `krateo-pam-cli` | The public OIDC client, with PKCE S256 and the redirect URI `http://127.0.0.1:8250/callback` |
 | `--acr` | `gold` | `acr_values` of the step-up request (must be one of the OIDCConfig's `stepUp.acrValues`) |
-| `--max-age` | `240s` | `max_age` of the request; under authn's 5 minute `pam.stepUpMaxAge`, so a fresh token keeps a margin |
+| `--max-age` | `240s` | `max_age` of the request; must be under `--step-up-max-age`, so a fresh token keeps a margin |
+| `--step-up-max-age` (`KRATEO_PAM_STEP_UP_MAX_AGE`) | `5m` | Mirrors authn's `pam.stepUpMaxAge`; set it if the operator changed that value. Must be over 30s. It decides whether a renewal reuses the step-up token |
+| `--certificate-authority` (`KRATEO_PAM_CA`) | system roots | A PEM file of an extra CA (an internal CA): trusted, with the system roots, for discovery, authn and the gateway. Its PEM is written into the session kubeconfig as `certificate-authority-data` (a CA is not a secret). A file with no PEM certificate is refused |
 | `--scope` | `openid profile email` | The scopes requested |
 | `--callback-port` | `8250` | The loopback port of the callback |
 | `--browser-command` | OS browser | A command that receives the authorization URL as its only argument (used by tests) |
@@ -51,7 +53,7 @@ krateo-pam: session ended; the tokens were held in memory only and are gone
 
 ## The session
 
-1. `session` makes a fresh `0700` directory with a static kubeconfig (server URL, the system CA, an exec entry
+1. `session` makes a fresh `0700` directory with a static kubeconfig (server URL, the system CA or `--certificate-authority`, an exec entry
    running this binary as `credential`) and a Unix socket, `0600`.
 2. It signs the person in: authorization request with PKCE S256, a random `state`, `acr_values` and `max_age`;
    a callback listener on `127.0.0.1` only that accepts one callback within 5 minutes; then `POST /oidc/stepup`
@@ -60,7 +62,7 @@ krateo-pam: session ended; the tokens were held in memory only and are gone
 4. Each `kubectl` command runs `kubectl-krateo-pam credential`, which asks the socket for the current token and
    prints one `ExecCredential` on stdout. Outside a session it exits non-zero and points to `session`.
 5. About 60 seconds before the token expires the session renews it: if the step-up token is still young enough
-   (authn's 5 minute limit, less a 30 second margin) it exchanges again with no browser; otherwise it runs the
+   (`--step-up-max-age`, less a 30 second margin) it exchanges again with no browser; otherwise it runs the
    browser step-up again. When authn answers that the grant has ended (`grant_expired`, `grant_revoked`,
    `grant_not_active`) it stops renewing and says so on stderr; the token works until its own expiry.
 6. When the shell exits (or the session gets SIGTERM/SIGHUP, which it passes to the shell) it overwrites the

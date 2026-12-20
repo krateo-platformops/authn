@@ -22,15 +22,15 @@ const (
 
 // planRenewal says when to renew a token that expires at expiry and which
 // action: the held step-up token (authenticated at authTime) is reused only
-// if it will still be within the age limit, less the safety margin, at the
+// if it will still be within maxAge (authn's pam.stepUpMaxAge), less the safety margin, at the
 // moment of renewal. A zero authTime always needs a new step-up. The
 // moment is never before now.
-func planRenewal(now, expiry, authTime time.Time) (time.Time, renewAction) {
+func planRenewal(now, expiry, authTime time.Time, maxAge time.Duration) (time.Time, renewAction) {
 	at := expiry.Add(-renewBefore)
 	if at.Before(now) {
 		at = now
 	}
-	if !authTime.IsZero() && !at.After(authTime.Add(stepUpMaxAge-stepUpSafety)) {
+	if !authTime.IsZero() && !at.After(authTime.Add(maxAge-stepUpSafety)) {
 		return at, reExchange
 	}
 	return at, newStepUp

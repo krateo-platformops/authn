@@ -80,7 +80,7 @@ func (e *stepUpError) Unwrap() error { return e.error }
 
 func (s *session) renewLoop(ctx context.Context) {
 	for {
-		at, action := planRenewal(s.now(), s.hold.expires(), s.authTime)
+		at, action := planRenewal(s.now(), s.hold.expires(), s.authTime, s.cfg.StepUpMaxAge)
 		select {
 		case <-ctx.Done():
 			return
@@ -146,7 +146,7 @@ func runSession(args []string) int {
 		return 1
 	}
 	s := &session{
-		cfg: cfg, client: newClient(cfg.Authn), timeout: callbackTimeout, now: time.Now,
+		cfg: cfg, client: newClient(cfg.Authn, cfg.CAPool), timeout: callbackTimeout, now: time.Now,
 		stderr: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f, a...) },
 	}
 
@@ -185,7 +185,7 @@ func runSession(args []string) int {
 	defer os.RemoveAll(dir)
 	defer s.wipe()
 	kc := filepath.Join(dir, "kubeconfig")
-	if err := os.WriteFile(kc, []byte(kubeconfigFor(cfg.Server, exe, cfg.Grant)), 0o600); err != nil {
+	if err := os.WriteFile(kc, []byte(kubeconfigFor(cfg.Server, exe, cfg.Grant, cfg.CAPEM)), 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "krateo-pam: %v\n", err)
 		return 1
 	}

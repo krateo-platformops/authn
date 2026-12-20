@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,10 +13,6 @@ import (
 	"strings"
 	"time"
 )
-
-// stepUpMaxAge is authn's default pam.stepUpMaxAge: how old a step-up token's
-// auth_time may be at the exchange.
-const stepUpMaxAge = 300 * time.Second
 
 const maxBody = 1 << 20
 
@@ -93,9 +91,14 @@ type Client struct {
 	HTTP *http.Client
 }
 
-func newClient(base string) *Client {
+func newClient(base string, roots *x509.CertPool) *Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if roots != nil {
+		tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
 	return &Client{Base: base, HTTP: &http.Client{
-		Timeout: 30 * time.Second,
+		Timeout:   30 * time.Second,
+		Transport: tr,
 		// A redirect would carry the request to somewhere nobody configured.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}

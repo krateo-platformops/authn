@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +19,7 @@ const (
 	defaultACR          = "gold"
 	defaultMaxAge       = 240 * time.Second
 	defaultCallbackPort = 8250
+	defaultStepUpMaxAge = 5 * time.Minute
 	callbackTimeout     = 5 * time.Minute
 )
 
@@ -34,6 +37,18 @@ type config struct {
 	CallbackPort   int
 	BrowserCommand string
 	Shell          string
+	CAFile         string
+	StepUpMaxAge   time.Duration
+	// CAPool is the system pool plus CAFile, nil without CAFile; CAPEM is the file's PEM.
+	CAPool *x509.CertPool
+	CAPEM  []byte
+}
+
+func envDuration(name string, def time.Duration) time.Duration {
+	if d, err := time.ParseDuration(os.Getenv(name)); err == nil {
+		return d
+	}
+	return def
 }
 
 func envOr(name, def string) string {
@@ -60,6 +75,8 @@ func parseSessionFlags(args []string, stderr *os.File) (*config, error) {
 	fs.StringVar(&c.Scope, "scope", envOr("KRATEO_PAM_SCOPE", "openid profile email"), "the OIDC scopes to request")
 	fs.IntVar(&c.CallbackPort, "callback-port", defaultCallbackPort, "loopback port of the callback (127.0.0.1 only)")
 	fs.StringVar(&c.BrowserCommand, "browser-command", "", "command that receives the authorization URL as its only argument (default: the OS browser)")
+	fs.StringVar(&c.CAFile, "certificate-authority", envOr("KRATEO_PAM_CA", ""), "PEM file of an extra CA to trust for authn, the issuer and the gateway (env KRATEO_PAM_CA)")
+	fs.DurationVar(&c.StepUpMaxAge, "step-up-max-age", envDuration("KRATEO_PAM_STEP_UP_MAX_AGE", defaultStepUpMaxAge), "authn's pam.stepUpMaxAge (env KRATEO_PAM_STEP_UP_MAX_AGE)")
 	fs.StringVar(&c.Shell, "shell", os.Getenv("SHELL"), "the shell to start (default $SHELL)")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -85,8 +102,16 @@ func (c *config) validate() error {
 	if c.CallbackPort < 1 || c.CallbackPort > 65535 {
 		return fmt.Errorf("--callback-port %d is not a port", c.CallbackPort)
 	}
-	if c.MaxAge < time.Second || c.MaxAge >= stepUpMaxAge {
-		return fmt.Errorf("--max-age %s must be at least 1s and under authn's %s step-up limit", c.MaxAge, stepUpMaxAge)
+	if c.StepUpMaxAge <= stepUpSafety {
+		return fmt.Errorf("--step-up-max-age %s must be greater than %s", c.StepUpMaxAge, stepUpSafety)
+	}
+	if c.MaxAge < time.Second || c.MaxAge >= c.StepUpMaxAge {
+		return fmt.Errorf("--max-age %s must be at least 1s and under --step-up-max-age %s", c.MaxAge, c.StepUpMaxAge)
+	}
+	if c.CAFile != "" {
+		if err := c.loadCA(); err != nil {
+			return err
+		}
 	}
 	c.Authn = strings.TrimRight(c.Authn, "/")
 	c.Issuer = strings.TrimRight(c.Issuer, "/")
@@ -126,4 +151,45 @@ func isLoopbackHost(h string) bool {
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
+}
+
+// loadCA reads --certificate-authority and builds the pool: the system roots
+// plus the file. A file with no PEM certificate is refused.
+func (c *config) loadCA() error {
+	b, err := os.ReadFile(c.CAFile)
+	if err != nil {
+		return fmt.Errorf("--certificate-authority: %w", err)
+	}
+	pool, err := poolWith(b)
+	if err != nil {
+		return fmt.Errorf("--certificate-authority %s: %w", c.CAFile, err)
+	}
+	c.CAPool, c.CAPEM = pool, b
+	return nil
+}
+
+// poolWith appends the PEM certificates in b to a copy of the system pool.
+func poolWith(b []byte) (*x509.CertPool, error) {
+	n := 0
+	for rest := b; ; {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		if blk.Type == "CERTIFICATE" {
+			if _, err := x509.ParseCertificate(blk.Bytes); err == nil {
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return nil, errors.New("no PEM certificate found")
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	pool.AppendCertsFromPEM(b)
+	return pool, nil
 }
