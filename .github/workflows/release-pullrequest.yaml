@@ -52,3 +52,25 @@ jobs:
       - name: go test -race
         working-directory: go/kubectl-krateo-pam
         run: go test -race ./...
+  # The release archives are cross-built and packaged on every PR, with the script
+  # release-tag runs (no signing, no upload).
+  package-kubectl-krateo-pam:
+    name: kubectl-krateo-pam / package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go/kubectl-krateo-pam/go.mod
+      - name: Cross-build and package
+        run: go/kubectl-krateo-pam/hack/package.sh 0.0.0-pr "$RUNNER_TEMP/dist"
+      - name: Check the archives
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dist"
+          archives=(kubectl-krateo-pam_0.0.0-pr_*.tar.gz)
+          test "${#archives[@]}" = 4
+          sha256sum -c kubectl-krateo-pam_0.0.0-pr_checksums.txt
+          tar -tzf kubectl-krateo-pam_0.0.0-pr_linux_amd64.tar.gz | sort

@@ -20,3 +20,60 @@ jobs:
       build_args: |
         VERSION=${{ github.ref_name }}
         BUILD=${{ github.sha }}
+
+  # The kubectl credential plugin (authn#231): four binaries, checksums, keyless cosign
+  # bundles and build provenance, attached to this tag's GitHub Release. The release itself
+  # is created by release-notes (a separate workflow on the same tag event), so this job
+  # uploads into it, or creates it if it is not there yet.
+  kubectl-krateo-pam:
+    name: kubectl-krateo-pam release assets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go/kubectl-krateo-pam/go.mod
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Build and package
+        run: go/kubectl-krateo-pam/hack/package.sh "$TAG" "$RUNNER_TEMP/dist"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/dist/kubectl-krateo-pam_*.tar.gz
+      - name: Sign the archives and the checksums (cosign, keyless)
+        working-directory: ${{ runner.temp }}/dist
+        run: |
+          set -euo pipefail
+          for f in kubectl-krateo-pam_*.tar.gz "kubectl-krateo-pam_${TAG}_checksums.txt"; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+      - name: Upload to the release
+        working-directory: ${{ runner.temp }}/dist
+        run: |
+          set -euo pipefail
+          # release-notes creates the release on the same tag event: wait briefly for it,
+          # then create it here if it still does not exist (its step reuses an existing one).
+          for i in 1 2 3 4 5 6; do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            [ "$i" = 3 ] && { gh release create "$TAG" --title "$TAG" --notes "" --verify-tag >/dev/null 2>&1 || true; }
+            sleep 10
+          done
+          gh release view "$TAG" >/dev/null
+          for f in kubectl-krateo-pam_*; do
+            if gh release view "$TAG" --json assets -q '.assets[].name' | grep -qxF "$f"; then
+              # Never replace an asset: an identical one is kept, a different one fails the job.
+              mkdir -p "$RUNNER_TEMP/existing"
+              gh release download "$TAG" -p "$f" -D "$RUNNER_TEMP/existing" --clobber
+              if cmp -s "$f" "$RUNNER_TEMP/existing/$f"; then echo "$f already attached, identical"; continue; fi
+              echo "::error::$f is already attached to $TAG and differs; refusing to overwrite"
+              exit 1
+            fi
+            gh release upload "$TAG" "$f"
+          done
