@@ -6,15 +6,42 @@ access-only kubeconfig. It changes nothing on the authn server or the gateway.
 
 ## Install
 
-Release binaries (darwin and linux, amd64 and arm64, with checksums, a cosign signature and a build
-attestation) are attached to the authn GitHub Release. Until the release workflow publishes them:
+Each authn release carries, as assets of its GitHub Release (`<tag>` is the release tag):
+
+- `kubectl-krateo-pam_<tag>_<os>_<arch>.tar.gz` for `darwin` and `linux`, `amd64` and `arm64` (the binary, `LICENSE`, this README);
+- `kubectl-krateo-pam_<tag>_checksums.txt` (sha256);
+- a `<file>.sigstore.json` cosign bundle for every archive and for the checksums file.
 
 ```console
-$ cd go/kubectl-krateo-pam && go build -trimpath -o kubectl-krateo-pam .
-$ install kubectl-krateo-pam /usr/local/bin/      # any directory on PATH
+$ TAG=<tag>; OS=linux; ARCH=amd64     # os: darwin|linux, arch: amd64|arm64
+$ gh release download "$TAG" -R krateo-platformops/authn -p "kubectl-krateo-pam_${TAG}_${OS}_${ARCH}.tar.gz*" -p "kubectl-krateo-pam_${TAG}_checksums.txt*"
+$ tar -xzf "kubectl-krateo-pam_${TAG}_${OS}_${ARCH}.tar.gz"
+$ install "kubectl-krateo-pam_${TAG}_${OS}_${ARCH}/kubectl-krateo-pam" /usr/local/bin/   # any directory on PATH
+$ kubectl krateo-pam version
 ```
 
 With the binary on `PATH`, `kubectl krateo-pam ...` works as a kubectl plugin.
+
+### Verify
+
+The archives are signed keyless (Sigstore, through the release workflow's GitHub OIDC identity), and have a
+GitHub build-provenance attestation. Check the signature and the checksum:
+
+```console
+$ cosign verify-blob \
+    --bundle "kubectl-krateo-pam_${TAG}_${OS}_${ARCH}.tar.gz.sigstore.json" \
+    --certificate-identity-regexp '^https://github.com/krateo-platformops/authn/.github/workflows/release-tag.yaml@refs/tags/' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    "kubectl-krateo-pam_${TAG}_${OS}_${ARCH}.tar.gz"
+$ cosign verify-blob --bundle "kubectl-krateo-pam_${TAG}_checksums.txt.sigstore.json" \
+    --certificate-identity-regexp '^https://github.com/krateo-platformops/authn/.github/workflows/release-tag.yaml@refs/tags/' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    "kubectl-krateo-pam_${TAG}_checksums.txt"
+$ sha256sum --ignore-missing -c "kubectl-krateo-pam_${TAG}_checksums.txt"     # shasum -a 256 -c on macOS
+$ gh attestation verify "kubectl-krateo-pam_${TAG}_${OS}_${ARCH}.tar.gz" -R krateo-platformops/authn
+```
+
+To build from source instead: `cd go/kubectl-krateo-pam && go build -trimpath -o kubectl-krateo-pam .`
 
 ## Use
 
