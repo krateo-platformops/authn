@@ -244,10 +244,10 @@ func runSession(args []string) int {
 	return code
 }
 
-// childEnv is the shell's environment: the caller's, with KUBECONFIG and the
-// socket path set. Neither is a secret.
+// childEnv is the shell's environment: the caller's, with KUBECONFIG, the
+// socket path and KUBECACHEDIR set. None is a secret.
 func childEnv(env []string, kubeconfig, socket, grant string) []string {
-	drop := map[string]bool{"KUBECONFIG": true, socketEnv: true, "KRATEO_PAM_GRANT": true}
+	drop := map[string]bool{"KUBECONFIG": true, socketEnv: true, "KRATEO_PAM_GRANT": true, "KUBECACHEDIR": true}
 	out := make([]string, 0, len(env)+3)
 	for _, e := range env {
 		name := e
@@ -261,5 +261,7 @@ func childEnv(env []string, kubeconfig, socket, grant string) []string {
 			out = append(out, e)
 		}
 	}
-	return append(out, "KUBECONFIG="+kubeconfig, socketEnv+"="+socket, "KRATEO_PAM_GRANT="+grant)
+	return append(out, "KUBECONFIG="+kubeconfig, socketEnv+"="+socket, "KRATEO_PAM_GRANT="+grant,
+		// kubectl (1.25 and later) keeps its discovery and HTTP cache here: it goes with the directory.
+		"KUBECACHEDIR="+filepath.Join(filepath.Dir(kubeconfig), "cache"))
 }

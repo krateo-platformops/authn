@@ -58,7 +58,7 @@ krateo-pam: session ended; the tokens were held in memory only and are gone
 2. It signs the person in: authorization request with PKCE S256, a random `state`, `acr_values` and `max_age`;
    a callback listener on `127.0.0.1` only that accepts one callback within 5 minutes; then `POST /oidc/stepup`
    (the step-up token) and `POST /pam/exchange` (the grant-bound `krateo-pam` token).
-3. It starts the shell with `KUBECONFIG=<dir>/kubeconfig` and `KRATEO_PAM_SOCKET=<dir>/socket`.
+3. It starts the shell with `KUBECONFIG=<dir>/kubeconfig`, `KRATEO_PAM_SOCKET=<dir>/socket` and `KUBECACHEDIR=<dir>/cache` (any inherited `KUBECACHEDIR` is replaced), so kubectl's discovery and HTTP cache for the gateway host go into the session directory instead of `~/.kube/cache`.
 4. Each `kubectl` command runs `kubectl-krateo-pam credential`, which asks the socket for the current token and
    prints one `ExecCredential` on stdout. Outside a session it exits non-zero and points to `session`.
 5. About 60 seconds before the token expires the session renews it: if the step-up token is still young enough
@@ -74,7 +74,7 @@ A refusal by authn is shown with its cause (`details.causes[0].reason`) and what
 ## Security properties
 
 - No token on disk, in argv, in the environment or in logs. Tokens live in the `session` process's memory.
-  The environment carries only `KUBECONFIG` and the socket path.
+  The environment carries only `KUBECONFIG`, the socket path and `KUBECACHEDIR`. Nothing of the session is left behind: the kubectl cache (which holds no credential) is removed with the directory. `KUBECACHEDIR` is honoured by kubectl 1.25 and later (cli-runtime `genericclioptions/config_flags.go`, `getDefaultCacheDir`); an older kubectl ignores it and writes `~/.kube/cache`, which holds no credential either.
 - The socket sits in a `0700` directory, and the session checks the peer's uid (`SO_PEERCRED` on linux,
   `LOCAL_PEERCRED` on darwin) against its own. It serves only the `krateo-pam` token, never the step-up token.
 - The callback listener binds `127.0.0.1` only, checks `state`, accepts one callback, and ends after 5 minutes.
