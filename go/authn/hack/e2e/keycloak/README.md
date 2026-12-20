@@ -62,11 +62,17 @@ How it is wired, and why:
   (`lib.sh`'s `authorize`: password form, OTP form, `URL_HAS_PKCE=1` because the URL carries the plugin's own PKCE challenge), and GETs the plugin's
   loopback callback with the code and state. On failure it sends the callback an `error`, so the plugin stops at once. The last OTP window used
   per user is kept in a file, because Keycloak refuses a code reused within its window (each hook call is a new process).
-- **Keycloak** runs with `KC_DYNAMIC_HOSTNAME=1` (`cluster.sh`): no fixed `KC_HOSTNAME`, so the issuer follows the host of the request. The plugin
-  requires an `https` issuer or a loopback one, and checks that the discovery document names exactly that issuer, so it uses
-  `http://127.0.0.1:<port-forward>/realms/krateo`. authn sends its token request to the in-cluster URL and sees the in-cluster issuer. The client
+- **Keycloak** runs with `KC_FRONTEND_URL=http://localhost:48086` (`cluster.sh`; the port is `KC_FRONTEND_PORT`, checked free like 8250, and the script
+  port-forwards the Keycloak Service to it): `KC_HOSTNAME` is that URL and `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true`. The issuer and the authorization
+  endpoint are then always `http://localhost:48086/realms/krateo`, whoever asks, while the token, userinfo and jwks endpoints follow the host of the
+  request, so authn, which asks at the in-cluster URL, is sent to in-cluster endpoints. Both options exist in Keycloak 26.4
+  (`quarkus/config-api/.../HostnameV2Options.java` `hostname`, `hostname-backchannel-dynamic`; https://www.keycloak.org/server/hostname: the second needs
+  the first as a full URL). The plugin requires an `https` or loopback issuer and checks the discovery document names exactly it, so
+  `--issuer` is `http://localhost:48086/realms/krateo`. authn's OIDCConfig `keycloak-pam` sets `issuer` to that URL and keeps `discoveryURL` in-cluster;
+  authn rejects a `spec.issuer` that differs from the discovery document's (`resolvers/oidcconfig.go`, `ErrIssuerConflict`), and here they are equal.
+  Only this e2e sets `KC_FRONTEND_URL`; the other scenarios keep `KC_HOSTNAME` at the in-cluster URL. The client
   `krateo-pam-cli` is public with PKCE S256 and redirect URI `http://127.0.0.1:8250/callback` (so port 8250 must be free); its OIDCConfig
-  `keycloak-pam` has `listed: false` and a `stepUp` block.
+  has `listed: false` and a `stepUp` block.
 - **The hop** comes from the PAM hop kit (`hack/pam-hop-kit` of the private repo `krateo-agentiko/agentgateway-policies`), read with `gh api` at the commit in
   `HOP_KIT_SHA` (a full SHA; or `HOP_KIT_DIR` for a local copy). It installs the real break-glass chart (Grant CRD, admission policy, controller, credentials
   namespace), the audit collector with a ClickHouse fixture, the gateway and the hop. Its private chart and image use your own

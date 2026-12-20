@@ -43,13 +43,15 @@ if [[ -z "${PAM_PLUGIN_INNER:-}" ]]; then
   [[ "$CLUSTER" == pam-plugin-e2e* ]] || { echo "pam-plugin.sh: CLUSTER must start with pam-plugin-e2e (got $CLUSTER)" >&2; exit 2; }
   for t in git docker kind kubectl helm go gh curl jq openssl; do command -v "$t" >/dev/null || { echo "pam-plugin.sh: $t is required" >&2; exit 2; }; done
   if (exec 3<>/dev/tcp/127.0.0.1/8250) 2>/dev/null; then echo "pam-plugin.sh: 127.0.0.1:8250 is in use: the plugin's callback port (the Keycloak client's redirect URI)" >&2; exit 2; fi
-  export CLUSTER KEEP=${KEEP:-0} WORKDIR=${WORKDIR:-${TMPDIR:-/tmp}/pam-e2e}
+  KC_FRONTEND_PORT=${KC_FRONTEND_PORT:-48086}
+  if (exec 3<>/dev/tcp/127.0.0.1/"$KC_FRONTEND_PORT") 2>/dev/null; then echo "pam-plugin.sh: 127.0.0.1:$KC_FRONTEND_PORT is in use: Keycloak's frontend port (set KC_FRONTEND_PORT)" >&2; exit 2; fi
+  export CLUSTER KEEP=${KEEP:-0} WORKDIR=${WORKDIR:-${TMPDIR:-/tmp}/pam-e2e} KC_FRONTEND_PORT
   mkdir -p "$WORKDIR"
-  KC_DYNAMIC_HOSTNAME=1 SCENARIO=$HERE/pam-plugin.sh PAM_PLUGIN_INNER=1 exec "$HERE/kind.sh"
+  KC_FRONTEND_URL=http://localhost:$KC_FRONTEND_PORT SCENARIO=$HERE/pam-plugin.sh PAM_PLUGIN_INNER=1 exec "$HERE/kind.sh"
 fi
 
 # ---- inner: runs inside cluster.sh, with its exports (KUBECONFIG, NS, AUTHN_URL, KC_*, REALM, TEST_PASSWORD, TOTP_SEED, ...).
-: "${KUBECONFIG:?}" "${NS:?}" "${AUTHN_URL:?}" "${KC_CURL_ARGS:?}" "${REALM:?}" "${CLUSTER:?}" "${AUTHN_CHART:?}" "${WORKDIR:?}"
+: "${KUBECONFIG:?}" "${NS:?}" "${AUTHN_URL:?}" "${KC_CURL_ARGS:?}" "${REALM:?}" "${CLUSTER:?}" "${KC_FRONTEND_URL:?}" "${AUTHN_CHART:?}" "${WORKDIR:?}"
 export LC_ALL=C
 HOP_KIT_SHA=${HOP_KIT_SHA:-7caadff04c1c674db87aacb8c0d2360c74821517} # TODO: the merge commit of krateo-agentiko/agentgateway-policies#292
 SESSION_TIMEOUT=${SESSION_TIMEOUT:-240}
@@ -73,6 +75,14 @@ step "build the plugin"
 (cd "$(git -C "$HERE" rev-parse --show-toplevel)/go/kubectl-krateo-pam" && go build -trimpath -o "$BIN" .) || die "go build"
 "$BIN" version
 
+ISSUER=$KC_FRONTEND_URL/realms/$REALM
+# The plugin and the browser hook reach Keycloak at its frontend URL, so the host needs that port forwarded.
+"${K[@]}" -n "$NS" port-forward svc/keycloak "${KC_FRONTEND_PORT:?}:8080" > "$RUN/kc-pf.log" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 1 40); do curl -sf -o /dev/null "$ISSUER/.well-known/openid-configuration" && break; sleep 1; done
+DOC_ISSUER=$(curl -sf "$ISSUER/.well-known/openid-configuration" | jq -r .issuer) || die "Keycloak not reachable at $ISSUER: $(cat "$RUN/kc-pf.log")"
+[[ "$DOC_ISSUER" == "$ISSUER" ]] || die "Keycloak's issuer is $DOC_ISSUER, expected $ISSUER"
+
 step "Keycloak: public client krateo-pam-cli, users $R and $A (group admins, password + OTP)"
 for u in "$R" "$A"; do
   CLIENT_ID=krateo-pam-cli PUBLIC_CLIENT=true REDIRECT_URI=http://127.0.0.1:8250/callback TEST_USER=$u TEST_GROUP=admins \
@@ -83,6 +93,9 @@ apiVersion: oidc.authn.krateo.io/v1alpha1
 kind: OIDCConfig
 metadata: { name: keycloak-pam, namespace: $NS }
 spec:
+  # The issuer is Keycloak's fixed frontend URL; authn reads discovery at the in-cluster URL, whose document names the same issuer
+  # (authn refuses a spec.issuer that differs from it, resolvers/oidcconfig.go ErrIssuerConflict) and in-cluster token and jwks endpoints.
+  issuer: $ISSUER
   discoveryURL: $KC_URL/realms/$REALM/.well-known/openid-configuration
   redirectURI: "http://127.0.0.1:8250/callback"
   clientID: krateo-pam-cli
@@ -120,8 +133,6 @@ GWPORT=""
 for _ in $(seq 1 40); do GWPORT=$(sed -nE 's/.*127\.0\.0\.1:([0-9]+).*/\1/p' "$RUN/gw-pf.log" | head -1); [[ -n "$GWPORT" ]] && break; sleep 0.5; done
 [[ -n "$GWPORT" ]] || die "gateway port-forward: $(cat "$RUN/gw-pf.log")"
 SERVER=https://localhost:$GWPORT/pam/k8s
-KPORT=$(sed -nE 's/.*127\.0\.0\.1:([0-9]+).*/\1/p' <<<"$KC_CURL_ARGS")
-ISSUER=http://127.0.0.1:$KPORT/realms/$REALM
 echo "gateway $SERVER, issuer $ISSUER, authn $AUTHN_URL, grant $G"
 "$KIT/verify.sh" --kubeconfig "$KUBECONFIG" --context "$CTX" --namespace "$NS" || die "the kit's own verify.sh failed"
 

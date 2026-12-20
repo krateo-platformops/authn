@@ -19,9 +19,12 @@
 #   WORKDIR=${TMPDIR:-/tmp}/authn-e2e-keycloak
 #   SKIP=                     passed to stepup.sh, e.g. "d e f" for a quick run (f, the
 #                             step-up sweep, waits for a real expiry: about 20 minutes)
-#   KC_DYNAMIC_HOSTNAME=0     1: no KC_HOSTNAME, so Keycloak's issuer follows the host of each request. A client that reaches it
-#                             on 127.0.0.1 (the kubectl-krateo-pam e2e) then sees an issuer of its own host, while authn,
-#                             which sends its token request to the in-cluster URL, sees the in-cluster one
+#   KC_FRONTEND_URL=          e.g. http://localhost:48086: Keycloak's fixed frontend URL (KC_HOSTNAME) with
+#                             KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true, so the issuer and the authorization endpoint are that URL
+#                             for everyone, while the token, userinfo and jwks endpoints follow the host of the request
+#                             (authn, which asks at the in-cluster URL, is sent to the in-cluster one). Unset: KC_HOSTNAME is the
+#                             in-cluster URL, as the other scenarios expect. For a client that signs in on the host through a
+#                             port-forward on that port (the kubectl-krateo-pam e2e)
 #   SCENARIO=                 a script to run instead of stepup.sh, guard.sh and fullpath.sh, after the setup; its exit status is
 #                             the script's. It gets the exports below (pam-plugin.sh uses it)
 #   UNINSTALL=0               1: helm uninstall authn and delete NS at the end. The CRDs are
@@ -99,8 +102,9 @@ if [[ -n "$AUTHN_IMAGE_DIGEST" && "$IMAGE_ID" != *"@$AUTHN_IMAGE_DIGEST" ]]; the
 fi
 
 KC_HOSTNAME_ENV="        - { name: KC_HOSTNAME, value: \"$KC_URL\" }"
-[[ "${KC_DYNAMIC_HOSTNAME:-0}" == 1 ]] && KC_HOSTNAME_ENV="        - { name: KC_HOSTNAME_STRICT, value: \"false\" }"
-step "Keycloak $KC_IMAGE (start-dev, KC_HOSTNAME=$KC_URL)"
+[[ -n "${KC_FRONTEND_URL:-}" ]] && KC_HOSTNAME_ENV="        - { name: KC_HOSTNAME, value: \"$KC_FRONTEND_URL\" }
+        - { name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: \"true\" }"
+step "Keycloak $KC_IMAGE (start-dev, KC_HOSTNAME=${KC_FRONTEND_URL:-$KC_URL})"
 kubectl -n "$NS" create secret generic keycloak-admin --from-literal=username="$KC_ADMIN_USER" \
   --from-literal=password="$KC_ADMIN_PASSWORD" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 cat <<EOF | kubectl apply -f - >/dev/null
