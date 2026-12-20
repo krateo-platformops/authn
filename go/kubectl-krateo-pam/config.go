@@ -160,36 +160,39 @@ func (c *config) loadCA() error {
 	if err != nil {
 		return fmt.Errorf("--certificate-authority: %w", err)
 	}
-	pool, err := poolWith(b)
+	pool, clean, err := poolWith(b)
 	if err != nil {
 		return fmt.Errorf("--certificate-authority %s: %w", c.CAFile, err)
 	}
-	c.CAPool, c.CAPEM = pool, b
+	c.CAPool, c.CAPEM = pool, clean
 	return nil
 }
 
-// poolWith appends the PEM certificates in b to a copy of the system pool.
-func poolWith(b []byte) (*x509.CertPool, error) {
-	n := 0
+// poolWith keeps only the CERTIFICATE blocks of b that parse (a combined PEM
+// may hold a private key, which must never reach the kubeconfig), appends them
+// to a copy of the system pool, and returns the pool and the re-encoded PEM.
+func poolWith(b []byte) (*x509.CertPool, []byte, error) {
+	var clean []byte
 	for rest := b; ; {
 		var blk *pem.Block
 		blk, rest = pem.Decode(rest)
 		if blk == nil {
 			break
 		}
-		if blk.Type == "CERTIFICATE" {
-			if _, err := x509.ParseCertificate(blk.Bytes); err == nil {
-				n++
-			}
+		if blk.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(blk.Bytes); err == nil {
+			clean = append(clean, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: blk.Bytes})...)
 		}
 	}
-	if n == 0 {
-		return nil, errors.New("no PEM certificate found")
+	if len(clean) == 0 {
+		return nil, nil, errors.New("no PEM certificate found")
 	}
 	pool, err := x509.SystemCertPool()
 	if err != nil || pool == nil {
 		pool = x509.NewCertPool()
 	}
-	pool.AppendCertsFromPEM(b)
-	return pool, nil
+	pool.AppendCertsFromPEM(clean)
+	return pool, clean, nil
 }

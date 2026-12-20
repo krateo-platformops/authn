@@ -503,7 +503,7 @@ func TestCustomCA(t *testing.T) {
 	if _, err := newClient(srv.URL, nil).Exchange(context.Background(), "t", "g", time.Now()); err == nil {
 		t.Fatal("an unknown CA was trusted")
 	}
-	pool, err := poolWith(caPEM)
+	pool, _, err := poolWith(caPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,5 +571,32 @@ func TestPlanRenewalUsesGivenLimit(t *testing.T) {
 	}
 	if _, a := planRenewal(now, exp, now, 80*time.Second); a != newStepUp {
 		t.Fatal(a)
+	}
+}
+
+func TestCustomCADropsPrivateKey(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("secret-key-bytes")})
+	f := filepath.Join(t.TempDir(), "combined.pem")
+	if err := os.WriteFile(f, append(append([]byte("junk\n"), key...), certPEM...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &config{CAFile: f}
+	if err := c.loadCA(); err != nil {
+		t.Fatal(err)
+	}
+	kc := kubeconfigFor("https://gw.example/pam/k8s", "/x", "g", c.CAPEM)
+	if strings.Contains(kc, "PRIVATE KEY") || strings.Contains(string(c.CAPEM), "PRIVATE KEY") {
+		t.Fatal("private key reached the kubeconfig")
+	}
+	if !strings.Contains(kc, "certificate-authority-data: "+base64.StdEncoding.EncodeToString(certPEM)) {
+		t.Fatal("certificate missing")
+	}
+	data := strings.SplitAfter(kc, "certificate-authority-data: ")[1]
+	raw, _ := base64.StdEncoding.DecodeString(strings.SplitN(data, "\n", 2)[0])
+	if strings.Contains(string(raw), "PRIVATE") || strings.Contains(string(raw), "secret-key-bytes") {
+		t.Fatal("key in the decoded data")
 	}
 }
