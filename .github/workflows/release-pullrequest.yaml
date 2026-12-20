@@ -114,5 +114,6 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          ! git rev-parse --git-dir >/dev/null 2>&1   # really outside a repository
+          # really outside a repository
+          if git rev-parse --git-dir >/dev/null 2>&1; then echo "::error::$PWD is inside a git repository"; exit 1; fi
           gh release view 0.76.0 --json tagName -q .tagName
