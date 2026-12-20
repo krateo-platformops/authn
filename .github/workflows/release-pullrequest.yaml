@@ -29,3 +29,12 @@ jobs:
       crd_drift: true
       test_args: -race -coverprofile=coverage.txt -covermode=atomic ./...
     secrets: inherit
+  # The kubectl credential plugin (a separate module, #231): vet, gofmt and unit tests.
+  checks-kubectl-krateo-pam:
+    uses: krateo-platformops/.github/.github/workflows/component-go-checks.yaml@7da11cb60cee5cbfc7d9e8c9328692807b43cefd # 2.0.0
+    with:
+      module: go/kubectl-krateo-pam
+      fmt_check: true
+      tidy_check: true
+      test_args: -race -coverprofile=coverage.txt -covermode=atomic ./...
+    secrets: inherit
