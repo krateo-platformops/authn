@@ -35,6 +35,8 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
+      # gh runs from outside the checkout (the dist dir), so it cannot infer the repo from git.
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -60,12 +62,29 @@ jobs:
           set -euo pipefail
           # release-notes creates the release on the same tag event: wait briefly for it,
           # then create it here if it still does not exist (its step reuses an existing one).
+          # Only "release not found" keeps the wait going; any other gh error fails here, loudly.
+          release_exists() {
+            local out
+            if out=$(gh release view "$TAG" 2>&1); then return 0; fi
+            case "$out" in
+              *"release not found"*) return 1 ;;
+            esac
+            echo "::error::gh release view $TAG failed: $out"
+            exit 1
+          }
+          found=0
           for i in 1 2 3 4 5 6; do
-            gh release view "$TAG" >/dev/null 2>&1 && break
-            [ "$i" = 3 ] && { gh release create "$TAG" --title "$TAG" --notes "" --verify-tag >/dev/null 2>&1 || true; }
+            if release_exists; then found=1; break; fi
+            if [ "$i" = 3 ]; then
+              # A create that loses the race to release-notes is fine: the next check sees it.
+              gh release create "$TAG" --title "$TAG" --notes "" --verify-tag || echo "::warning::gh release create failed (see above); checking again"
+            fi
             sleep 10
           done
-          gh release view "$TAG" >/dev/null
+          if [ "$found" = 0 ] && ! release_exists; then
+            echo "::error::release $TAG does not exist and could not be created"
+            exit 1
+          fi
           for f in kubectl-krateo-pam_*; do
             if gh release view "$TAG" --json assets -q '.assets[].name' | grep -qxF "$f"; then
               # Never replace an asset: an identical one is kept, a different one fails the job.

@@ -99,3 +99,20 @@ jobs:
           kind version
       - name: pam-plugin.sh (public mode)
         run: go/authn/hack/e2e/keycloak/pam-plugin.sh
+  # gh runs outside the checkout in release-tag's upload step; prove it resolves the repo
+  # from GH_REPO there (read-only, against an existing release).
+  gh-outside-checkout:
+    name: release-tag / gh resolves the repo outside the checkout
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: gh release view from outside a git repository
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          ! git rev-parse --git-dir >/dev/null 2>&1   # really outside a repository
+          gh release view 0.76.0 --json tagName -q .tagName
