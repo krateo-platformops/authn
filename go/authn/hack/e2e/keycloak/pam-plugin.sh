@@ -14,7 +14,7 @@
 #   T7  after exit: the session directory is gone; nothing in $HOME/.kube mentions krateo-pam; `credential` outside a session fails
 #   T8  G revoked; R: session --grant G -> grant_revoked, no shell
 #   audit  rows in the hop kit's collector (ClickHouse): grant.exchange success with approver A (not R), denied rows for
-#          grant_not_active, requester_mismatch and grant_revoked, pam.request success (T4) and denied subresource_not_allowed (T6)
+#          grant_not_active, requester_mismatch and grant_revoked, pam.request success (T4) and, for T6, pam.stream denied subresource_not_allowed (the open record, subresource exec)
 #
 # Two modes, PAM_E2E_MODE:
 #   public (default)  The public parts only, for authn's own CI job: real Keycloak with OTP, authn, the real break-glass chart (Grant CRD,
@@ -343,15 +343,18 @@ step "T8 $R revokes $G; session"
 session t8 "$R" marker
 refused t8 grant_revoked "T8"
 
-step "audit: grant.exchange records$( (( HAS_HOP )) && echo ", and the hop's pam.request records, in the kit's ClickHouse (default.krateo_audit)" || echo " in the public collector's file")"
+step "audit: grant.exchange records$( (( HAS_HOP )) && echo ", and the hop's pam.request and pam.stream records, in the kit's ClickHouse (default.krateo_audit)" || echo " in the public collector's file")"
 ROWS=$RUN/audit.jsonl
 # n <action> <outcome> [denial_reason]
 n() { jq -s --arg a "$1" --arg o "$2" --arg d "${3:-}" '[.[] | select(.["krateo.action"]==$a and .["krateo.audit.outcome"]==$o and ($d=="" or .["krateo.audit.denial_reason"]==$d))] | length' "$ROWS"; }
 n_approved() { jq -s --arg a "$A" --arg r "$R" '[.[] | select(.["krateo.action"]=="grant.exchange" and .["krateo.audit.outcome"]=="success"
   and .["krateo.audit.approver.user.name"]==$a and $a != $r and ((to_entries | map(.value) | index($r)) != null))] | length' "$ROWS"; }
+# A refused exec is the open record of a stream (krateo.action pam.stream, record_phase open), denied, subresource exec.
+n_exec() { jq -s --arg why subresource_not_allowed '[.[] | select(.["krateo.action"]=="pam.stream" and .["krateo.audit.record_phase"]=="open"
+  and .["krateo.audit.outcome"]=="denied" and .["krateo.audit.denial_reason"]==$why and .["krateo.audit.object_ref.subresource"]=="exec")] | length' "$ROWS"; }
 if (( HAS_HOP )); then
   ch() { "${K[@]}" -n "$NS" exec deploy/ch -- sh -c 'clickhouse-client -u otel_writer --password="$CLICKHOUSE_PASSWORD" -q "$0"' "$1"; }
-  Q="SELECT toJSONString(LogAttributes) FROM default.krateo_audit WHERE LogAttributes['krateo.action'] IN ('grant.exchange','pam.request') FORMAT TSVRaw"
+  Q="SELECT toJSONString(LogAttributes) FROM default.krateo_audit WHERE LogAttributes['krateo.action'] IN ('grant.exchange','pam.request','pam.stream') FORMAT TSVRaw"
   fetch_rows() { ch "$Q" > "$ROWS" 2>> "$RUN/audit.err"; }
 else
   # The collector's file holds one OTLP/JSON request per line; each log record's attributes become one flat object.
@@ -367,7 +370,7 @@ else
   for _ in $(seq 1 40); do
     fetch_rows
     (( $(n_approved) > 0 && $(n grant.exchange denied grant_not_active) > 0 && $(n grant.exchange denied requester_mismatch) > 0 \
-      && $(n grant.exchange denied grant_revoked) > 0 && ( ! HAS_HOP || ( $(n pam.request success) > 0 && $(n pam.request denied subresource_not_allowed) > 0 ) ) )) && break
+      && $(n grant.exchange denied grant_revoked) > 0 && ( ! HAS_HOP || ( $(n pam.request success) > 0 && $(n_exec) > 0 ) ) )) && break
     sleep 5
   done
   (( $(n_approved) > 0 )) && pass "audit: grant.exchange success, approver $A, user $R ($(n_approved) row(s))" || fail "audit: no grant.exchange success with approver $A for $R"
@@ -376,8 +379,8 @@ else
   done
   if (( HAS_HOP )); then
     (( $(n pam.request success) > 0 )) && pass "audit: pam.request success ($(n pam.request success) row(s), T4)" || fail "audit: no pam.request success"
-    (( $(n pam.request denied subresource_not_allowed) > 0 )) && pass "audit: pam.request denied subresource_not_allowed ($(n pam.request denied subresource_not_allowed) row(s), T6)" || fail "audit: no pam.request denied subresource_not_allowed"
-  else echo "SKIPPED (no hop) audit: pam.request success (T4) and denied subresource_not_allowed (T6)"; fi
+    (( $(n_exec) > 0 )) && pass "audit: pam.stream open denied subresource_not_allowed, subresource exec ($(n_exec) row(s), T6)" || fail "audit: no pam.stream open denied subresource_not_allowed for exec"
+  else echo "SKIPPED (no hop) audit: pam.request success (T4) and, for T6, pam.stream denied subresource_not_allowed (the open record, subresource exec)"; fi
   echo "rows by action/outcome/denial_reason:"
   jq -rs 'group_by([.["krateo.action"], .["krateo.audit.outcome"], .["krateo.audit.denial_reason"]]) | .[] | "\(.[0]["krateo.action"]) \(.[0]["krateo.audit.outcome"]) \(.[0]["krateo.audit.denial_reason"] // "-") x\(length)"' "$ROWS"
 fi

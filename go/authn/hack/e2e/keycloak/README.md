@@ -93,7 +93,7 @@ and `pama` (A), each with a password and an OTP, on one Grant G (scope `view`, 3
 | T6 | kit only; inside: `kubectl exec` is refused, and the same request by curl shows the hop's `Status`: 403, `details.causes[0].reason` `subresource_not_allowed` |
 | T7 | after the shell exits: the session directory is gone; nothing under the run's `$HOME/.kube` mentions `krateo-pam` (`HOME` is a temp directory for the run); `kubectl-krateo-pam credential` outside a session exits non-zero with "not inside a session" |
 | T8 | R revokes G; `session --grant G` is refused `grant_revoked`, no shell |
-| audit | `grant.exchange` success with approver A and user R; `grant.exchange` denied for `grant_not_active`, `requester_mismatch` and `grant_revoked` (public: the collector's file; kit: the kit's ClickHouse, `default.krateo_audit`, which also holds `pam.request` success for T4 and denied `subresource_not_allowed` for T6). If the records cannot be read the script says `audit: NOT EXPOSED` and asserts nothing |
+| audit | `grant.exchange` success with approver A and user R; `grant.exchange` denied for `grant_not_active`, `requester_mismatch` and `grant_revoked` (public: the collector's file; kit: the kit's ClickHouse, `default.krateo_audit`, which also holds `pam.request` success for T4, and for T6 a `pam.stream` record, the open record of the refused exec: `record_phase` `open`, outcome `denied`, `denial_reason` `subresource_not_allowed`, `object_ref.subresource` `exec`). If the records cannot be read the script says `audit: NOT EXPOSED` and asserts nothing |
 
 How it is wired, and why:
 - **Browser hook.** `--browser-command pam-browser.sh` gets the plugin's authorization URL, signs the test user in on Keycloak with curl
