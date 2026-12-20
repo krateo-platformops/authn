@@ -19,6 +19,14 @@
 #   WORKDIR=${TMPDIR:-/tmp}/authn-e2e-keycloak
 #   SKIP=                     passed to stepup.sh, e.g. "d e f" for a quick run (f, the
 #                             step-up sweep, waits for a real expiry: about 20 minutes)
+#   KC_FRONTEND_URL=          e.g. http://localhost:48086: Keycloak's fixed frontend URL (KC_HOSTNAME) with
+#                             KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true, so the issuer and the authorization endpoint are that URL
+#                             for everyone, while the token, userinfo and jwks endpoints follow the host of the request
+#                             (authn, which asks at the in-cluster URL, is sent to the in-cluster one). Unset: KC_HOSTNAME is the
+#                             in-cluster URL, as the other scenarios expect. For a client that signs in on the host through a
+#                             port-forward on that port (the kubectl-krateo-pam e2e)
+#   SCENARIO=                 a script to run instead of stepup.sh, guard.sh and fullpath.sh, after the setup; its exit status is
+#                             the script's. It gets the exports below (pam-plugin.sh uses it)
 #   UNINSTALL=0               1: helm uninstall authn and delete NS at the end. The CRDs are
 #                             applied, never deleted: other installs may use them.
 #
@@ -93,7 +101,10 @@ if [[ -n "$AUTHN_IMAGE_DIGEST" && "$IMAGE_ID" != *"@$AUTHN_IMAGE_DIGEST" ]]; the
   die "running imageID '$IMAGE_ID' is not @$AUTHN_IMAGE_DIGEST"
 fi
 
-step "Keycloak $KC_IMAGE (start-dev, KC_HOSTNAME=$KC_URL)"
+KC_HOSTNAME_ENV="        - { name: KC_HOSTNAME, value: \"$KC_URL\" }"
+[[ -n "${KC_FRONTEND_URL:-}" ]] && KC_HOSTNAME_ENV="        - { name: KC_HOSTNAME, value: \"$KC_FRONTEND_URL\" }
+        - { name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: \"true\" }"
+step "Keycloak $KC_IMAGE (start-dev, KC_HOSTNAME=${KC_FRONTEND_URL:-$KC_URL})"
 kubectl -n "$NS" create secret generic keycloak-admin --from-literal=username="$KC_ADMIN_USER" \
   --from-literal=password="$KC_ADMIN_PASSWORD" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 cat <<EOF | kubectl apply -f - >/dev/null
@@ -113,7 +124,7 @@ spec:
         env:
         - { name: KC_BOOTSTRAP_ADMIN_USERNAME, valueFrom: { secretKeyRef: { name: keycloak-admin, key: username } } }
         - { name: KC_BOOTSTRAP_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: keycloak-admin, key: password } } }
-        - { name: KC_HOSTNAME, value: "$KC_URL" }
+$KC_HOSTNAME_ENV
         - { name: KC_HEALTH_ENABLED, value: "true" }
         ports: [{ containerPort: 8080 }]
         readinessProbe: { httpGet: { path: /health/ready, port: 9000 }, periodSeconds: 5 }
@@ -194,6 +205,13 @@ spec:
   allowedGroups: $allowed}
 EOF
 done
+
+if [[ -n "${SCENARIO:-}" ]]; then
+  step "scenario $SCENARIO"
+  export NS WORKDIR
+  "$SCENARIO"
+  exit $?
+fi
 
 step "stepup.sh"
 OIDC_NAME=keycloak OIDC_NAME_STALE=keycloak-stale OIDC_NAME_SWEEP=keycloak-sweep OIDC_NAME_NOMAXAGE=keycloak-nomaxage SWEEP_REWRITE_USER=$REWRITE_USER \

@@ -33,6 +33,8 @@
 #   KC_CURL_ARGS=          extra curl args for every Keycloak request (e.g. --connect-to h:p:127.0.0.1:p)
 #   REALM=krateo           CLIENT_ID=portal    CLIENT_SECRET    REDIRECT_URI
 #   TEST_USER=alice        TEST_PASSWORD       TOTP_SEED        TEST_GROUP=devs
+#   PUBLIC_CLIENT=false    true: a public client (no secret, PKCE S256 required), for a CLI such as
+#                          kubectl-krateo-pam; CLIENT_SECRET is then not needed
 #   FULL_PATH=false        the groups mapper's "full.path": false puts the bare group
 #                          names in the claim (today's behaviour), true the full paths
 #                          ("/admins", "/team/dev")
@@ -77,7 +79,9 @@ if [[ "${1:-}" == loa2-max-age ]]; then
   exit 0
 fi
 
-: "${CLIENT_SECRET:?}" "${REDIRECT_URI:?}" "${TEST_PASSWORD:?}" "${TOTP_SEED:?}"
+: "${REDIRECT_URI:?}" "${TEST_PASSWORD:?}" "${TOTP_SEED:?}"
+PUBLIC_CLIENT=${PUBLIC_CLIENT:-false}
+[[ "$PUBLIC_CLIENT" == true ]] || : "${CLIENT_SECRET:?}"
 CLIENT_ID=${CLIENT_ID:-portal}
 TEST_USER=${TEST_USER:-alice}
 TEST_GROUP=${TEST_GROUP:-devs}
@@ -122,10 +126,11 @@ FLOW_ID=$(adm GET "/$REALM/authentication/flows" | jq -r '.[]|select(.alias=="br
 executions browser-stepup | jq -r '.[] | "realm.sh:   \("  " * .level)\(.displayName)  \(.requirement)"'
 
 # --- the client
-CLIENT=$(jq -nc --arg c "$CLIENT_ID" --arg r "$REDIRECT_URI" --arg s "$CLIENT_SECRET" --arg f "$FLOW_ID" '{
-  clientId:$c, enabled:true, protocol:"openid-connect", publicClient:false, clientAuthenticatorType:"client-secret", secret:$s,
+CLIENT=$(jq -nc --arg c "$CLIENT_ID" --arg r "$REDIRECT_URI" --arg s "${CLIENT_SECRET:-}" --arg f "$FLOW_ID" --argjson pub "$PUBLIC_CLIENT" '{
+  clientId:$c, enabled:true, protocol:"openid-connect", publicClient:$pub,
   standardFlowEnabled:true, directAccessGrantsEnabled:false, implicitFlowEnabled:false, serviceAccountsEnabled:false,
-  redirectUris:[$r], authenticationFlowBindingOverrides:{browser:$f}}')
+  redirectUris:[$r], authenticationFlowBindingOverrides:{browser:$f}}
+  + (if $pub then {attributes:{"pkce.code.challenge.method":"S256"}} else {clientAuthenticatorType:"client-secret", secret:$s} end)')
 CID=$(adm GET "/$REALM/clients?clientId=$CLIENT_ID" | jq -r '.[0].id // empty')
 if [[ -z "$CID" ]]; then
   adm POST "/$REALM/clients" -d "$CLIENT" >/dev/null

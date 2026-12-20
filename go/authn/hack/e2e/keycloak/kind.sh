@@ -11,6 +11,7 @@
 #   KEEP=0                    1: keep the cluster afterwards
 #   KC_IMAGE=quay.io/keycloak/keycloak:26.4
 #   WORKDIR=${TMPDIR:-/tmp}/authn-e2e-keycloak
+#   AUTHN_HELM_EXTRA=         more helm arguments for authn, appended to the image ones (e.g. "--set pam.stepUpMaxAge=5m")
 #   SKIP=                     passed to stepup.sh, e.g. "d e f" for a quick run (f, the
 #                             step-up sweep, waits for a real expiry: about 20 minutes)
 #
@@ -52,5 +53,5 @@ sed -E "s/CHART_VERSION/0.0.0-e2e/g; s/APP_VERSION/0.0.0-e2e/g" "$SRC/helm/authn
 
 NS=krateo-system KC_IMAGE=$KC_IMAGE KC_PULL_POLICY=Never WORKDIR=$WORKDIR \
   AUTHN_CHART=$SRC/helm/authn CRDS_DIR=$SRC/go/authn/crds \
-  AUTHN_HELM_ARGS="--set image.registry= --set image.repository=authn --set image.tag=e2e-$SHA --set image.pullPolicy=Never" \
+  AUTHN_HELM_ARGS="--set image.registry= --set image.repository=authn --set image.tag=e2e-$SHA --set image.pullPolicy=Never${AUTHN_HELM_EXTRA:+ $AUTHN_HELM_EXTRA}" \
   "$HERE/cluster.sh"
