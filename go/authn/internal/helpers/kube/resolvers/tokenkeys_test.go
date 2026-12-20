@@ -169,23 +169,29 @@ func TestDiscoveryFailuresAreClassified(t *testing.T) {
 		return srv.URL
 	}
 	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
 	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://elsewhere.example/doc", http.StatusFound)
 	}))
 	t.Cleanup(redirecting.Close)
 
-	for _, tc := range []struct {
+	cases := []struct {
 		name   string
 		url    string
 		outage bool
 	}{
-		{name: "connection refused", url: gone.URL, outage: true},
+		{name: "connection refused", outage: true}, // url: gone's, set below
 		{name: "503", url: answering(http.StatusServiceUnavailable), outage: true},
 		{name: "429", url: answering(http.StatusTooManyRequests), outage: true},
 		{name: "404", url: answering(http.StatusNotFound)},
 		{name: "a redirect", url: redirecting.URL},
-	} {
+	}
+	// gone is closed last, after every other server of the test exists: a closed
+	// server's port is free, and one created later could be handed the same port,
+	// so the "refused" URL would reach it.
+	cases[0].url = gone.URL
+	gone.Close()
+
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := fetchDiscovery(context.Background(), tc.url)
 			require.ErrorIs(t, err, ErrDiscoveryFailed)
