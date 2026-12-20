@@ -49,3 +49,28 @@ jobs:
       - name: go test -race
         working-directory: go/kubectl-krateo-pam
         run: go test -race ./...
+  # The kubectl credential plugin end to end (#231, public parts): a real Keycloak with OTP, authn, the break-glass chart and the plugin, on kind.
+  # No gateway or hop: T4 and T6 are reported SKIPPED. See go/authn/hack/e2e/keycloak/README.md. kind is pinned by version and checksum.
+  kubectl-krateo-pam-e2e:
+    name: kubectl-krateo-pam (keycloak, kind)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go/kubectl-krateo-pam/go.mod
+      - name: Install kind
+        env:
+          KIND_VERSION: v0.33.0
+          KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          kind version
+      - name: pam-plugin.sh (public mode)
+        run: go/authn/hack/e2e/keycloak/pam-plugin.sh
