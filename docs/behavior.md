@@ -161,6 +161,11 @@ Order of checks (each refusal is the cause of that name in [api](./api.md#pamexc
    that loses a race (`AlreadyExists`) reads the winner and decides the same way. A repeat exchange therefore spends
    no certificate and mints only a fresh token.
 
+The client of this exchange is `kubectl-krateo-pam` (`go/kubectl-krateo-pam`, with its own README): a kubectl
+credential plugin that runs the step-up and the exchange, holds the tokens in one session process's memory and
+hands `kubectl` only the grant-bound token. It uses `/oidc/stepup` and `/pam/exchange` as they are; the server
+has no change for it.
+
 `pam.certSubjectPrefix` and `pam.certGroupPrefix` must start with the reserved `krateo:pam:`, or authn does not
 start. That prefix is reserved on every other path (logins, mappings, clients, delegation policies).
 

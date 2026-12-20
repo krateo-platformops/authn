@@ -26,3 +26,26 @@ jobs:
       crd_drift: true
       test_args: -race -coverprofile=coverage.txt -covermode=atomic ./...
     secrets: inherit
+  # The kubectl credential plugin (a separate module, #231): vet, gofmt and unit tests.
+  checks-kubectl-krateo-pam:
+    uses: krateo-platformops/.github/.github/workflows/component-go-checks.yaml@7da11cb60cee5cbfc7d9e8c9328692807b43cefd # 2.0.0
+    with:
+      module: go/kubectl-krateo-pam
+      fmt_check: true
+      tidy_check: true
+      test_args: -race -coverprofile=coverage.txt -covermode=atomic ./...
+    secrets: inherit
+  # LOCAL_PEERCRED (the darwin peer-uid check) only runs on a real macOS host.
+  kubectl-krateo-pam-macos:
+    name: kubectl-krateo-pam / test (macos)
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go/kubectl-krateo-pam/go.mod
+      - name: go test -race
+        working-directory: go/kubectl-krateo-pam
+        run: go test -race ./...

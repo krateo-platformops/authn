@@ -1,0 +1,37 @@
+// Command kubectl-krateo-pam is a kubectl exec credential plugin for authn's
+// break-glass exchange (POST /pam/exchange). `session` signs the person in
+// with a step-up, exchanges for a grant-bound token and starts a shell whose
+// kubeconfig gets that token from the session through a Unix socket;
+// `credential` is the exec plugin kubectl runs.
+package main
+
+import (
+	"fmt"
+	"os"
+	"time"
+)
+
+const usage = `usage:
+  kubectl krateo-pam session --grant <name> --authn <url> --issuer <url> --server <url> --oidc-config <name>
+  kubectl krateo-pam credential     (run by kubectl inside a session; not for direct use)
+`
+
+func main() { os.Exit(run(os.Args[1:])) }
+
+func run(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "session":
+		return runSession(args[1:])
+	case "credential":
+		return runCredential(os.Stdout, os.Stderr, os.Getenv, func(p string) (string, time.Time, error) { return fetchToken(p) })
+	case "-h", "--help", "help":
+		fmt.Fprint(os.Stderr, usage)
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "krateo-pam: unknown command %q\n%s", args[0], usage)
+	return 2
+}
