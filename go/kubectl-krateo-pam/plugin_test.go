@@ -350,9 +350,10 @@ func TestSessionDirIs0700(t *testing.T) {
 }
 
 func TestChildEnvHasNoToken(t *testing.T) {
-	env := childEnv([]string{"A=1", "KUBECONFIG=/old", "KRATEO_PAM_SOCKET=/old"}, "/d/kubeconfig", "/d/socket", "g")
+	env := childEnv([]string{"A=1", "KUBECONFIG=/old", "KRATEO_PAM_SOCKET=/old", "KUBECACHEDIR=/old"}, "/d/kubeconfig", "/d/socket", "g")
 	joined := strings.Join(env, "\n")
-	if strings.Contains(joined, "/old") || !strings.Contains(joined, "KUBECONFIG=/d/kubeconfig") || !strings.Contains(joined, "KRATEO_PAM_SOCKET=/d/socket") {
+	if strings.Contains(joined, "/old") || !strings.Contains(joined, "KUBECONFIG=/d/kubeconfig") || !strings.Contains(joined, "KRATEO_PAM_SOCKET=/d/socket") ||
+		!strings.Contains(joined, "KUBECACHEDIR=/d/cache") || strings.Count(joined, "KUBECACHEDIR=") != 1 {
 		t.Fatal(joined)
 	}
 }
