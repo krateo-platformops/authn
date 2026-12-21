@@ -133,7 +133,8 @@ cleanup() {
     [[ $CSR_CREATED -eq 1 ]] && echo "  kubectl --context $CTX delete certificatesigningrequest $NAME"
   else
     if [[ $NS_CREATED -eq 1 ]]; then
-      kc delete namespace "$NS" --ignore-not-found --wait=true --timeout=90s >/dev/null 2>&1 \
+      # The wait outlives kc's 30s request timeout, which would cut its watch and warn about a namespace that is only slow to go.
+      kc delete namespace "$NS" --ignore-not-found --wait=true --timeout=90s --request-timeout=100s >/dev/null 2>&1 \
         || echo "WARNING: could not delete namespace $NS; delete it yourself: kubectl --context $CTX delete namespace $NS"
     fi
     if [[ $CSR_CREATED -eq 1 ]]; then
@@ -416,12 +417,12 @@ check_c3() {
   kcfg=$WORK/kubeconfig
   : > "$kcfg"
   chmod 600 "$kcfg"
-  sets=(--kubeconfig "$kcfg" config set-cluster chk --server "$server" --embed-certs=true)
+  sets=(--kubeconfig "$kcfg" config set-cluster chk --server "$server")
   if [[ -n $ca_data ]]; then
     printf '%s' "$ca_data" | openssl base64 -d -A -out "$WORK/ca.pem" 2>/dev/null || { not_run C3 csr-authenticates "cannot decode the context's CA"; return; }
-    sets+=(--certificate-authority "$WORK/ca.pem")
+    sets+=(--certificate-authority "$WORK/ca.pem" --embed-certs=true)
   elif [[ -n $ca_path ]]; then
-    sets+=(--certificate-authority "$ca_path")
+    sets+=(--certificate-authority "$ca_path" --embed-certs=true)
   fi
   [[ $insecure == true ]] && sets+=(--insecure-skip-tls-verify=true)
   [[ -n $sni ]] && sets+=(--tls-server-name "$sni")

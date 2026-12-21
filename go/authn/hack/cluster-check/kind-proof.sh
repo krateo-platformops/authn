@@ -9,7 +9,7 @@
 #   shortttl  a controller manager with --cluster-signing-duration=1h: C2 FAILs naming the granted
 #             lifetime, the rest PASS, exit 1. With --cert-ttl 30m on the same cluster everything
 #             PASSes, so C2 compares, it does not always fail.
-#   nonp      kindnet started with --network-policy=false: C5 FAILs "NetworkPolicy is not enforced",
+#   nonp      a plain CNI config instead of kindnet, which enforces no policy: C5 FAILs "NetworkPolicy is not enforced",
 #             the rest PASS, exit 1.
 set -uo pipefail
 
