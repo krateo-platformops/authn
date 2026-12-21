@@ -90,28 +90,35 @@ if make_cluster shortttl "$T/shortttl.yaml"; then
 fi
 
 step "nonp: a network that does not enforce NetworkPolicy fails C5 and only C5"
-if make_cluster nonp; then
+# kind's own kindnetd has no switch for its NetworkPolicy engine, so this cluster has no kindnet at
+# all: the node gets the plain CNI config old kindnet wrote (ptp + host-local, from the node's pod
+# CIDR), which connects pods on one node and enforces nothing.
+cat > "$T/nonp.yaml" <<'YAML'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  disableDefaultCNI: true
+YAML
+if make_cluster nonp "$T/nonp.yaml"; then
   K="kubectl --kubeconfig $T/nonp.kc --context kind-nonp"
-  # kindnet enforces NetworkPolicy. Its image says how to turn that off: find the flag in its own help
-  # (the flag set differs between kindnet versions; a flag that does not exist crash-loops it).
-  KIMG=$($K -n kube-system get ds kindnet -o jsonpath='{.spec.template.spec.containers[0].image}')
-  docker run --rm --entrypoint /bin/kindnetd "$KIMG" -h > "$T/kindnetd-help.txt" 2>&1
-  echo "kindnet image $KIMG; flags that mention policy or enforcement:"
-  grep -i -B0 -A1 'polic\|enforc' "$T/kindnetd-help.txt" | head -n 20
-  NPFLAG=$(grep -Eo '^ +-[a-z-]*network-?polic[a-z-]*' "$T/kindnetd-help.txt" | head -n 1 | tr -d ' ')
-  if [[ -z $NPFLAG ]]; then bad "no network-policy flag in $KIMG's help: $(grep -c . "$T/kindnetd-help.txt") lines"; grep -v '^ *-\(add_dir\|also\|legacy\|log\|one_\|skip\|stderr\|v \|vmodule\)' "$T/kindnetd-help.txt" | head -n 60; fi
-  if [[ -n $NPFLAG ]]; then
-    $K -n kube-system patch ds kindnet --type=json \
-      -p "[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/command\",\"value\":[\"/bin/kindnetd\",\"$NPFLAG=false\"]}]" >/dev/null \
-      || bad "patch kindnet"
-  fi
-  $K -n kube-system rollout status ds/kindnet --timeout=180s >/dev/null || bad "kindnet rollout"
-  $K -n kube-system get ds kindnet -o jsonpath='{.spec.template.spec.containers[0].command}{"\n"}'
-  $K -n kube-system logs ds/kindnet --tail=-1 2>&1 | grep -i 'network-policy\|networkpolic' | head -n 5
+  NODE=nonp-control-plane
+  CIDR=""
+  for _ in $(seq 1 30); do
+    CIDR=$($K get node "$NODE" -o jsonpath='{.spec.podCIDR}' 2>/dev/null); [[ -n $CIDR ]] && break; sleep 2
+  done
+  [[ -n $CIDR ]] || bad "the node has no pod CIDR"
+  docker exec "$NODE" ls /opt/cni/bin | tr '\n' ' '; echo
+  docker exec -i "$NODE" sh -c 'cat > /etc/cni/net.d/10-plain.conflist' <<JSON || bad "write the CNI config"
+{"cniVersion":"0.3.1","name":"plain","plugins":[
+ {"type":"ptp","ipMasq":false,"ipam":{"type":"host-local","dataDir":"/run/cni-ipam-state","routes":[{"dst":"0.0.0.0/0"}],"ranges":[[{"subnet":"$CIDR"}]]},"mtu":1500},
+ {"type":"portmap","capabilities":{"portMappings":true}}]}
+JSON
+  $K wait --for=condition=Ready node/"$NODE" --timeout=180s >/dev/null || bad "the node did not become Ready with the plain CNI config"
+  $K -n kube-system rollout status deploy/coredns --timeout=180s >/dev/null || bad "coredns did not start"
   # --keep: the namespace stays so a failure can be diagnosed; the cluster is deleted below anyway.
   run_check nonp --timeout 120s --keep
   if [[ $RC -ne 1 ]] || ! grep -q '^PASS C4 ' "$T/nonp.out"; then
-    echo "--- diagnostics"; $K get pods -A -o wide; $K -n kube-system logs ds/kindnet --tail=30
+    echo "--- diagnostics"; $K get pods -A -o wide; docker exec "$NODE" sh -c "ls /etc/cni/net.d; journalctl -u containerd --no-pager 2>/dev/null | tail -n 15"
     for ns in $($K get ns -o name | grep authn-cluster-check); do $K -n "${ns#namespace/}" describe pods | tail -n 60; done
   fi
   expect_rc "$RC" 1
