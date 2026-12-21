@@ -81,6 +81,7 @@ if make_cluster ok; then
   if kubectl --kubeconfig "$T/ok.kc" --context kind-ok get csr,ns -o name | grep -q authn-cluster-check; then bad "the run left objects behind"; else echo "  ok: nothing left behind"; fi
   expect "$T/ok.out" '^nodes that accept ordinary pods: 1$' "the node count is printed (1)"
   one_note "$T/ok.out" ok
+  expect "$T/ok.out" '^NOTE apiserver-egress: by address works: ' "the default cluster: an ipBlock rule reaches the apiserver"
   expect "$T/ok.out" '^PASS C5 .*Paths tested: same node\. Node-to-node enforcement was NOT tested' "a single node: C5 PASS says node-to-node was NOT tested"
   if grep -q '^NOTE no node accepts' "$T/ok.out"; then bad "the no-node note appeared on a cluster with a node"; fi
 
@@ -221,8 +222,11 @@ if curl -fsSL -o "$T/cilium.tgz" "https://helm.cilium.io/cilium-$CILIUM_VERSION.
       $K wait --for=condition=Ready node --all --timeout=180s >/dev/null || bad "cilium: the nodes did not become Ready"
       $K -n kube-system rollout status deploy/coredns --timeout=180s >/dev/null || bad "cilium: coredns did not start"
       run_check cilium --timeout 120s
-      echo "  cilium: exit status $RC"
+      expect_rc "$RC" 0
+      expect_passes_except "$T/cilium.out" ""
       one_note "$T/cilium.out" cilium
+      expect "$T/cilium.out" '^NOTE apiserver-egress: by address is BLOCKED, by port only works: charts that limit egress to the apiserver with an ipBlock will not work on this cluster' "cilium: by address is BLOCKED, by port only works"
+      expect "$T/cilium.out" '^CLUSTER CHECK: PASS$' "the verdict is unchanged: PASS"
     else
       bad "helm install cilium"
       $K -n kube-system get pods -o wide
