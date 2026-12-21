@@ -83,7 +83,7 @@ export LC_ALL=C
 PAM_E2E_MODE=${PAM_E2E_MODE:-public}
 HAS_HOP=1; [[ "$PAM_E2E_MODE" == public ]] && HAS_HOP=0
 # The break-glass chart (Grant CRD, admission policy, controller, the credentials namespace), public on ghcr: version and digest, as the kit pins it.
-BG_VERSION=0.2.158 BG_DIGEST=sha256:51e8d455f96ae6826e497a86b9bcc8111d24d4705960956f1e433d885dea9652
+BG_VERSION=0.2.164 BG_DIGEST=sha256:e5085a3fe41c10709329843283c8ac5c4e2f7f2439e466ed2e8f872a10d6e53f
 # The public collector and a reader of its file (public mode's audit), by tag and digest.
 OTEL_IMAGE=otel/opentelemetry-collector-contrib:0.116.1@sha256:d0ebf65280da2e1b1491d1b93648281afd353d4b9ea19160090303cec9a233bd
 READER_IMAGE=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
@@ -296,14 +296,12 @@ wait_phase Active || die "$G did not become Active (phase: '$(phase)')"
 session t2 "$A" marker
 refused t2 requester_mismatch "T2"
 
-# Active is not yet "bound": the break-glass controller marks a Grant Active in one pass and creates its binding in the next
-# (intervalSeconds, 15s by default). Until then the person signs in and the API server answers Forbidden.
-BINDING=pam-$G-$("${K[@]}" get grant "$G" -o jsonpath='{.metadata.uid}'); T0=$SECONDS
-until "${K[@]}" get clusterrolebinding "$BINDING" >/dev/null 2>&1; do
-  (( SECONDS - T0 > 90 )) && die "no ClusterRoleBinding $BINDING 90s after $G was seen Active: the grant gives no permission"
-  sleep 1
-done
-echo "the grant's binding exists; waited $((SECONDS - T0))s for it"
+# Active means usable: the break-glass controller (0.2.164 on) creates the grant's binding before it marks the Grant Active, so the
+# binding is there now, with the one group authn puts in the certificate. Before that, a session opened at once got Forbidden.
+G_UID=$("${K[@]}" get grant "$G" -o jsonpath='{.metadata.uid}')
+BOUND=$("${K[@]}" get clusterrolebinding "pam-$G-$G_UID" -o json 2>/dev/null | jq -c '[.roleRef.name, (.subjects[] | .kind, .name)]')
+[[ "$BOUND" == "[\"view\",\"Group\",\"krateo:pam:$G:$G_UID\"]" ]] && pass "T2: Active means usable: ClusterRole view is bound to Group krateo:pam:<grant>:<uid>, and nothing else" \
+  || fail "T2: the grant is Active but its binding is '$BOUND' (want ClusterRole view for Group krateo:pam:$G:$G_UID)"
 
 step "T3 $R: session with the shell (T4 and T6 run inside it when there is a hop)"
 session t3 "$R" checks
