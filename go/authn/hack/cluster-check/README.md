@@ -16,7 +16,7 @@ your current context.
 | `--cert-ttl` | `24h` | The certificate lifetime authn will ask for (`AUTHN_KUBECONFIG_CRT_EXPIRES_IN`). Units `h`, `m`, `s`; at least `10m`. |
 | `--image` | pinned `agnhost` from `registry.k8s.io` | Image for the network checks (needs `/agnhost`). Point it at a mirror if the cluster cannot pull it. |
 | `--tls-image` | pinned `curl` image | Image for the apiserver-name check. Mirror it the same way. |
-| `--timeout` | `120s` | How long each wait lasts. |
+| `--timeout` | `120s` | How long each wait lasts: for the CSR, for pods to be scheduled and Ready, for NetworkPolicy to start being enforced. On a cluster whose nodes come from an autoscaled pool, raise it to cover the time a new node takes. |
 | `--keep` | off | Leave the namespace and the CSR in the cluster and print how to remove them. The key is deleted either way. |
 
 It prints what it will create, then one line per check (`PASS <id> …` or `FAIL <id> …`), then
@@ -33,12 +33,18 @@ stop the rest.
 | C2 | **csr-lifetime**: the certificate really lasts the requested TTL, within seven minutes (signers backdate by five). | authn clamps sessions and certificates to what the signer granted. A signer capped at 1h makes every session 1h. |
 | C3 | **csr-authenticates**: the certificate, used against the context's server, authenticates as its CN with its O as a group (`kubectl auth whoami`). | The identities authn mints are only useful if the apiserver trusts the signer, and if the server address clients use does not terminate TLS. |
 | C4 | **apiserver-name**: from a pod, `https://kubernetes.default.svc` resolves and its certificate verifies against the pod's own CA. | It is the default `AUTHN_KUBECONFIG_SERVER_URL`. An HTTP 401 or 403 counts as a pass; only DNS and TLS errors fail. |
-| C5 | **networkpolicy**: in a temporary namespace, both clients reach a server pod first (positive control). Then a policy admits only one of them on that port, shaped like authn's internal-port policy, and the other must be blocked in four consecutive rounds. | The chart's `internal.networkPolicy` only protects the internal port where the network enforces policies. |
+| C5 | **networkpolicy**: in a temporary namespace a server pod and three clients: `allowed`, `denied-same` (it prefers the server's node) and `denied-other` (it prefers another node). All three reach the server first (positive control). Then a policy admits only `allowed` on that port, shaped like authn's internal-port policy, and both denied clients must be blocked while `allowed` still connects, in four consecutive rounds. A denied client that still connects fails the check and the message names the path (same node or node to node). | The chart's `internal.networkPolicy` only protects the internal port where the network enforces policies, and enforcement often differs between traffic on one node and traffic between nodes. |
 | C6 | **tokenreview**: a ServiceAccount token for audience `authn` is authenticated by a TokenReview bound to `authn`, and refused for another audience. | The service-account login (`internal/routes/auth/serviceaccount`). |
+
+## Nodes and scheduling
+
+Before the pod checks the script lists the nodes and prints `nodes that accept ordinary pods: N`: Ready, not cordoned, and with no `NoSchedule` or `NoExecute` taint. With none it prints a note at once and carries on, because a pending pod is what makes an autoscaler add a node; C4 and C5 then wait up to `--timeout`. A pod that is still Pending at the deadline fails the check with the scheduler's `PodScheduled` message and says that this is not a network result. If the caller may not list nodes, it says so and continues; the node count is information, not a check.
+
+C5 uses *preferred* (never required) pod affinity, so it also runs on a one-node cluster. Where each pod ran is read from `spec.nodeName` after the pods are Ready, not from what was requested, and printed. The PASS line says which paths were tested; if every pod landed on one node it says plainly that node-to-node enforcement was NOT tested.
 
 ## What the caller needs
 
-The identity behind `--context` needs to: create and delete namespaces; create pods, `pods/exec`,
+The identity behind `--context` needs to: list nodes (without it the node count is skipped); create and delete namespaces; create pods, `pods/exec`,
 `pods/log`, service accounts, `serviceaccounts/token` and NetworkPolicies in the temporary
 namespace; create, get, delete CSRs and `approve` them (update on `certificatesigningrequests/approval`
 and `approve` on signer `kubernetes.io/kube-apiserver-client`); create TokenReviews. Cluster admin
@@ -50,7 +56,7 @@ does it. A missing right shows up as the `FAIL` of the check that needed it.
   `pod-security.kubernetes.io/enforce: restricted`. The pods meet that level (non-root, all
   capabilities dropped, `RuntimeDefault` seccomp, no privilege escalation, read-only root, 10m CPU
   and 16Mi memory requested).
-- In the namespace: a ServiceAccount, three agnhost pods, one curl pod and a NetworkPolicy.
+- In the namespace: a ServiceAccount, a server pod and three client pods (agnhost), one curl pod and a NetworkPolicy.
 - The test certificate's identity (`CN=authn-cluster-check-<rand>`, `O=authn-cluster-check`) gets
   no RBAC. The private key and every temporary file live in a `mktemp -d` directory (mode 0700)
   that is removed on exit, also on failure or Ctrl-C. Keys, tokens and certificates are never
@@ -65,7 +71,8 @@ does it. A missing right shows up as the `FAIL` of the check that needed it.
 | C2 | The signer granted less than the request. | Raise the signer's lifetime (`--cluster-signing-duration`), or lower `AUTHN_KUBECONFIG_CRT_EXPIRES_IN` to what the signer grants, and accept shorter sessions. |
 | C3 | The apiserver did not accept the certificate, or the context's server address terminates TLS in front of the apiserver (a proxy or load balancer that drops client certificates). Also fails on clusters older than 1.28, which have no `auth whoami`. | Use an apiserver address that passes client certificates through; set `AUTHN_KUBECONFIG_SERVER_URL` to it. |
 | C4 | The name does not resolve, or its certificate does not match it. | Fix cluster DNS or the apiserver's serving certificate SANs, or set `AUTHN_KUBECONFIG_SERVER_URL` to a name that works. |
-| C5 | The network does not enforce NetworkPolicy, or the pods could not talk before any policy existed (the positive control). | Use a network plugin that enforces NetworkPolicy, or set `internal.networkPolicy.enabled=false` and protect the internal port another way. |
+| C4, C5 (never scheduled) | No node accepted the test pods before `--timeout`. This is not a network result. | Add a schedulable node, remove the taint or cordon, or raise `--timeout` for an autoscaled pool. |
+| C5 | The network does not enforce NetworkPolicy (on every path, or only on the one named), or the pods could not talk before any policy existed (the positive control). | Use a network plugin that enforces NetworkPolicy, or set `internal.networkPolicy.enabled=false` and protect the internal port another way. |
 | C6 | Tokens for audience `authn` are not issued, not authenticated, or accepted for the wrong audience. | Check the apiserver's service-account token support and the caller's right to create TokenReviews. |
 
 A PASS says the cluster behaves as authn needs at the moment of the run, with the options given. It

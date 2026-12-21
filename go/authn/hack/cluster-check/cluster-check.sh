@@ -207,7 +207,8 @@ metadata:
   namespace: $NS
   labels:
 $labels
-spec:
+spec:${AFF:+
+$AFF}
   serviceAccountName: $SA
   restartPolicy: Never
   terminationGracePeriodSeconds: 1
@@ -235,11 +236,38 @@ spec:
 EOF
 }
 
+# affinity <podAffinity|podAntiAffinity>: a PREFERRED (never required) term on the server's node,
+# so the pods still schedule on a one-node cluster. Indented for the pod spec.
+affinity() {
+  cat <<EOF
+  affinity:
+    $1:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app: cc-server
+EOF
+}
+
+# unscheduled <pod>: 0 and the PodScheduled message on stdout when the pod was never given a node.
+unscheduled() {
+  local node msg
+  node=$(kc -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName}' 2>/dev/null)
+  [[ -z $node ]] || return 1
+  msg=$(kc -n "$NS" get pod "$1" -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' 2>/dev/null)
+  printf '%s\n' "${msg:-the scheduler has not reported a reason}" | first_line
+}
+
+NEVER_SCHEDULED="This is not a network result: no node accepted the pod (every node is tainted, cordoned, not Ready or full, or a node pool is at zero). If an autoscaler is adding a node, raise --timeout."
+
 # wait_pods_ready <pod>...: 0 when all are Ready; else 1 with WAIT_ERR set
 # (an image that cannot be pulled and a pod that is not admitted are named).
 WAIT_ERR=""
 wait_pods_ready() {
-  local deadline p phase waiting
+  local deadline p phase waiting msg
   deadline=$(( $(now) + WAIT_SECS ))
   while :; do
     local all=1
@@ -248,14 +276,23 @@ wait_pods_ready() {
       waiting=$(kc -n "$NS" get pod "$p" -o jsonpath='{.status.containerStatuses[0].state.waiting.reason}' 2>/dev/null)
       case $waiting in
         ErrImagePull|ImagePullBackOff|InvalidImageName|CreateContainerConfigError|CreateContainerError)
-          WAIT_ERR="pod $p cannot start: $waiting ($(kc -n "$NS" get pod "$p" -o jsonpath='{.status.containerStatuses[0].state.waiting.message}' 2>/dev/null | cut -c 1-200))"
+          WAIT_ERR="pod $p cannot start: $waiting ($(kc -n "$NS" get pod "$p" -o jsonpath='{.status.containerStatuses[0].state.waiting.message}' 2>/dev/null | cut -c 1-200)); if the image cannot be pulled here, pass --image or --tls-image with a mirror"
           return 1 ;;
       esac
       if [[ $phase == Failed ]]; then WAIT_ERR="pod $p failed"; return 1; fi
       if [[ $(kc -n "$NS" get pod "$p" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null) != True ]]; then all=0; fi
     done
     [[ $all -eq 1 ]] && return 0
-    if [[ $(now) -ge $deadline ]]; then WAIT_ERR="pods not Ready within ${TIMEOUT}"; return 1; fi
+    if [[ $(now) -ge $deadline ]]; then
+      for p in "$@"; do
+        if msg=$(unscheduled "$p"); then
+          WAIT_ERR="pod $p was never scheduled within $TIMEOUT: $msg. $NEVER_SCHEDULED"
+          return 1
+        fi
+      done
+      WAIT_ERR="pods not Ready within ${TIMEOUT}"
+      return 1
+    fi
     sleep 2
   done
 }
@@ -289,7 +326,7 @@ authn cluster check
 It will create, and remove at the end (unless --keep):
   - one CertificateSigningRequest $NAME (signer kubernetes.io/kube-apiserver-client)
   - one namespace $NS (Pod Security "restricted") with a ServiceAccount, three
-    small pods that serve or connect on TCP 8080, one pod that calls the
+    small pods that serve or connect on TCP 8080 (a server and three clients), one pod that calls the
     apiserver's in-cluster name, and one NetworkPolicy
   - a service-account token for audience "authn", and two TokenReviews (not stored)
 Nothing is installed, no RBAC is granted to the test certificate, and the
@@ -310,6 +347,27 @@ else
 fi
 
 not_run() { fail "$1" "$2: could not run: $3"; }
+
+# The nodes an ordinary pod can go to: Ready, not cordoned, no NoSchedule or NoExecute taint.
+# It is information, not a check: it never changes EXPECTED_PASSES. With none the pod checks
+# still run, because a pending pod is what makes an autoscaler add a node.
+NODE_TMPL=$(cat <<'EOF'
+{{range .items}}{{$n := .metadata.name}}{{$ready := "False"}}{{range .status.conditions}}{{if eq .type "Ready"}}{{$ready = .status}}{{end}}{{end}}{{$bad := false}}{{range .spec.taints}}{{if or (eq .effect "NoSchedule") (eq .effect "NoExecute")}}{{$bad = true}}{{end}}{{end}}{{if and (eq $ready "True") (not .spec.unschedulable) (not $bad)}}{{$n}}{{"\n"}}{{end}}{{end}}
+EOF
+)
+report_nodes() {
+  local out n
+  if ! out=$(kc get nodes -o go-template="$NODE_TMPL" 2>&1); then
+    echo "NOTE cannot list nodes ($(printf '%s\n' "$out" | first_line)); whether an ordinary pod can be scheduled is not checked up front, and a pod that stays Pending is reported by C4 and C5"
+    return
+  fi
+  n=$(printf '%s\n' "$out" | grep -c .)
+  echo "nodes that accept ordinary pods: $n"
+  if [[ $n -eq 0 ]]; then
+    echo "NOTE no node accepts ordinary pods: C4 and C5 will wait up to $TIMEOUT for one (an autoscaled pool may add it; raise --timeout if that takes longer)"
+  fi
+}
+[[ $C0_OK -eq 1 ]] && report_nodes
 
 # ---------------------------------------------------------------- C1
 
@@ -469,7 +527,10 @@ check_c4() {
         not_run C4 apiserver-name "the test pod cannot start ($waiting): the image $TLS_IMAGE cannot be pulled here; pass --tls-image with a mirror"; return ;;
     esac
     [[ $phase == Succeeded || $phase == Failed ]] && break
-    if [[ $(now) -ge $deadline ]]; then not_run C4 apiserver-name "the test pod did not finish within $TIMEOUT"; return; fi
+    if [[ $(now) -ge $deadline ]]; then
+      if logs=$(unscheduled tls); then not_run C4 apiserver-name "the test pod was never scheduled within $TIMEOUT: $logs. $NEVER_SCHEDULED"; return; fi
+      not_run C4 apiserver-name "the test pod did not finish within $TIMEOUT"; return
+    fi
     sleep 2
   done
   logs=$(kc -n "$NS" logs tls -c main 2>&1)
@@ -490,32 +551,47 @@ check_c4() {
 # ---------------------------------------------------------------- C5
 
 check_c5() {
-  local out ip addr deadline streak=0 allowed_rc denied_rc last_allowed=ok last_denied=none
+  local out ip addr deadline streak=0 rc_a rc_s rc_o st_a st_s st_o
+  local n_srv n_a n_s n_o far tested paths hit
   if [[ $C0_OK -ne 1 ]]; then not_run C5 networkpolicy "the apiserver is unreachable (C0)"; return; fi
   if ! ensure_ns; then not_run C5 networkpolicy "cannot create the test namespace: $NS_ERR"; return; fi
-  if ! out=$( { pod_yaml server "$IMAGE" '    app: cc-server' '["netexec","--http-port=8080"]'
-                echo '---'
-                pod_yaml allowed "$IMAGE" '    app: cc-client
+  # The server first, so the clients can be placed relative to the node it actually got.
+  if ! out=$(pod_yaml server "$IMAGE" '    app: cc-server' '["netexec","--http-port=8080"]' | apply_yaml); then
+    not_run C5 networkpolicy "cannot create the test pods: $(printf '%s\n' "$out" | first_line)"; return
+  fi
+  if ! wait_pods_ready server; then not_run C5 networkpolicy "$WAIT_ERR"; return; fi
+  # allowed and denied-other prefer a node other than the server's; denied-same prefers its node.
+  if ! out=$( { AFF=$(affinity podAntiAffinity) pod_yaml allowed "$IMAGE" '    app: cc-client
     role: allowed' '["pause"]'
                 echo '---'
-                pod_yaml denied "$IMAGE" '    app: cc-client
+                AFF=$(affinity podAffinity) pod_yaml denied-same "$IMAGE" '    app: cc-client
+    role: denied' '["pause"]'
+                echo '---'
+                AFF=$(affinity podAntiAffinity) pod_yaml denied-other "$IMAGE" '    app: cc-client
     role: denied' '["pause"]'; } | apply_yaml ); then
     not_run C5 networkpolicy "cannot create the test pods: $(printf '%s\n' "$out" | first_line)"; return
   fi
-  if ! wait_pods_ready server allowed denied; then
-    not_run C5 networkpolicy "$WAIT_ERR (if the image cannot be pulled, pass --image with a mirror)"; return
-  fi
+  if ! wait_pods_ready allowed denied-same denied-other; then not_run C5 networkpolicy "$WAIT_ERR"; return; fi
   ip=$(kc -n "$NS" get pod server -o jsonpath='{.status.podIP}' 2>/dev/null)
   [[ -n $ip ]] || { not_run C5 networkpolicy "the server pod has no IP"; return; }
   addr=$ip:8080
   [[ $ip == *:* ]] && addr=[$ip]:8080
 
-  # Positive control: with no policy both clients must connect. Otherwise a
+  # Where the pods really are (spec.nodeName once Ready), not where they were asked to be.
+  n_srv=$(kc -n "$NS" get pod server -o jsonpath='{.spec.nodeName}' 2>/dev/null)
+  n_a=$(kc -n "$NS" get pod allowed -o jsonpath='{.spec.nodeName}' 2>/dev/null)
+  n_s=$(kc -n "$NS" get pod denied-same -o jsonpath='{.spec.nodeName}' 2>/dev/null)
+  n_o=$(kc -n "$NS" get pod denied-other -o jsonpath='{.spec.nodeName}' 2>/dev/null)
+  if [[ -z $n_srv || -z $n_a || -z $n_s || -z $n_o ]]; then not_run C5 networkpolicy "cannot read which node each test pod runs on"; return; fi
+  echo "C5 placement: server=$n_srv allowed=$n_a denied-same=$n_s denied-other=$n_o"
+
+  # Positive control: with no policy every client must connect. Otherwise a
   # "blocked" later could be a broken probe, not a policy.
-  probe allowed "$addr"; allowed_rc=$?
-  probe denied "$addr"; denied_rc=$?
-  if [[ $allowed_rc -ne 0 || $denied_rc -ne 0 ]]; then
-    fail C5 "networkpolicy: the positive control failed before any policy existed (allowed client rc=$allowed_rc, denied client rc=$denied_rc${PROBE_ERR:+, $PROBE_ERR}): pod to pod traffic on TCP 8080 does not work or 'kubectl exec' is not permitted, so enforcement cannot be judged. Fix pod networking first."
+  probe allowed "$addr"; rc_a=$?
+  probe denied-same "$addr"; rc_s=$?
+  probe denied-other "$addr"; rc_o=$?
+  if [[ $rc_a -ne 0 || $rc_s -ne 0 || $rc_o -ne 0 ]]; then
+    fail C5 "networkpolicy: the positive control failed before any policy existed (allowed client rc=$rc_a, denied-same rc=$rc_s, denied-other rc=$rc_o${PROBE_ERR:+, $PROBE_ERR}): pod to pod traffic on TCP 8080 does not work (on the same node or between nodes) or 'kubectl exec' is not permitted, so enforcement cannot be judged. Fix pod networking first."
     return
   fi
 
@@ -544,18 +620,29 @@ EOF
     not_run C5 networkpolicy "the NetworkPolicy was refused: $(printf '%s\n' "$out" | first_line)"; return
   fi
 
-  # Enforcement can start late: poll until the denied client is blocked, then
-  # require several blocked attempts in a row, each with the allowed client still connecting.
+  # Enforcement can start late: poll until both denied clients are blocked, then require
+  # several rounds in a row, each with the allowed client still connecting.
   deadline=$(( $(now) + WAIT_SECS ))
   while :; do
-    probe allowed "$addr"; allowed_rc=$?
-    probe denied "$addr"; denied_rc=$?
-    case $allowed_rc in 0) last_allowed=ok ;; 1) last_allowed=blocked ;; *) last_allowed="probe error: $PROBE_ERR" ;; esac
-    case $denied_rc in 0) last_denied=connected ;; 1) last_denied=blocked ;; *) last_denied="probe error: $PROBE_ERR" ;; esac
-    if [[ $allowed_rc -eq 0 && $denied_rc -eq 1 ]]; then
+    probe allowed "$addr"; rc_a=$?
+    st_a=$rc_a; [[ $rc_a -eq 2 ]] && st_a="2 ($PROBE_ERR)"
+    probe denied-same "$addr"; rc_s=$?
+    st_s=$rc_s; [[ $rc_s -eq 2 ]] && st_s="2 ($PROBE_ERR)"
+    probe denied-other "$addr"; rc_o=$?
+    st_o=$rc_o; [[ $rc_o -eq 2 ]] && st_o="2 ($PROBE_ERR)"
+    if [[ $rc_a -eq 0 && $rc_s -eq 1 && $rc_o -eq 1 ]]; then
       streak=$((streak + 1))
       if [[ $streak -ge 4 ]]; then
-        pass C5 "networkpolicy: enforced; the allowed pod connects, the other pod is blocked ($streak consecutive rounds, positive control passed first)"
+        # Which paths this run really exercised, from the placement above.
+        far=0; [[ $n_s != "$n_srv" || $n_o != "$n_srv" ]] && far=1
+        tested=0; [[ $n_s == "$n_srv" || $n_o == "$n_srv" ]] && tested=1
+        paths=""
+        [[ $tested -eq 1 ]] && paths="same node"
+        [[ $far -eq 1 ]] && paths="${paths:+$paths and }node to node"
+        out="networkpolicy: enforced; the allowed pod connects, both other pods are blocked ($streak consecutive rounds, positive control passed first). Nodes: server=$n_srv allowed=$n_a denied-same=$n_s denied-other=$n_o. Paths tested: $paths."
+        [[ $far -eq 0 ]] && out="$out Node-to-node enforcement was NOT tested: every denied pod ran on node $n_srv with the server (a one-node cluster, or no other node accepted the pods)."
+        [[ $tested -eq 0 ]] && out="$out Same-node enforcement was NOT tested: no denied pod shared the server's node."
+        pass C5 "$out"
         return
       fi
     else
@@ -564,12 +651,25 @@ EOF
     if [[ $(now) -ge $deadline ]]; then break; fi
     sleep 2
   done
-  if [[ $last_allowed == blocked ]]; then
+  if [[ $rc_a -eq 1 ]]; then
     fail C5 "networkpolicy: with the policy applied the pod it admits was blocked too. The network's policy engine does not honour the pod selector in 'from'; authn's internal port would be unreachable for its legitimate callers."
-  elif [[ $last_denied == connected ]]; then
-    fail C5 "networkpolicy: NetworkPolicy is not enforced: authn's internal port would be reachable from any pod (a pod the policy does not admit still connected for $TIMEOUT after the policy was applied)."
+    return
+  fi
+  hit=""
+  if [[ $rc_s -eq 0 ]]; then
+    if [[ $n_s == "$n_srv" ]]; then hit="the same-node path (denied-same, on $n_s with the server)"; else hit="the node-to-node path (denied-same, on $n_s, server on $n_srv)"; fi
+  fi
+  if [[ $rc_o -eq 0 ]]; then
+    if [[ $n_o == "$n_srv" ]]; then hit="${hit:+$hit and }the same-node path (denied-other, on $n_o with the server)"; else hit="${hit:+$hit and }the node-to-node path (denied-other, on $n_o, server on $n_srv)"; fi
+  fi
+  if [[ -n $hit ]]; then
+    if [[ $rc_s -eq 0 && $rc_o -eq 0 ]]; then
+      fail C5 "networkpolicy: NetworkPolicy is not enforced: authn's internal port would be reachable from any pod (pods the policy does not admit still connected for $TIMEOUT after it was applied, over $hit)."
+    else
+      fail C5 "networkpolicy: NetworkPolicy is enforced on one path only: a pod the policy does not admit still connected over $hit, while the other denied pod was blocked. authn's internal port would be reachable from pods on that path."
+    fi
   else
-    fail C5 "networkpolicy: enforcement could not be established within $TIMEOUT (allowed client: $last_allowed; denied client: $last_denied)."
+    fail C5 "networkpolicy: enforcement could not be established within $TIMEOUT (allowed client: $st_a; denied-same: $st_s; denied-other: $st_o)."
   fi
 }
 
