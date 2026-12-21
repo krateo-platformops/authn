@@ -291,17 +291,16 @@ refused t1 grant_not_active "T1"
 step "T2 $A approves $G (status.phase Approved, approvedBy $A, as the portal writes it); $A: session"
 "${KA[@]}" patch grant "$G" --subresource=status --type=merge -p "{\"status\":{\"phase\":\"Approved\",\"approvedBy\":\"$A\"}}" >/dev/null || die "approve"
 wait_phase Active || die "$G did not become Active (phase: '$(phase)')"
-"${K[@]}" get grant "$G"
-[[ "$("${K[@]}" get grant "$G" -o jsonpath='{.status.approvedBy}')" == "$A" ]] && pass "T2: approvedBy $A" || fail "T2: approvedBy is not $A"
-session t2 "$A" marker
-refused t2 requester_mismatch "T2"
-
 # Active means usable: the break-glass controller (0.2.164 on) creates the grant's binding before it marks the Grant Active, so the
 # binding is there now, with the one group authn puts in the certificate. Before that, a session opened at once got Forbidden.
 G_UID=$("${K[@]}" get grant "$G" -o jsonpath='{.metadata.uid}')
 BOUND=$("${K[@]}" get clusterrolebinding "pam-$G-$G_UID" -o json 2>/dev/null | jq -c '[.roleRef.name, (.subjects[] | .kind, .name)]')
 [[ "$BOUND" == "[\"view\",\"Group\",\"krateo:pam:$G:$G_UID\"]" ]] && pass "T2: Active means usable: ClusterRole view is bound to Group krateo:pam:<grant>:<uid>, and nothing else" \
   || fail "T2: the grant is Active but its binding is '$BOUND' (want ClusterRole view for Group krateo:pam:$G:$G_UID)"
+"${K[@]}" get grant "$G"
+[[ "$("${K[@]}" get grant "$G" -o jsonpath='{.status.approvedBy}')" == "$A" ]] && pass "T2: approvedBy $A" || fail "T2: approvedBy is not $A"
+session t2 "$A" marker
+refused t2 requester_mismatch "T2"
 
 step "T3 $R: session with the shell (T4 and T6 run inside it when there is a hop)"
 session t3 "$R" checks
