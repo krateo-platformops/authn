@@ -326,8 +326,8 @@ authn cluster check
 
 It will create, and remove at the end (unless --keep):
   - one CertificateSigningRequest $NAME (signer kubernetes.io/kube-apiserver-client)
-  - one namespace $NS (Pod Security "restricted") with a ServiceAccount, three
-    small pods that serve or connect on TCP 8080 (a server and three clients), one pod that calls the
+  - one namespace $NS (Pod Security "restricted") with a ServiceAccount, four
+    small pods (a server on TCP 8080 and three clients), one pod that calls the
     apiserver's in-cluster name, and one NetworkPolicy
   - a service-account token for audience "authn", and two TokenReviews (not stored)
 Nothing is installed, no RBAC is granted to the test certificate, and the
