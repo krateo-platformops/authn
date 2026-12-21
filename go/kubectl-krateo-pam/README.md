@@ -90,8 +90,15 @@ krateo-pam: session ended; the tokens were held in memory only and are gone
    prints one `ExecCredential` on stdout. Outside a session it exits non-zero and points to `session`.
 5. About 60 seconds before the token expires the session renews it: if the step-up token is still young enough
    (`--step-up-max-age`, less a 30 second margin) it exchanges again with no browser; otherwise it runs the
-   browser step-up again. When authn answers that the grant has ended (`grant_expired`, `grant_revoked`,
-   `grant_not_active`) it stops renewing and says so on stderr; the token works until its own expiry.
+   browser step-up again. With the default 10 minute token that is a renewal about every 9 minutes, usually with a
+   new OTP. authn never issues a token that outlives the Grant, so a token that comes back shorter than the
+   longest seen, or that does not end later than the previous one, is capped at the Grant's end: the session
+   logs `the grant ends at HH:MMZ; the access token is not renewed past it` once and renews no more. Access ends
+   at the Grant's end; the shell stays open, and `exit` ends the session. If the first token is already capped
+   (the Grant is shorter than the token's life), this is seen at the first renewal, which may cost one OTP.
+   When authn answers that the grant has ended (`grant_expired`, `grant_revoked`, `grant_not_active`) it also
+   stops renewing and says so on stderr; the token works until its own expiry. Renewals are never started less
+   than 10 seconds apart.
 6. When the shell exits (or the session gets SIGTERM/SIGHUP, which it passes to the shell) it overwrites the
    tokens in memory, removes the directory and exits with the shell's status.
 

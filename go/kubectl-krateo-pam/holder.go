@@ -13,6 +13,9 @@ type holder struct {
 	token   []byte
 	expiry  time.Time
 	failure string
+	// endNote says why the token will not be renewed past its expiry; it
+	// is only told once the token has expired.
+	endNote string
 }
 
 func (h *holder) set(token string, expiry time.Time) {
@@ -22,6 +25,15 @@ func (h *holder) set(token string, expiry time.Time) {
 	h.token = []byte(token)
 	h.expiry = expiry
 	h.failure = ""
+	h.endNote = ""
+}
+
+// noteEnd records why the token, which stays valid until it expires, is
+// not renewed. get tells it only after the expiry.
+func (h *holder) noteEnd(msg string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.endNote = msg
 }
 
 // fail records why the token will not be renewed.
@@ -44,6 +56,9 @@ func (h *holder) get(now time.Time) (string, time.Time, error) {
 	if len(h.token) == 0 || !now.Before(h.expiry) {
 		if h.failure != "" {
 			return "", time.Time{}, errors.New("the session has no valid token: " + h.failure)
+		}
+		if h.endNote != "" {
+			return "", time.Time{}, errors.New("the session has no valid token: " + h.endNote)
 		}
 		return "", time.Time{}, errors.New("the session has no valid token: it expired and was not renewed")
 	}

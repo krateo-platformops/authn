@@ -22,12 +22,35 @@ type session struct {
 	authzEndpoint string
 	timeout       time.Duration
 	now           func() time.Time
+	// after returns a channel that fires after d; nil means time.After.
+	after func(time.Duration) <-chan time.Time
+	// stepUpFn replaces the browser sign-in; nil means the real one.
+	stepUpFn func(context.Context) (*stepUpResult, error)
 
 	stderr func(format string, a ...any)
 
 	// the held step-up token, never served on the socket
 	stepToken []byte
 	authTime  time.Time
+
+	// longest is the longest lifetime authn has answered; a shorter one,
+	// or one that does not move the expiry later, means the token is
+	// capped at the grant's end.
+	longest      time.Duration
+	capped       bool
+	lastExchange time.Time
+}
+
+// minExchangeGap is the least time between two exchanges started by the
+// renewal loop, whatever authn answers: it keeps a short token from
+// becoming a busy loop.
+const minExchangeGap = 10 * time.Second
+
+func (s *session) wait(d time.Duration) <-chan time.Time {
+	if s.after != nil {
+		return s.after(d)
+	}
+	return time.After(d)
 }
 
 func (s *session) logf(format string, a ...any) { s.stderr("krateo-pam: "+format+"\n", a...) }
@@ -50,7 +73,19 @@ func (s *session) exchange(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	prev := s.hold.expires()
+	s.lastExchange = s.now()
+	// Tokens not cut by the grant all live exactly the server's tokenTTL, so
+	// an exact comparison tells a capped one. A first token already capped
+	// (a grant shorter than the TTL) is only seen at the next exchange.
+	s.capped = (s.longest > 0 && t.Lifetime < s.longest) || (!prev.IsZero() && !t.Expiry.After(prev))
+	if t.Lifetime > s.longest {
+		s.longest = t.Lifetime
+	}
 	s.hold.set(t.AccessToken, t.Expiry)
+	if s.capped {
+		s.hold.noteEnd("the grant ended at " + t.Expiry.UTC().Format("15:04Z"))
+	}
 	return nil
 }
 
@@ -81,12 +116,19 @@ func (e *stepUpError) Unwrap() error { return e.error }
 func (s *session) renewLoop(ctx context.Context) {
 	for {
 		at, action := planRenewal(s.now(), s.hold.expires(), s.authTime, s.cfg.StepUpMaxAge)
+		if floor := s.lastExchange.Add(minExchangeGap); !s.lastExchange.IsZero() && at.Before(floor) {
+			at = floor
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(at.Sub(s.now())):
+		case <-s.wait(at.Sub(s.now())):
 		}
 		err := s.renew(ctx, action)
+		if err == nil && s.capped {
+			s.logf("the grant ends at %s; the access token is not renewed past it", s.hold.expires().UTC().Format("15:04Z"))
+			return
+		}
 		if err == nil {
 			s.logf("access token renewed, valid until %s", s.hold.expires().UTC().Format("15:04Z"))
 			continue
@@ -109,7 +151,7 @@ func (s *session) renewLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(10 * time.Second):
+		case <-s.wait(minExchangeGap):
 		}
 	}
 }

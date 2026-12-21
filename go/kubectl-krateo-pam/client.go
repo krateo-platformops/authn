@@ -143,6 +143,9 @@ func (c *Client) StepUp(ctx context.Context, oidcConfig, code, verifier string) 
 type PAMToken struct {
 	AccessToken string
 	Expiry      time.Time
+	// Lifetime is the token's life as authn answered it (expires_in), not
+	// measured on the local clock.
+	Lifetime time.Duration
 }
 
 // Exchange trades a step-up token and a grant name for a krateo-pam token.
@@ -168,7 +171,8 @@ func (c *Client) Exchange(ctx context.Context, stepUpToken, grant string, now ti
 	if json.Unmarshal(b, &out) != nil || out.AccessToken == "" || out.ExpiresIn <= 0 {
 		return nil, fmt.Errorf("authn's exchange answer has no access_token or expires_in")
 	}
-	return &PAMToken{AccessToken: out.AccessToken, Expiry: now.Add(time.Duration(out.ExpiresIn) * time.Second)}, nil
+	life := time.Duration(out.ExpiresIn) * time.Second
+	return &PAMToken{AccessToken: out.AccessToken, Expiry: now.Add(life), Lifetime: life}, nil
 }
 
 // discoverAuthorizationEndpoint reads the issuer's OIDC discovery document.

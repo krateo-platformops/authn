@@ -192,6 +192,9 @@ func authTimeOf(jwt string) time.Time {
 
 // stepUp runs one browser sign-in and the /oidc/stepup call.
 func (s *session) stepUp(ctx context.Context) (*stepUpResult, error) {
+	if s.stepUpFn != nil {
+		return s.stepUpFn(ctx)
+	}
 	if s.authzEndpoint == "" {
 		ep, err := discoverAuthorizationEndpoint(ctx, s.client.HTTP, s.cfg.Issuer)
 		if err != nil {
