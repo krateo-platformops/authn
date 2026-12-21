@@ -92,10 +92,19 @@ fi
 step "nonp: a network that does not enforce NetworkPolicy fails C5 and only C5"
 if make_cluster nonp; then
   K="kubectl --kubeconfig $T/nonp.kc --context kind-nonp"
-  # kindnet enforces NetworkPolicy unless started with --network-policy=false
-  $K -n kube-system patch ds kindnet --type=json \
-    -p '[{"op":"add","path":"/spec/template/spec/containers/0/command","value":["/bin/kindnetd","--network-policy=false"]}]' >/dev/null \
-    || bad "patch kindnet"
+  # kindnet enforces NetworkPolicy. Its image says how to turn that off: find the flag in its own help
+  # (the flag set differs between kindnet versions; a flag that does not exist crash-loops it).
+  KIMG=$($K -n kube-system get ds kindnet -o jsonpath='{.spec.template.spec.containers[0].image}')
+  docker run --rm --entrypoint /bin/kindnetd "$KIMG" -h > "$T/kindnetd-help.txt" 2>&1
+  echo "kindnet image $KIMG; flags that mention policy or enforcement:"
+  grep -i -B0 -A1 'polic\|enforc' "$T/kindnetd-help.txt" | head -n 20
+  NPFLAG=$(grep -Eo '^ +-[a-z-]*network-?polic[a-z-]*' "$T/kindnetd-help.txt" | head -n 1 | tr -d ' ')
+  if [[ -z $NPFLAG ]]; then bad "no network-policy flag in $KIMG's help: $(grep -c . "$T/kindnetd-help.txt") lines"; cat "$T/kindnetd-help.txt" | grep -v '^ *-\(add_dir\|also\|legacy\|log\|one_\|skip\|stderr\|v \|vmodule\)' | head -n 60; fi
+  if [[ -n $NPFLAG ]]; then
+    $K -n kube-system patch ds kindnet --type=json \
+      -p "[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/command\",\"value\":[\"/bin/kindnetd\",\"$NPFLAG=false\"]}]" >/dev/null \
+      || bad "patch kindnet"
+  fi
   $K -n kube-system rollout status ds/kindnet --timeout=180s >/dev/null || bad "kindnet rollout"
   $K -n kube-system get ds kindnet -o jsonpath='{.spec.template.spec.containers[0].command}{"\n"}'
   $K -n kube-system logs ds/kindnet --tail=-1 2>&1 | grep -i 'network-policy\|networkpolic' | head -n 5
