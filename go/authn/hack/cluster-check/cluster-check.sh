@@ -258,7 +258,8 @@ unscheduled() {
   node=$(kc -n "$NS" get pod "$1" -o jsonpath='{.spec.nodeName}' 2>/dev/null)
   [[ -z $node ]] || return 1
   msg=$(kc -n "$NS" get pod "$1" -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' 2>/dev/null)
-  printf '%s\n' "${msg:-the scheduler has not reported a reason}" | first_line
+  msg=${msg:-the scheduler has not reported a reason}
+  printf '%s\n' "${msg%.}" | first_line
 }
 
 NEVER_SCHEDULED="This is not a network result: no node accepted the pod (every node is tainted, cordoned, not Ready or full, or a node pool is at zero). If an autoscaler is adding a node, raise --timeout."

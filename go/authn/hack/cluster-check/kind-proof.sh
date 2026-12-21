@@ -50,6 +50,11 @@ make_cluster() { # name [config file]
   CLUSTERS="$CLUSTERS $1"
   kind create cluster --name "$1" --kubeconfig "$T/$1.kc" ${2:+--config "$2"} >/dev/null 2>&1 \
     || { bad "kind create cluster $1"; return 1; }
+  # kind returns before the nodes are Ready; the check counts only Ready nodes.
+  if [[ $1 != nonp ]]; then
+    kubectl --kubeconfig "$T/$1.kc" --context "kind-$1" wait --for=condition=Ready node --all --timeout=180s >/dev/null \
+      || { bad "the nodes of $1 did not become Ready"; return 1; }
+  fi
 }
 
 run_check() { # cluster, then arguments for the script; writes $T/<cluster>.out, sets RC
