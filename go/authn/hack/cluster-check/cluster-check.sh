@@ -513,10 +513,15 @@ check_c3() {
 # ---------------------------------------------------------------- C4
 
 check_c4() {
-  local out deadline phase waiting logs rc code
+  local out deadline phase waiting logs rc code retry_secs retries
   if [[ $C0_OK -ne 1 ]]; then not_run C4 apiserver-name "the apiserver is unreachable (C0)"; return; fi
   if ! ensure_ns; then not_run C4 apiserver-name "cannot create the test namespace: $NS_ERR"; return; fi
-  if ! out=$(pod_yaml tls "$TLS_IMAGE" '    app: cc-tls' '["-sS","--max-time","15","--cacert","/var/run/secrets/kubernetes.io/serviceaccount/ca.crt","-o","/dev/null","-w","HTTP %{http_code}\\n","https://kubernetes.default.svc/version"]' | apply_yaml); then
+  # On a new cluster the DNS pods may still be starting, so one failed lookup proves nothing: curl
+  # retries for half of --timeout, at most two minutes (the rest is for the pull and the last try). The last error is the one reported.
+  retry_secs=$(( WAIT_SECS / 2 ))
+  [[ $retry_secs -le 120 ]] || retry_secs=120
+  [[ $retry_secs -ge 1 ]] || retry_secs=1
+  if ! out=$(pod_yaml tls "$TLS_IMAGE" '    app: cc-tls' '["-sS","--max-time","15","--retry","100","--retry-delay","3","--retry-all-errors","--retry-max-time","'"$retry_secs"'","--cacert","/var/run/secrets/kubernetes.io/serviceaccount/ca.crt","-o","/dev/null","-w","HTTP %{http_code} retries %{num_retries}\\n","https://kubernetes.default.svc/version"]' | apply_yaml); then
     not_run C4 apiserver-name "cannot create the test pod: $(printf '%s\n' "$out" | first_line)"; return
   fi
   deadline=$(( $(now) + WAIT_SECS ))
@@ -536,16 +541,18 @@ check_c4() {
   done
   logs=$(kc -n "$NS" logs tls -c main 2>&1)
   rc=$(kc -n "$NS" get pod tls -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}' 2>/dev/null)
-  code=$(printf '%s\n' "$logs" | sed -n 's/^HTTP \([0-9][0-9]*\)$/\1/p' | tail -n 1)
+  code=$(printf '%s\n' "$logs" | sed -n 's/^HTTP \([0-9][0-9]*\) retries [0-9]*$/\1/p' | tail -n 1)
+  retries=$(printf '%s\n' "$logs" | sed -n 's/^HTTP [0-9][0-9]* retries \([0-9][0-9]*\)$/\1/p' | tail -n 1)
   if [[ $rc == 0 && -n $code && $code != 000 ]]; then
-    pass C4 "apiserver-name: https://kubernetes.default.svc resolves and its certificate verifies against the pod's own CA (HTTP $code)"
+    pass C4 "apiserver-name: https://kubernetes.default.svc resolves and its certificate verifies against the pod's own CA (HTTP $code$([[ ${retries:-0} -eq 0 ]] || echo ", after $retries retries: cluster DNS or the network was still starting"))"
     return
   fi
+  out=$(printf '%s\n' "$logs" | grep -v '^HTTP ' | tail -n 1 | first_line) # the last try's error
   case $rc in
-    6) fail C4 "apiserver-name: https://kubernetes.default.svc does not resolve from a pod. authn's default AUTHN_KUBECONFIG_SERVER_URL is that name; cluster DNS must serve it (or set the variable to an address that works)." ;;
-    35|51|58|60|77|83|91) fail C4 "apiserver-name: https://kubernetes.default.svc resolves but its TLS certificate does not verify against the pod's mounted CA (curl exit $rc): $(printf '%s\n' "$logs" | first_line). The apiserver's serving certificate lacks that name, so authn's default AUTHN_KUBECONFIG_SERVER_URL would be refused by clients." ;;
-    7|28) fail C4 "apiserver-name: could not reach https://kubernetes.default.svc from a pod (curl exit $rc): $(printf '%s\n' "$logs" | first_line). Pod to apiserver traffic is blocked or slow; the name and its certificate were not verified." ;;
-    *) fail C4 "apiserver-name: the in-cluster call did not complete (exit '${rc:-unknown}'): $(printf '%s\n' "$logs" | first_line). The name and its certificate were not verified." ;;
+    6) fail C4 "apiserver-name: https://kubernetes.default.svc did not resolve from a pod in ${retry_secs}s of retries. authn's default AUTHN_KUBECONFIG_SERVER_URL is that name; cluster DNS must serve it (or set the variable to an address that works)." ;;
+    35|51|58|60|77|83|91) fail C4 "apiserver-name: https://kubernetes.default.svc resolves but its TLS certificate does not verify against the pod's mounted CA (curl exit $rc): $out. The apiserver's serving certificate lacks that name, so authn's default AUTHN_KUBECONFIG_SERVER_URL would be refused by clients." ;;
+    7|28) fail C4 "apiserver-name: could not reach https://kubernetes.default.svc from a pod (curl exit $rc): $out. Pod to apiserver traffic is blocked or slow; the name and its certificate were not verified." ;;
+    *) fail C4 "apiserver-name: the in-cluster call did not complete (exit '${rc:-unknown}'): $out. The name and its certificate were not verified." ;;
   esac
 }
 

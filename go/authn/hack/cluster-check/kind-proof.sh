@@ -6,6 +6,7 @@
 # A check script that can't fail proves nothing, so this runs it on several clusters and asserts on
 # the specific lines, not only the exit code:
 #   ok        a default kind cluster (kindnet enforces NetworkPolicy): every check PASSes, exit 0.
+#             Then cluster DNS is stopped (C4 FAILs) and started late (C4 retries and PASSes).
 #   shortttl  a controller manager with --cluster-signing-duration=1h: C2 FAILs naming the granted
 #             lifetime, the rest PASS, exit 1. With --cert-ttl 30m on the same cluster everything
 #             PASSes, so C2 compares, it does not always fail.
@@ -74,6 +75,21 @@ if make_cluster ok; then
   expect "$T/ok.out" '^nodes that accept ordinary pods: 1$' "the node count is printed (1)"
   expect "$T/ok.out" '^PASS C5 .*Paths tested: same node\. Node-to-node enforcement was NOT tested' "a single node: C5 PASS says node-to-node was NOT tested"
   if grep -q '^NOTE no node accepts' "$T/ok.out"; then bad "the no-node note appeared on a cluster with a node"; fi
+
+  step "dns: cluster DNS down, then late (the same cluster)"
+  KO="kubectl --kubeconfig $T/ok.kc --context kind-ok -n kube-system"
+  $KO scale deploy/coredns --replicas=0 >/dev/null || bad "scale coredns to 0"
+  $KO wait --for=delete pod -l k8s-app=kube-dns --timeout=90s >/dev/null || bad "coredns did not stop"
+  run_check ok --timeout 60s
+  expect_rc "$RC" 1
+  expect "$T/ok.out" '^FAIL C4 apiserver-name: (https://kubernetes.default.svc did not resolve from a pod in 30s of retries|could not reach .*Resolving timed out)' "C4 FAILs when cluster DNS never answers"
+  expect_passes_except "$T/ok.out" "C4"
+  (sleep 25; $KO scale deploy/coredns --replicas=1 >/dev/null) &
+  run_check ok --timeout 180s
+  wait $!
+  expect_rc "$RC" 0
+  expect "$T/ok.out" '^PASS C4 .*after [0-9]+ retries: cluster DNS or the network was still starting' "C4 PASSes when cluster DNS starts late, and says so"
+  expect_passes_except "$T/ok.out" ""
 
   step "unschedulable: every node tainted NoSchedule (the same cluster)"
   kubectl --kubeconfig "$T/ok.kc" --context kind-ok taint nodes --all proof=none:NoSchedule >/dev/null || bad "taint the nodes"
