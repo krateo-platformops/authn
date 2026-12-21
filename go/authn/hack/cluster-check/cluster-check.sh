@@ -329,6 +329,8 @@ It will create, and remove at the end (unless --keep):
   - one namespace $NS (Pod Security "restricted") with a ServiceAccount, four
     small pods (a server on TCP 8080 and three clients), one pod that calls the
     apiserver's in-cluster name, and one NetworkPolicy
+  - after C5, for information only: one more pod and a temporary egress NetworkPolicy on it,
+    to see whether an egress rule can name the apiserver by ipBlock (one NOTE line, never a verdict)
   - a service-account token for audience "authn", and two TokenReviews (not stored)
 Nothing is installed, no RBAC is granted to the test certificate, and the
 private key stays in a private temporary directory that is deleted on exit.
@@ -725,6 +727,142 @@ check_c6() {
 
 # ---------------------------------------------------------------- run
 
+# ---------------------------------------------------------------- apiserver egress (information)
+
+# egress_policy <name> <mode>: a Egress NetworkPolicy on the egress pod.
+#   deny  no rule: all egress is refused
+#   addr  one rule per endpoint address as an ipBlock, on the endpoint port
+#   port  one rule on the endpoint port and no destination
+# EG_CIDRS (space separated) and EG_PORT come from the apiserver's EndpointSlices.
+egress_policy() {
+  local c
+  {
+    cat <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: $1
+  namespace: $NS
+spec:
+  podSelector:
+    matchLabels:
+      app: cc-egress
+  policyTypes: ["Egress"]
+EOF
+    case $2 in
+      addr)
+        echo "  egress:"
+        for c in $EG_CIDRS; do
+          printf '    - to:\n        - ipBlock:\n            cidr: %s\n      ports:\n        - protocol: TCP\n          port: %s\n' "$c" "$EG_PORT"
+        done ;;
+      port)
+        printf '  egress:\n    - ports:\n        - protocol: TCP\n          port: %s\n' "$EG_PORT" ;;
+    esac
+  } | apply_yaml >/dev/null 2>&1
+}
+
+# egress_wait <connected|blocked|either> <seconds> <overall deadline>: probe the apiserver from the
+# egress pod. connected: 0 once it connects twice in a row, else 1. blocked: 0 after three blocked
+# probes in a row, else 1. either: 0 connected, 1 blocked on every probe for the whole budget and at
+# least four probes, 2 otherwise (unstable or a probe error). EG_LAST is the last answer.
+EG_LAST=""
+egress_wait() {
+  local want=$1 end=$(( $(now) + $2 )) rc streak=0 prev=-1 n=0
+  PROBE_ERR=""
+  [[ $end -gt $3 ]] && end=$3
+  while :; do
+    probe egress "$EG_ADDR"; rc=$?
+    n=$((n + 1))
+    EG_LAST=$rc
+    if [[ $rc -eq 2 ]]; then return 2; fi
+    if [[ $rc -eq $prev ]]; then streak=$((streak + 1)); else streak=1; fi
+    prev=$rc
+    case $want in
+      connected) [[ $rc -eq 0 && $streak -ge 2 ]] && return 0 ;;
+      blocked) [[ $rc -eq 1 && $streak -ge 3 ]] && return 0 ;;
+      either) [[ $rc -eq 0 && $streak -ge 2 ]] && return 0 ;;
+    esac
+    if [[ $(now) -ge $end ]]; then
+      if [[ $want == either && $rc -eq 1 && $streak -eq $n && $n -ge 4 ]]; then return 1; fi
+      return 2
+    fi
+    sleep 1
+  done
+}
+
+# note_apiserver_egress prints exactly one line, "NOTE apiserver-egress: ...". It is information, not
+# a check: it never records a PASS or a FAIL. authn has no egress policy; the answer matters to charts
+# that restrict egress to the apiserver by ipBlock. Whole step: about 90 seconds at most.
+note_apiserver_egress() {
+  local overall=$(( $(now) + 90 )) out why="" save_wait
+  local addrs ports cidrs a svc_ip svc_port
+  EG_CIDRS="" EG_PORT="" EG_ADDR=""
+  if [[ $C0_OK -ne 1 || $NS_STATE != ok ]]; then
+    echo "NOTE apiserver-egress: could not be determined: no test namespace"; return
+  fi
+  addrs=$(kc -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o jsonpath='{range .items[*].endpoints[*]}{.addresses[*]}{"\n"}{end}' 2>&1) \
+    || { echo "NOTE apiserver-egress: could not be determined: cannot read the apiserver's EndpointSlices ($(printf '%s\n' "$addrs" | first_line))"; return; }
+  ports=$(kc -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o jsonpath='{range .items[*].ports[*]}{.port}{"\n"}{end}' 2>/dev/null | head -n 1)
+  addrs=$(printf '%s\n' "$addrs" | tr ' ' '\n' | grep -v '^$' | sort -u)
+  if [[ -z $addrs || -z $ports ]]; then
+    echo "NOTE apiserver-egress: could not be determined: the EndpointSlices of default/kubernetes list no address or port"; return
+  fi
+  for a in $addrs; do
+    case $a in
+      *:*) cidrs="${cidrs:+$cidrs }$a/128" ;;
+      *) cidrs="${cidrs:+$cidrs }$a/32" ;;
+    esac
+  done
+  EG_CIDRS=$cidrs EG_PORT=$ports
+  svc_ip=$(kc -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}' 2>/dev/null)
+  svc_port=$(kc -n default get svc kubernetes -o jsonpath='{.spec.ports[0].port}' 2>/dev/null)
+  if [[ -z $svc_ip || -z $svc_port ]]; then
+    echo "NOTE apiserver-egress: could not be determined: cannot read the Service default/kubernetes"; return
+  fi
+  EG_ADDR=$svc_ip:$svc_port
+  [[ $svc_ip == *:* ]] && EG_ADDR=[$svc_ip]:$svc_port
+
+  if ! out=$(pod_yaml egress "$IMAGE" '    app: cc-egress' '["pause"]' | apply_yaml); then
+    echo "NOTE apiserver-egress: could not be determined: cannot create the test pod ($(printf '%s\n' "$out" | first_line))"; return
+  fi
+  save_wait=$WAIT_SECS
+  [[ $WAIT_SECS -gt 30 ]] && WAIT_SECS=30
+  if ! wait_pods_ready egress; then
+    WAIT_SECS=$save_wait
+    echo "NOTE apiserver-egress: could not be determined: $WAIT_ERR"; return
+  fi
+  WAIT_SECS=$save_wait
+  overall=$(( $(now) + 75 ))
+
+  # (1) no policy: the Service address must connect, or the probe says nothing.
+  if ! egress_wait connected 20 "$overall"; then
+    echo "NOTE apiserver-egress: could not be determined: the pod cannot reach $EG_ADDR (the in-cluster apiserver address) even with no policy${PROBE_ERR:+ ($PROBE_ERR)}"; return
+  fi
+  # (2) deny-all egress must block it, or egress policy is not enforced for this destination.
+  if ! egress_policy egress-test deny; then
+    echo "NOTE apiserver-egress: could not be determined: the egress NetworkPolicy was refused"; return
+  fi
+  if ! egress_wait blocked 30 "$overall"; then
+    if [[ $EG_LAST == 0 ]]; then why="egress policies are not enforced for the apiserver (a deny-all egress policy did not block $EG_ADDR)"; else why="a deny-all egress policy gave no stable answer${PROBE_ERR:+ ($PROBE_ERR)}"; fi
+    echo "NOTE apiserver-egress: could not be determined: $why"; return
+  fi
+  # (3) deny-all plus an ipBlock rule for the endpoint address(es).
+  egress_policy egress-test addr || { echo "NOTE apiserver-egress: could not be determined: the ipBlock egress NetworkPolicy was refused"; return; }
+  egress_wait either 20 "$overall"
+  case $? in
+    0) echo "NOTE apiserver-egress: by address works: an egress rule naming the apiserver endpoint ($EG_CIDRS, port $EG_PORT) by ipBlock reaches it"; return ;;
+    2) echo "NOTE apiserver-egress: could not be determined: the ipBlock rule gave no stable answer${PROBE_ERR:+ ($PROBE_ERR)}"; return ;;
+  esac
+  # (4) the ipBlock rule is replaced by a rule with the port only and no destination.
+  egress_policy egress-test port || { echo "NOTE apiserver-egress: could not be determined: the port-only egress NetworkPolicy was refused"; return; }
+  egress_wait either 25 "$(( $(now) + 25 ))"
+  case $? in
+    0) echo "NOTE apiserver-egress: by address is BLOCKED, by port only works: charts that limit egress to the apiserver with an ipBlock will not work on this cluster, whatever address they are given (endpoint $EG_CIDRS, port $EG_PORT). authn itself has no egress policy, so this does not change the verdict." ;;
+    1) echo "NOTE apiserver-egress: could not be determined: neither an ipBlock rule nor a port-only rule reached the apiserver ($EG_CIDRS, port $EG_PORT)" ;;
+    *) echo "NOTE apiserver-egress: could not be determined: the port-only rule gave no stable answer${PROBE_ERR:+ ($PROBE_ERR)}" ;;
+  esac
+}
+
 run_check() {
   local fn=$1 before=$NRESULTS
   "$fn"
@@ -738,6 +876,7 @@ run_check check_c2 C2
 run_check check_c3 C3
 run_check check_c4 C4
 run_check check_c5 C5
+note_apiserver_egress
 run_check check_c6 C6
 
 cleanup

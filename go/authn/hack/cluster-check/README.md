@@ -42,6 +42,18 @@ Before the pod checks the script lists the nodes and prints `nodes that accept o
 
 C5 uses *preferred* (never required) pod affinity, so it also runs on a one-node cluster. Where each pod ran is read from `spec.nodeName` after the pods are Ready, not from what was requested, and printed. The PASS line says which paths were tested; if every pod landed on one node it says plainly that node-to-node enforcement was NOT tested.
 
+## The `NOTE apiserver-egress:` line
+
+After C5 the script prints one line starting `NOTE apiserver-egress:`. It is information only: it is never a PASS or a FAIL and it never changes the verdict, because authn itself has no egress policy. It matters to charts that restrict a pod's egress to the apiserver with an `ipBlock`.
+
+From a test pod the script reaches the in-cluster apiserver address (the `kubernetes` Service) with no policy, then with a deny-all egress policy (which must block it), then with a rule naming the apiserver's endpoint addresses (read from the `kubernetes` EndpointSlices) by `ipBlock`, and if that is blocked with a rule for the endpoint port and no destination. The whole step is bounded to about 90 seconds. It says one of:
+
+- **by address works**: an `ipBlock` rule for the endpoint reaches the apiserver. Nothing to do.
+- **by address is BLOCKED, by port only works**: on this network an `ipBlock` rule does not match the apiserver's endpoint, whatever address it is given (some networks give that address a special "host" identity). A chart that limits egress to the apiserver by CIDR will not work here: allow the port without a destination, or use the network's own selector for the apiserver (for example an entity or host rule), or leave egress to the apiserver unrestricted.
+- **could not be determined: <reason>**: the probe could not reach the apiserver with no policy, egress policies are not enforced for it, neither rule worked, the endpoints could not be read, or the pod did not start. Nothing is guessed.
+
+The caller needs to read EndpointSlices and the Service in `default`; without that right the line says it could not be determined.
+
 ## What the caller needs
 
 The identity behind `--context` needs to: list nodes (without it the node count is skipped); create and delete namespaces; create pods, `pods/exec`,
@@ -56,7 +68,7 @@ does it. A missing right shows up as the `FAIL` of the check that needed it.
   `pod-security.kubernetes.io/enforce: restricted`. The pods meet that level (non-root, all
   capabilities dropped, `RuntimeDefault` seccomp, no privilege escalation, read-only root, 10m CPU
   and 16Mi memory requested).
-- In the namespace: a ServiceAccount, a server pod and three client pods (agnhost), one curl pod and a NetworkPolicy.
+- In the namespace: a ServiceAccount, a server pod and three client pods (agnhost), one curl pod, one more agnhost pod for the apiserver-egress note, and NetworkPolicies.
 - The test certificate's identity (`CN=authn-cluster-check-<rand>`, `O=authn-cluster-check`) gets
   no RBAC. The private key and every temporary file live in a `mktemp -d` directory (mode 0700)
   that is removed on exit, also on failure or Ctrl-C. Keys, tokens and certificates are never

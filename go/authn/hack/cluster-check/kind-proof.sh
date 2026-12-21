@@ -47,12 +47,19 @@ expect_passes_except() {
   done
 }
 
+# one_note <output file> <cluster>: exactly one "NOTE apiserver-egress:" line, printed for the record.
+one_note() {
+  local n
+  n=$(grep -c '^NOTE apiserver-egress: ' "$1")
+  if [[ $n -eq 1 ]]; then echo "  ok: exactly one apiserver-egress NOTE ($(grep '^NOTE apiserver-egress: ' "$1" | cut -c 1-200))"; else bad "$2: $n apiserver-egress NOTE lines, wanted 1"; fi
+}
+
 make_cluster() { # name [config file]
   CLUSTERS="$CLUSTERS $1"
   kind create cluster --name "$1" --kubeconfig "$T/$1.kc" ${2:+--config "$2"} >/dev/null 2>&1 \
     || { bad "kind create cluster $1"; return 1; }
   # kind returns before the nodes are Ready; the check counts only Ready nodes.
-  if [[ $1 != nonp ]]; then
+  if [[ $1 != nonp && $1 != cilium ]]; then
     kubectl --kubeconfig "$T/$1.kc" --context "kind-$1" wait --for=condition=Ready node --all --timeout=180s >/dev/null \
       || { bad "the nodes of $1 did not become Ready"; return 1; }
   fi
@@ -73,6 +80,7 @@ if make_cluster ok; then
   [[ $(tail -n 1 "$T/ok.out") == "CLUSTER CHECK: PASS" ]] || bad "CLUSTER CHECK is not the last line"
   if kubectl --kubeconfig "$T/ok.kc" --context kind-ok get csr,ns -o name | grep -q authn-cluster-check; then bad "the run left objects behind"; else echo "  ok: nothing left behind"; fi
   expect "$T/ok.out" '^nodes that accept ordinary pods: 1$' "the node count is printed (1)"
+  one_note "$T/ok.out" ok
   expect "$T/ok.out" '^PASS C5 .*Paths tested: same node\. Node-to-node enforcement was NOT tested' "a single node: C5 PASS says node-to-node was NOT tested"
   if grep -q '^NOTE no node accepts' "$T/ok.out"; then bad "the no-node note appeared on a cluster with a node"; fi
 
@@ -100,6 +108,8 @@ if make_cluster ok; then
   expect "$T/ok.out" '^FAIL C4 apiserver-name: could not run: the test pod was never scheduled within 40s: .*taint.*This is not a network result' "C4 FAILs: never scheduled, with the scheduler's message"
   expect "$T/ok.out" '^FAIL C5 networkpolicy: could not run: pod server was never scheduled within 40s: .*taint.*This is not a network result' "C5 FAILs: never scheduled, with the scheduler's message"
   expect_passes_except "$T/ok.out" "C4 C5"
+  one_note "$T/ok.out" tainted
+  expect "$T/ok.out" '^NOTE apiserver-egress: could not be determined: pod egress was never scheduled' "the egress note says the pod was never scheduled"
   expect "$T/ok.out" '^CLUSTER CHECK: FAIL$' "the last verdict is FAIL"
   kind delete cluster --name ok >/dev/null 2>&1
 fi
@@ -118,6 +128,7 @@ if make_cluster nodes "$T/nodes.yaml"; then
   expect_rc "$RC" 0
   expect_passes_except "$T/nodes.out" ""
   expect "$T/nodes.out" '^nodes that accept ordinary pods: 2$' "two nodes accept ordinary pods (the control plane is tainted)"
+  one_note "$T/nodes.out" nodes
   expect "$T/nodes.out" '^PASS C5 .*Paths tested: same node and node to node\.$' "C5 PASS tested both paths"
   SRV=$(sed -n 's/^PASS C5 .*Nodes: server=\([^ ]*\) allowed=.*/\1/p' "$T/nodes.out")
   FAR=$(sed -n 's/^PASS C5 .* denied-other=\([^ ]*\)\. Paths.*/\1/p' "$T/nodes.out")
@@ -182,11 +193,44 @@ JSON
   fi
   expect_rc "$RC" 1
   expect "$T/nonp.out" "^FAIL C5 networkpolicy: NetworkPolicy is not enforced: authn's internal port would be reachable from any pod" "C5 FAILs: NetworkPolicy is not enforced"
+  one_note "$T/nonp.out" nonp
+  expect "$T/nonp.out" '^NOTE apiserver-egress: could not be determined: egress policies are not enforced for the apiserver' "nonp: egress policies are not enforced for the apiserver"
   expect "$T/nonp.out" "^FAIL C5 .*over the same-node path" "C5 names the path that was not enforced (same node)"
   grep -q 'positive control failed' "$T/nonp.out" && bad "C5 failed on the positive control, not on enforcement"
   expect_passes_except "$T/nonp.out" "C5"
   expect "$T/nonp.out" '^CLUSTER CHECK: FAIL$' "the last verdict is FAIL"
   kind delete cluster --name nonp >/dev/null 2>&1
+fi
+
+step "cilium: a CNI whose apiserver endpoint can have the host identity"
+# Pinned: the chart version and the sha256 of its tarball; the chart pins its images by digest.
+CILIUM_VERSION=1.20.6
+CILIUM_SHA256=f7039072dc5b78e038aa6327deb37f6e74f9a0a659b9a2113e9616aab750d46a
+cat > "$T/cilium.yaml" <<'YAML'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  disableDefaultCNI: true
+YAML
+if curl -fsSL -o "$T/cilium.tgz" "https://helm.cilium.io/cilium-$CILIUM_VERSION.tgz" \
+   && echo "$CILIUM_SHA256  $T/cilium.tgz" | sha256sum -c - >/dev/null; then
+  if make_cluster cilium "$T/cilium.yaml"; then
+    K="kubectl --kubeconfig $T/cilium.kc --context kind-cilium"
+    if helm --kubeconfig "$T/cilium.kc" --kube-context kind-cilium install cilium "$T/cilium.tgz" --namespace kube-system \
+         --set operator.replicas=1 --set ipam.mode=kubernetes --wait --timeout 6m >/dev/null; then
+      $K wait --for=condition=Ready node --all --timeout=180s >/dev/null || bad "cilium: the nodes did not become Ready"
+      $K -n kube-system rollout status deploy/coredns --timeout=180s >/dev/null || bad "cilium: coredns did not start"
+      run_check cilium --timeout 120s
+      echo "  cilium: exit status $RC"
+      one_note "$T/cilium.out" cilium
+    else
+      bad "helm install cilium"
+      $K -n kube-system get pods -o wide
+    fi
+    kind delete cluster --name cilium >/dev/null 2>&1
+  fi
+else
+  bad "download or checksum of the cilium chart"
 fi
 
 echo
