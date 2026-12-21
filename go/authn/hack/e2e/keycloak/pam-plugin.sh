@@ -296,6 +296,15 @@ wait_phase Active || die "$G did not become Active (phase: '$(phase)')"
 session t2 "$A" marker
 refused t2 requester_mismatch "T2"
 
+# Active is not yet "bound": the break-glass controller marks a Grant Active in one pass and creates its binding in the next
+# (intervalSeconds, 15s by default). Until then the person signs in and the API server answers Forbidden.
+BINDING=pam-$G-$("${K[@]}" get grant "$G" -o jsonpath='{.metadata.uid}'); T0=$SECONDS
+until "${K[@]}" get clusterrolebinding "$BINDING" >/dev/null 2>&1; do
+  (( SECONDS - T0 > 90 )) && die "no ClusterRoleBinding $BINDING 90s after $G was seen Active: the grant gives no permission"
+  sleep 1
+done
+echo "the grant's binding exists; waited $((SECONDS - T0))s for it"
+
 step "T3 $R: session with the shell (T4 and T6 run inside it when there is a hop)"
 session t3 "$R" checks
 D3=$RUN/t3
@@ -322,6 +331,7 @@ elif [[ "$(cat "$D3/t4.rc" 2>/dev/null)" == 0 ]] && grep -q "$NS" "$D3/t4.out"; 
 else fail "T4: kubectl get pods -A: rc $(cat "$D3/t4.rc" 2>/dev/null) $(head -c 300 "$D3/t4.err" 2>/dev/null)"; fi
 
 if (( ! HAS_HOP )); then echo "SKIPPED (no hop) T6: kubectl exec refused by the hop with subresource_not_allowed"
+elif [[ ! -s "$D3/t6.pod" ]]; then fail "T6: no pod found to exec into, so exec was not tried: $(head -c 300 "$D3/t6.pod.err" 2>/dev/null)"
 else
 rc6=$(cat "$D3/t6.kubectl.rc" 2>/dev/null); http6=$(cat "$D3/t6.http" 2>/dev/null); why6=$(jq -r '.details.causes[0].reason // empty' "$D3/t6.body" 2>/dev/null)
 if [[ "$http6" == 403 && "$why6" == subresource_not_allowed && -n "$rc6" && "$rc6" != 0 ]]; then
