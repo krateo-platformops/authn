@@ -99,6 +99,31 @@ jobs:
           kind version
       - name: pam-plugin.sh (public mode)
         run: go/authn/hack/e2e/keycloak/pam-plugin.sh
+  # The preflight a new cluster is checked with before authn is installed (go/authn/hack/cluster-check/README.md),
+  # proven on kind: it passes on a default cluster, and fails the right check on a signer capped at 1h
+  # and on a network that does not enforce NetworkPolicy. kind is pinned by version and checksum.
+  cluster-check:
+    name: cluster-check (kind)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install kind
+        env:
+          KIND_VERSION: v0.33.0
+          KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          kind version
+      - name: shellcheck
+        run: shellcheck -x go/authn/hack/cluster-check/*.sh
+      - name: cluster-check on kind (positive and negative runs)
+        run: go/authn/hack/cluster-check/kind-proof.sh
   # gh runs outside the checkout in release-tag's upload step; prove it resolves the repo
   # from GH_REPO there (read-only, against an existing release).
   gh-outside-checkout:

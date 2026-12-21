@@ -18,6 +18,20 @@ authn ships as two Helm charts from this monorepo, published by CI to GHCR at th
 | CRDs chart (`User`, `ServiceAccount`, `LDAPConfig`, `OAuthConfig`, `OIDCConfig`) | `oci://ghcr.io/krateo-platformops/charts/authn-crds` |
 | Image (multi-arch) | `ghcr.io/krateo-platformops/authn` |
 
+## Before you install — check the cluster
+
+On a new cluster, run the preflight first. It creates a temporary namespace and CSR, checks
+that the cluster can sign and honour authn's client certificates, resolves and verifies the
+apiserver's in-cluster name, enforces a NetworkPolicy and validates audience-bound tokens, then
+removes what it made:
+
+```sh
+go/authn/hack/cluster-check/cluster-check.sh --context <your-context>
+```
+
+It ends with `CLUSTER CHECK: PASS` or `FAIL`. What each check means and the usual remedies are in
+its [README](../go/authn/hack/cluster-check/README.md).
+
 ## Path 1 — via the Krateo installer (the normal way)
 
 authn is a core component of the Krateo installer: the installer umbrella pins the
