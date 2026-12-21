@@ -30,7 +30,7 @@ stop the rest.
 |---|---|---|
 | C0 | The context answers. | Everything else. |
 | C1 | **csr-signing**: a CSR for signer `kubernetes.io/kube-apiserver-client` (client auth, the requested lifetime) is approved and gets a certificate. | Every login creates, approves and waits for such a CSR (`internal/helpers/kube/certs.go`). |
-| C2 | **csr-lifetime**: the certificate really lasts the requested TTL, within two minutes. | authn clamps sessions and certificates to what the signer granted. A signer capped at 1h makes every session 1h. |
+| C2 | **csr-lifetime**: the certificate really lasts the requested TTL, within seven minutes (signers backdate by five). | authn clamps sessions and certificates to what the signer granted. A signer capped at 1h makes every session 1h. |
 | C3 | **csr-authenticates**: the certificate, used against the context's server, authenticates as its CN with its O as a group (`kubectl auth whoami`). | The identities authn mints are only useful if the apiserver trusts the signer, and if the server address clients use does not terminate TLS. |
 | C4 | **apiserver-name**: from a pod, `https://kubernetes.default.svc` resolves and its certificate verifies against the pod's own CA. | It is the default `AUTHN_KUBECONFIG_SERVER_URL`. An HTTP 401 or 403 counts as a pass; only DNS and TLS errors fail. |
 | C5 | **networkpolicy**: in a temporary namespace, both clients reach a server pod first (positive control). Then a policy admits only one of them on that port, shaped like authn's internal-port policy, and the other must be blocked in four consecutive rounds. | The chart's `internal.networkPolicy` only protects the internal port where the network enforces policies. |

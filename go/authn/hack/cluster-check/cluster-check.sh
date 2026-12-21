@@ -379,10 +379,11 @@ check_c2() {
   if [[ $C1_OK -ne 1 ]]; then not_run C2 csr-lifetime "no certificate was issued (C1)"; return; fi
   end_date=$(openssl x509 -in "$CRT" -noout -enddate 2>/dev/null | sed 's/^notAfter=//')
   [[ -n $end_date ]] || { not_run C2 csr-lifetime "cannot read the certificate's end date"; return; }
-  # Signers backdate notBefore by 5 minutes but set notAfter = signing time + lifetime,
-  # so measure from now. Allow the time this run has used plus two minutes of slack.
+  # Signers backdate notBefore by 5 minutes, and a default kind cluster was seen to end the
+  # certificate those 5 minutes early too (24h requested, 23h55m granted), so measure from
+  # now and allow the time this run has used, the 5 minutes and two minutes of slack.
   elapsed=$(( $(now) - T_CSR ))
-  need=$(( TTL_SECS - elapsed - 120 ))
+  need=$(( TTL_SECS - elapsed - 420 ))
   [[ $need -ge 1 ]] || need=1
   if openssl x509 -in "$CRT" -noout -checkend "$need" >/dev/null 2>&1; then
     pass C2 "csr-lifetime: the certificate lasts the requested $CERT_TTL (notAfter $end_date)"

@@ -94,7 +94,7 @@ if make_cluster nonp; then
   K="kubectl --kubeconfig $T/nonp.kc --context kind-nonp"
   # kindnet enforces NetworkPolicy unless started with --network-policy=false
   $K -n kube-system patch ds kindnet --type=json \
-    -p '[{"op":"add","path":"/spec/template/spec/containers/0/args","value":["--network-policy=false"]}]' >/dev/null \
+    -p '[{"op":"add","path":"/spec/template/spec/containers/0/command","value":["/bin/kindnetd","--network-policy=false"]}]' >/dev/null \
     || bad "patch kindnet"
   $K -n kube-system rollout status ds/kindnet --timeout=180s >/dev/null || bad "kindnet rollout"
   $K -n kube-system logs ds/kindnet --tail=-1 2>/dev/null | grep -- 'FLAG: --network-policy' | tail -n 1
