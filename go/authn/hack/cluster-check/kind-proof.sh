@@ -99,7 +99,7 @@ if make_cluster nonp; then
   echo "kindnet image $KIMG; flags that mention policy or enforcement:"
   grep -i -B0 -A1 'polic\|enforc' "$T/kindnetd-help.txt" | head -n 20
   NPFLAG=$(grep -Eo '^ +-[a-z-]*network-?polic[a-z-]*' "$T/kindnetd-help.txt" | head -n 1 | tr -d ' ')
-  if [[ -z $NPFLAG ]]; then bad "no network-policy flag in $KIMG's help: $(grep -c . "$T/kindnetd-help.txt") lines"; cat "$T/kindnetd-help.txt" | grep -v '^ *-\(add_dir\|also\|legacy\|log\|one_\|skip\|stderr\|v \|vmodule\)' | head -n 60; fi
+  if [[ -z $NPFLAG ]]; then bad "no network-policy flag in $KIMG's help: $(grep -c . "$T/kindnetd-help.txt") lines"; grep -v '^ *-\(add_dir\|also\|legacy\|log\|one_\|skip\|stderr\|v \|vmodule\)' "$T/kindnetd-help.txt" | head -n 60; fi
   if [[ -n $NPFLAG ]]; then
     $K -n kube-system patch ds kindnet --type=json \
       -p "[{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/command\",\"value\":[\"/bin/kindnetd\",\"$NPFLAG=false\"]}]" >/dev/null \
