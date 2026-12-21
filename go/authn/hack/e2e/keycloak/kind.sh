@@ -47,11 +47,11 @@ SRC=$WORKDIR/src; rm -rf "$SRC"; mkdir -p "$SRC"
 git -C "$REPO" archive "$REF" go/authn helm/authn | tar -x -C "$SRC" || die "git archive $REF"
 docker build -q -t "authn:e2e-$SHA" "$SRC/go/authn" >/dev/null || die "docker build"
 kind load docker-image "authn:e2e-$SHA" --name "$CLUSTER" >/dev/null || die "kind load authn"
-docker image inspect "$KC_IMAGE" >/dev/null 2>&1 || docker pull -q "$KC_IMAGE" >/dev/null || die "pull $KC_IMAGE"
-kind load docker-image "$KC_IMAGE" --name "$CLUSTER" >/dev/null || die "kind load $KC_IMAGE"
+# The node pulls the public Keycloak image itself. `kind load` can't import a multi-platform image from Docker's containerd image store:
+# it asks for every platform, and only this machine's was pulled ("content digest ... not found").
 sed -E "s/CHART_VERSION/0.0.0-e2e/g; s/APP_VERSION/0.0.0-e2e/g" "$SRC/helm/authn/Chart.yaml" > "$SRC/Chart.yaml" && mv "$SRC/Chart.yaml" "$SRC/helm/authn/Chart.yaml"
 
-NS=krateo-system KC_IMAGE=$KC_IMAGE KC_PULL_POLICY=Never WORKDIR=$WORKDIR \
+NS=krateo-system KC_IMAGE=$KC_IMAGE KC_PULL_POLICY=IfNotPresent WORKDIR=$WORKDIR \
   AUTHN_CHART=$SRC/helm/authn CRDS_DIR=$SRC/go/authn/crds \
   AUTHN_HELM_ARGS="--set image.registry= --set image.repository=authn --set image.tag=e2e-$SHA --set image.pullPolicy=Never${AUTHN_HELM_EXTRA:+ $AUTHN_HELM_EXTRA}" \
   "$HERE/cluster.sh"
