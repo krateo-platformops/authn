@@ -296,6 +296,15 @@ wait_phase Active || die "$G did not become Active (phase: '$(phase)')"
 session t2 "$A" marker
 refused t2 requester_mismatch "T2"
 
+# Active is not yet "bound": the break-glass controller marks a Grant Active in one pass and creates its binding in the next
+# (intervalSeconds, 15s by default). Until then the person signs in and the API server answers Forbidden.
+BINDING=pam-$G-$("${K[@]}" get grant "$G" -o jsonpath='{.metadata.uid}'); T0=$SECONDS
+until "${K[@]}" get clusterrolebinding "$BINDING" >/dev/null 2>&1; do
+  (( SECONDS - T0 > 90 )) && die "no ClusterRoleBinding $BINDING 90s after $G was seen Active: the grant gives no permission"
+  sleep 1
+done
+echo "the grant's binding exists; waited $((SECONDS - T0))s for it"
+
 step "T3 $R: session with the shell (T4 and T6 run inside it when there is a hop)"
 session t3 "$R" checks
 D3=$RUN/t3
