@@ -31,7 +31,8 @@ kubectl get pods -A > "$PAM_E2E_OUT/t4.out" 2> "$PAM_E2E_OUT/t4.err"; echo $? > 
 
 # T6: exec. kubectl first reads the pod (allowed), then asks for pods/<pod>/exec, which the hop refuses.
 NS=${PAM_E2E_EXEC_NS:-krateo-system}
-POD=$(kubectl get pods -n "$NS" -o jsonpath='{.items[0].metadata.name}' 2> /dev/null)
+POD=$(kubectl get pods -n "$NS" -o jsonpath='{.items[0].metadata.name}' 2> "$PAM_E2E_OUT/t6.pod.err")
+[[ -n "$POD" ]] || { TOKEN=; exit 0; } # no t6.pod file: the harness reports that no pod was found, not the answer to a path without a name
 echo "$NS/$POD" > "$PAM_E2E_OUT/t6.pod"
 kubectl exec -n "$NS" "$POD" -- sh -c true > "$PAM_E2E_OUT/t6.kubectl.out" 2> "$PAM_E2E_OUT/t6.kubectl.err"; echo $? > "$PAM_E2E_OUT/t6.kubectl.rc"
 # The same request with curl, to read the hop's Status body (kubectl prints only its message). The token comes from
