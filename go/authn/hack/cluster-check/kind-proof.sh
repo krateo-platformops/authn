@@ -97,8 +97,14 @@ if make_cluster nonp; then
     -p '[{"op":"add","path":"/spec/template/spec/containers/0/command","value":["/bin/kindnetd","--network-policy=false"]}]' >/dev/null \
     || bad "patch kindnet"
   $K -n kube-system rollout status ds/kindnet --timeout=180s >/dev/null || bad "kindnet rollout"
-  $K -n kube-system logs ds/kindnet --tail=-1 2>/dev/null | grep -- 'FLAG: --network-policy' | tail -n 1
-  run_check nonp --timeout 60s
+  $K -n kube-system get ds kindnet -o jsonpath='{.spec.template.spec.containers[0].command}{"\n"}'
+  $K -n kube-system logs ds/kindnet --tail=-1 2>&1 | grep -i 'network-policy\|networkpolic' | head -n 5
+  # --keep: the namespace stays so a failure can be diagnosed; the cluster is deleted below anyway.
+  run_check nonp --timeout 120s --keep
+  if [[ $RC -ne 1 ]] || ! grep -q '^PASS C4 ' "$T/nonp.out"; then
+    echo "--- diagnostics"; $K get pods -A -o wide; $K -n kube-system logs ds/kindnet --tail=30
+    for ns in $($K get ns -o name | grep authn-cluster-check); do $K -n "${ns#namespace/}" describe pods | tail -n 60; done
+  fi
   expect_rc "$RC" 1
   expect "$T/nonp.out" "^FAIL C5 networkpolicy: NetworkPolicy is not enforced: authn's internal port would be reachable from any pod" "C5 FAILs: NetworkPolicy is not enforced"
   grep -q 'positive control failed' "$T/nonp.out" && bad "C5 failed on the positive control, not on enforcement"
