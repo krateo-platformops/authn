@@ -3,12 +3,16 @@
 #
 #   go/authn/hack/cluster-check/kind-proof.sh
 #
-# A check script that can't fail proves nothing, so this runs it on three clusters and asserts on
+# A check script that can't fail proves nothing, so this runs it on several clusters and asserts on
 # the specific lines, not only the exit code:
 #   ok        a default kind cluster (kindnet enforces NetworkPolicy): every check PASSes, exit 0.
+#             Then cluster DNS is stopped (C4 FAILs) and started late (C4 retries and PASSes).
 #   shortttl  a controller manager with --cluster-signing-duration=1h: C2 FAILs naming the granted
 #             lifetime, the rest PASS, exit 1. With --cert-ttl 30m on the same cluster everything
 #             PASSes, so C2 compares, it does not always fail.
+#   ok        also: one node, so C5 says node-to-node was NOT tested; then every node tainted NoSchedule: the
+#             early note, and C4 and C5 FAIL "never scheduled" with the scheduler's message.
+#   nodes     a control plane and two workers: C5 PASSes with both paths tested, server and a denied client on different nodes.
 #   nonp      a plain CNI config instead of kindnet, which enforces no policy: C5 FAILs "NetworkPolicy is not enforced",
 #             the rest PASS, exit 1.
 set -uo pipefail
@@ -47,6 +51,11 @@ make_cluster() { # name [config file]
   CLUSTERS="$CLUSTERS $1"
   kind create cluster --name "$1" --kubeconfig "$T/$1.kc" ${2:+--config "$2"} >/dev/null 2>&1 \
     || { bad "kind create cluster $1"; return 1; }
+  # kind returns before the nodes are Ready; the check counts only Ready nodes.
+  if [[ $1 != nonp ]]; then
+    kubectl --kubeconfig "$T/$1.kc" --context "kind-$1" wait --for=condition=Ready node --all --timeout=180s >/dev/null \
+      || { bad "the nodes of $1 did not become Ready"; return 1; }
+  fi
 }
 
 run_check() { # cluster, then arguments for the script; writes $T/<cluster>.out, sets RC
@@ -63,7 +72,57 @@ if make_cluster ok; then
   expect "$T/ok.out" '^CLUSTER CHECK: PASS$' "the last verdict is PASS"
   [[ $(tail -n 1 "$T/ok.out") == "CLUSTER CHECK: PASS" ]] || bad "CLUSTER CHECK is not the last line"
   if kubectl --kubeconfig "$T/ok.kc" --context kind-ok get csr,ns -o name | grep -q authn-cluster-check; then bad "the run left objects behind"; else echo "  ok: nothing left behind"; fi
+  expect "$T/ok.out" '^nodes that accept ordinary pods: 1$' "the node count is printed (1)"
+  expect "$T/ok.out" '^PASS C5 .*Paths tested: same node\. Node-to-node enforcement was NOT tested' "a single node: C5 PASS says node-to-node was NOT tested"
+  if grep -q '^NOTE no node accepts' "$T/ok.out"; then bad "the no-node note appeared on a cluster with a node"; fi
+
+  step "dns: cluster DNS down, then late (the same cluster)"
+  KO="kubectl --kubeconfig $T/ok.kc --context kind-ok -n kube-system"
+  $KO scale deploy/coredns --replicas=0 >/dev/null || bad "scale coredns to 0"
+  $KO wait --for=delete pod -l k8s-app=kube-dns --timeout=90s >/dev/null || bad "coredns did not stop"
+  run_check ok --timeout 60s
+  expect_rc "$RC" 1
+  expect "$T/ok.out" '^FAIL C4 apiserver-name: (https://kubernetes.default.svc did not resolve from a pod in 30s of retries|could not reach .*Resolving timed out)' "C4 FAILs when cluster DNS never answers"
+  expect_passes_except "$T/ok.out" "C4"
+  (sleep 25; $KO scale deploy/coredns --replicas=1 >/dev/null) &
+  run_check ok --timeout 180s
+  wait $!
+  expect_rc "$RC" 0
+  expect "$T/ok.out" '^PASS C4 .*after [0-9]+ retries: cluster DNS or the network was still starting' "C4 PASSes when cluster DNS starts late, and says so"
+  expect_passes_except "$T/ok.out" ""
+
+  step "unschedulable: every node tainted NoSchedule (the same cluster)"
+  kubectl --kubeconfig "$T/ok.kc" --context kind-ok taint nodes --all proof=none:NoSchedule >/dev/null || bad "taint the nodes"
+  run_check ok --timeout 40s
+  expect_rc "$RC" 1
+  expect "$T/ok.out" '^nodes that accept ordinary pods: 0$' "the node count is printed (0)"
+  expect "$T/ok.out" '^NOTE no node accepts ordinary pods: C4 and C5 will wait up to 40s for one' "the early note appears"
+  expect "$T/ok.out" '^FAIL C4 apiserver-name: could not run: the test pod was never scheduled within 40s: .*taint.*This is not a network result' "C4 FAILs: never scheduled, with the scheduler's message"
+  expect "$T/ok.out" '^FAIL C5 networkpolicy: could not run: pod server was never scheduled within 40s: .*taint.*This is not a network result' "C5 FAILs: never scheduled, with the scheduler's message"
+  expect_passes_except "$T/ok.out" "C4 C5"
+  expect "$T/ok.out" '^CLUSTER CHECK: FAIL$' "the last verdict is FAIL"
   kind delete cluster --name ok >/dev/null 2>&1
+fi
+
+step "nodes: a control plane and two workers; the clients are placed on both paths"
+cat > "$T/nodes.yaml" <<'YAML'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+YAML
+if make_cluster nodes "$T/nodes.yaml"; then
+  run_check nodes --timeout 120s
+  expect_rc "$RC" 0
+  expect_passes_except "$T/nodes.out" ""
+  expect "$T/nodes.out" '^nodes that accept ordinary pods: 2$' "two nodes accept ordinary pods (the control plane is tainted)"
+  expect "$T/nodes.out" '^PASS C5 .*Paths tested: same node and node to node\.$' "C5 PASS tested both paths"
+  SRV=$(sed -n 's/^PASS C5 .*Nodes: server=\([^ ]*\) allowed=.*/\1/p' "$T/nodes.out")
+  FAR=$(sed -n 's/^PASS C5 .* denied-other=\([^ ]*\)\. Paths.*/\1/p' "$T/nodes.out")
+  if [[ -n $SRV && -n $FAR && $SRV != "$FAR" ]]; then echo "  ok: the server ($SRV) and a denied client ($FAR) ran on different nodes"; else bad "server '$SRV' and denied-other '$FAR' are not on different nodes"; fi
+  kind delete cluster --name nodes >/dev/null 2>&1
 fi
 
 step "shortttl: a signer capped at 1h fails C2 and only C2"
@@ -123,6 +182,7 @@ JSON
   fi
   expect_rc "$RC" 1
   expect "$T/nonp.out" "^FAIL C5 networkpolicy: NetworkPolicy is not enforced: authn's internal port would be reachable from any pod" "C5 FAILs: NetworkPolicy is not enforced"
+  expect "$T/nonp.out" "^FAIL C5 .*over the same-node path" "C5 names the path that was not enforced (same node)"
   grep -q 'positive control failed' "$T/nonp.out" && bad "C5 failed on the positive control, not on enforcement"
   expect_passes_except "$T/nonp.out" "C5"
   expect "$T/nonp.out" '^CLUSTER CHECK: FAIL$' "the last verdict is FAIL"
