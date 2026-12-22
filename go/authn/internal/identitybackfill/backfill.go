@@ -99,6 +99,9 @@ type Result struct {
 	// Stripped counts Secrets whose expired credential was stripped
 	// (credentialstrip): left alone, not an error.
 	Stripped int
+	// Reserved counts reservations (storage.IsReservation: a name held for an
+	// identity that hasn't signed in): left alone, not an error.
+	Reserved int
 	Stamped  int
 	Skipped  int
 	// Owned counts service Secrets given their mapping as owner.
@@ -140,6 +143,15 @@ func Run(ctx context.Context, o Options) (Result, error) {
 				continue
 			}
 			res.Scanned++
+
+			// A name reserved for an identity that hasn't signed in (POST
+			// /usernames/reserve) holds no credential and no strategy: nothing
+			// to read or stamp, and a guess would be wrong. Its first sign-in
+			// writes all of it.
+			if storage.IsReservation(sec) {
+				res.Reserved++
+				continue
+			}
 
 			// A person's Secret whose expired credential was stripped
 			// (credentialstrip) keeps its claim and identity keys and holds no

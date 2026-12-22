@@ -352,10 +352,10 @@ func TestSmokeAnswers(t *testing.T) {
 }
 
 // internalSurface is every route on authn's internal listener.
-var internalSurface = []string{"POST /usernames/check"}
+var internalSurface = []string{"POST /usernames/check", "POST /usernames/release", "POST /usernames/reserve"}
 
 // internalTLSSurface is every route on it when it serves TLS.
-var internalTLSSurface = []string{"POST /delegate/token", "POST /usernames/check"}
+var internalTLSSurface = []string{"POST /delegate/token", "POST /usernames/check", "POST /usernames/release", "POST /usernames/reserve"}
 
 // TestInternalSurface pins the internal listener's routes, and that none of
 // them is on the public listener: the public routes (HTTPRoutes forward every
@@ -390,6 +390,11 @@ func TestInternalSurface(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusNotFound, rec.Code, "the public listener must not serve /usernames/check")
+	for _, p := range []string{"/usernames/reserve", "/usernames/release"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, p, strings.NewReader(`{"username":"alice"}`)))
+		assert.Equal(t, http.StatusNotFound, rec.Code, "the public listener must not serve "+p)
+	}
 
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/delegate/token", nil))

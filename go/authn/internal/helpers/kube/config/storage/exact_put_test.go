@@ -141,7 +141,7 @@ func TestPutWithLegacyNamingIsUnchanged(t *testing.T) {
 		func(rc *rest.Config) AuthInfoStorage { return NewStore(rc, Naming{}) },
 	} {
 		api, rc := newSecretsAPI(t)
-		w, err := store(rc).Put(userX, nfoFor(t, StrategyOIDC, userX, "c"))
+		w, err := store(rc).Put(userX, nfoFor(t, StrategyOIDC, userX, claimC))
 		require.NoError(t, err)
 		assert.Equal(t, "johndoe-clientconfig", w.Name)
 		require.Len(t, api.written, 1)
@@ -181,7 +181,7 @@ func TestPutWithExactNaming(t *testing.T) {
 	} {
 		t.Run(string(tc.strategy)+"/"+tc.username+"/"+tc.principal, func(t *testing.T) {
 			api, rc := newSecretsAPI(t)
-			nfo := nfoFor(t, tc.strategy, tc.username, "claim", tc.groups...)
+			nfo := nfoFor(t, tc.strategy, tc.username, claimC, tc.groups...)
 			nfo.Principal = tc.principal
 			w, err := NewStore(rc, exactNaming).Put(tc.username, nfo)
 			require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestPutWithExactNaming(t *testing.T) {
 func TestPutStepUpWithExactNaming(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
 	api, rc := newSecretsAPI(t)
-	nfo := nfoFor(t, StrategyOIDC, userX, "claim", "krateo:loa:2")
+	nfo := nfoFor(t, StrategyOIDC, userX, claimC, "krateo:loa:2")
 	nfo.StepUp = true
 	w, err := NewStore(rc, exactNaming).Put(userX, nfo)
 	require.NoError(t, err)
@@ -219,7 +219,7 @@ func TestPutKeepsTheLegacyNameOfAProvisionedNameThatCantBeExact(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
 	const username = "Pinco.Pallo@kubeworld.it"
 	api, rc := newSecretsAPI(t)
-	w, err := NewStore(rc, exactNaming).Put(username, nfoFor(t, StrategyBasic, username, "claim"))
+	w, err := NewStore(rc, exactNaming).Put(username, nfoFor(t, StrategyBasic, username, claimC))
 	require.NoError(t, err)
 	assert.Equal(t, ClientConfigSecretName(username), w.Name)
 	assert.Equal(t, username, api.written[0].Annotations[UsernameAnnotation])
@@ -265,19 +265,19 @@ func TestPutXYNeverTouchesTheOtherUsersSecret(t *testing.T) {
 // annotation or, written before authn#140, by its certificate's CN.
 func TestPutUpdatesTheUsersOwnExactSecret(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
-	byCN := sessionSecret(t, "john.doe-clientconfig", userX, "c")
+	byCN := sessionSecret(t, "john.doe-clientconfig", userX, claimC)
 	byAnnotation := corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "john.doe-clientconfig", Namespace: "krateo-system",
-		Annotations: map[string]string{UsernameAnnotation: userX, ClaimAnnotation: "c"}}}
+		Annotations: map[string]string{UsernameAnnotation: userX, ClaimAnnotation: claimC}}}
 	for _, have := range []corev1.Secret{byCN, byAnnotation} {
 		api, rc := newSecretsAPI(t, have)
-		w, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, "c"))
+		w, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, claimC))
 		require.NoError(t, err)
 		assert.Equal(t, "update", w.Verb)
 		assert.Equal(t, []string{"john.doe-clientconfig", "john.doe-clientconfig"}, api.writes())
 	}
 	// A claim of another identity on it still refuses the write.
 	api, rc := newSecretsAPI(t, byCN)
-	_, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, "other"))
+	_, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, claimOther))
 	require.ErrorIs(t, err, ErrClaimedByAnother)
 	assert.Len(t, api.written, 1)
 }
@@ -312,12 +312,12 @@ func TestPutRefusesALegacyNamedTargetHeldByAnother(t *testing.T) {
 // update, the update is a conflict, and the newcomer's Secret stays.
 func TestPutUpdateIsConditionalOnTheSecretItChecked(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
-	mine := sessionSecret(t, "john.doe-clientconfig", userX, "c")
+	mine := sessionSecret(t, "john.doe-clientconfig", userX, claimC)
 	theirs := sessionSecret(t, "john.doe-clientconfig", "mallory", "m")
 	theirs.ResourceVersion = "9"
 	api, rc := newSecretsAPI(t, mine)
 	api.afterGet = func(a *secretsAPI) { a.stored["john.doe-clientconfig"] = theirs }
-	w, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, "c"))
+	w, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, claimC))
 	require.Error(t, err)
 	assert.Equal(t, "update", w.Verb)
 	assert.Equal(t, 409, w.StatusCode)
@@ -326,8 +326,8 @@ func TestPutUpdateIsConditionalOnTheSecretItChecked(t *testing.T) {
 	assert.Equal(t, "1", api.written[1].ResourceVersion, "the update names the version it checked")
 
 	// Legacy naming sends no precondition, as authn always has.
-	api, rc = newSecretsAPI(t, sessionSecret(t, "johndoe-clientconfig", userY, "c"))
-	_, err = Default(rc).Put(userY, nfoFor(t, StrategyOIDC, userY, "c"))
+	api, rc = newSecretsAPI(t, sessionSecret(t, "johndoe-clientconfig", userY, claimC))
+	_, err = Default(rc).Put(userY, nfoFor(t, StrategyOIDC, userY, claimC))
 	require.NoError(t, err)
 	assert.Empty(t, api.written[1].ResourceVersion)
 }
@@ -335,8 +335,8 @@ func TestPutUpdateIsConditionalOnTheSecretItChecked(t *testing.T) {
 // The labels go on the update too, not only on a create.
 func TestPutStampsTheLabelsOnAnUpdate(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
-	api, rc := newSecretsAPI(t, sessionSecret(t, "john.doe-clientconfig", userX, "c"))
-	w, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, "c"))
+	api, rc := newSecretsAPI(t, sessionSecret(t, "john.doe-clientconfig", userX, claimC))
+	w, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, claimC))
 	require.NoError(t, err)
 	require.Equal(t, "update", w.Verb)
 	stored := api.stored["john.doe-clientconfig"]

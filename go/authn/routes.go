@@ -306,6 +306,13 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// access-request controller that opted in (spec.usernameCheck).
 		usernames.Route(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
 			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming}),
+		// A username reserved for an identity before its first sign-in, and
+		// the reservation released while nobody has signed in under it, for
+		// a service that opted in (spec.usernameReserve).
+		usernames.ReserveRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming}),
+		usernames.ReleaseRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming}),
 	}
 	// The exchange for a service that signs a client assertion
 	// (spec.clientAssertion): a gateway's built-in token exchange. A

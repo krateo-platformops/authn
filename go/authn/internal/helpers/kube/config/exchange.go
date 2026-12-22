@@ -95,15 +95,24 @@ func claimFirst(held []*corev1.Secret, claim string, refuse func(Refusal, string
 		return "", refused(RefusalNotSignedIn, status.Refused(status.CauseSubjectNotSignedIn,
 			errors.New("the person has no credential yet: sign in to the portal once, then retry")))
 	}
-	mine := false
+	mine, reserved := false, false
 	for _, sec := range held {
 		switch have := sec.GetAnnotations()[storage.ClaimAnnotation]; {
 		case have == "":
-		case have == claim:
+		case storage.SameClaim(have, claim) && storage.IsReservation(sec):
+			// A reserved name (POST /usernames/reserve) holds the identity's
+			// claim and no credential: the person hasn't signed in, and a
+			// reservation is not a sign-in an exchange can rest on.
+			reserved = true
+		case storage.SameClaim(have, claim):
 			mine = true
 		default:
 			return "", refuse(RefusalClaimed, "is claimed by another identity")
 		}
+	}
+	if !mine && reserved {
+		return "", refused(RefusalNotSignedIn, status.Refused(status.CauseSubjectNotSignedIn,
+			errors.New("the person has no credential yet: sign in to the portal once, then retry")))
 	}
 	if !mine {
 		return "", refuse(RefusalHeldLegacy, "has a credential written before claims existed, which no exchange adopts")
@@ -147,6 +156,12 @@ func SessionIdentity(ctx context.Context, lookup NameLookup, naming storage.Nami
 		return "", "", err
 	}
 	if len(held) == 0 {
+		return "", "", refused(RefusalNotSignedIn, status.Refused(status.CauseSubjectNotSignedIn,
+			errors.New("the person has no credential: sign in to the portal again, then retry")))
+	}
+	if storage.IsReservation(held[0]) {
+		// Reserved for an identity that hasn't signed in: no credential was
+		// issued under the name, so nothing to exchange.
 		return "", "", refused(RefusalNotSignedIn, status.Refused(status.CauseSubjectNotSignedIn,
 			errors.New("the person has no credential: sign in to the portal again, then retry")))
 	}

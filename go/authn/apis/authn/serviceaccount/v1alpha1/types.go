@@ -47,6 +47,14 @@ type ServiceAccountSpec struct {
 	// +optional
 	UsernameCheck *UsernameCheck `json:"usernameCheck,omitempty"`
 
+	// UsernameReserve lets this service reserve a username for one identity
+	// before that identity's first sign-in, and release the reservation while
+	// nobody has signed in under it, through POST /usernames/reserve and POST
+	// /usernames/release on authn's internal listener (an access-request
+	// controller, for one). Omitted, or allowed false: the service can't.
+	// +optional
+	UsernameReserve *UsernameReserve `json:"usernameReserve,omitempty"`
+
 	// ClientAssertion lets this service authenticate at POST /delegate/token,
 	// on authn's internal listener, with a JWT it signs (RFC 7523 private_key_jwt)
 	// instead of its ServiceAccount token: a gateway whose built-in token
@@ -70,6 +78,12 @@ type ClientAssertion struct {
 
 // UsernameCheck is a service's opt-in to ask whether a username is available.
 type UsernameCheck struct {
+	// Allowed opts the service in.
+	Allowed bool `json:"allowed"`
+}
+
+// UsernameReserve is a service's opt-in to reserve usernames.
+type UsernameReserve struct {
 	// Allowed opts the service in.
 	Allowed bool `json:"allowed"`
 }

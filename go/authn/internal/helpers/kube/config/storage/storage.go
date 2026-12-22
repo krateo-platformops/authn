@@ -267,7 +267,7 @@ func (st *secretStore) Put(name string, nfo *AuthInfo) (Written, error) {
 			}
 			return w, fmt.Errorf("%w: the credential Secret holds a certificate issued to another name", ErrHeldByAnother)
 		}
-		if c != "" && c != nfo.Claim {
+		if c != "" && !SameClaim(c, nfo.Claim) {
 			// Nothing written; the update this login would have sent is its verb.
 			w.Verb = "update"
 			return w, fmt.Errorf("%w: the claim on the credential Secret belongs to another identity", ErrClaimedByAnother)

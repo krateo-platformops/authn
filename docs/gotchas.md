@@ -217,9 +217,13 @@ see the full path. Three consequences:
 - Kubernetes RBAC compares group names exactly too: a binding to `/admins` grants the identity
   whose certificate has `O=/admins`, and a binding to `admins` does not.
 - A person who is refused `UsernameUnavailable` on their first sign-in because rights are already bound to their name
-  can be admitted by a hand-made `<username>-clientconfig` that carries only the username and the claim: see
-  [behavior](./behavior.md#the-name-guard), "Nobody has signed in yet and rights are already bound" (create, not
-  apply; no labels; before the first sign-in; the id from the identity provider).
+  is admitted if the name was **reserved for them first**: `POST /usernames/reserve` on the internal listener
+  ([behavior](./behavior.md#reserving-a-username-for-an-identity); the operator's order is the account, the
+  reservation, the rights, the first sign-in), or by hand with a `<username>-clientconfig` that carries only the
+  username and the claim ([behavior](./behavior.md#the-name-guard), "Nobody has signed in yet and rights are already
+  bound": create, not apply; no labels; before the first sign-in; the id from the identity provider). A reservation
+  of a name that is **already bound** is refused (`NameBound`): giving away a bound name stays a manual act.
+  The claim is compared as three strings, so spacing and escaping don't matter, but the order does.
 - `groups.reserved` entries are compared verbatim, case-sensitively and with no slash trimmed: `ops:` refuses
   `ops:x`, not `/ops:x` (list `/ops:` for that) and not `Ops:x` (Kubernetes' group names are exact too). The
   built-in `kubeadm:` guard trims one leading slash like `system:` and `krateo:`; the built-in name `authn`
