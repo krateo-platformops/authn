@@ -166,11 +166,14 @@ TEST_USER=$REWRITE_USER "$HERE/realm.sh" >/dev/null || die "realm.sh ($REWRITE_U
 # in a group named krateo:pam:x. They are also in the full-path-off client's realm, so the same
 # people sign in through either client.
 FP_CLIENT=portal-fullpath FP_USER=carol FP_RESERVED_USER=frank
-CLIENT_ID=$FP_CLIENT FULL_PATH=true TEST_USER=$FP_USER TEST_GROUP=admins,team/dev "$HERE/realm.sh" >/dev/null || die "realm.sh ($FP_USER)"
-CLIENT_ID=$FP_CLIENT FULL_PATH=true TEST_USER=$FP_RESERVED_USER TEST_GROUP=krateo:pam:x "$HERE/realm.sh" >/dev/null || die "realm.sh ($FP_RESERVED_USER)"
+CLIENT_ID=$FP_CLIENT AMR_CLAIM=true FULL_PATH=true TEST_USER=$FP_USER TEST_GROUP=admins,team/dev "$HERE/realm.sh" >/dev/null || die "realm.sh ($FP_USER)"
+CLIENT_ID=$FP_CLIENT AMR_CLAIM=true FULL_PATH=true TEST_USER=$FP_RESERVED_USER TEST_GROUP=krateo:pam:x "$HERE/realm.sh" >/dev/null || die "realm.sh ($FP_RESERVED_USER)"
 # The second factor e2e (secondfactor.sh): $SF_PLAIN is in devs (not listed) through the full-path client; $FP_USER (admins) is the listed person.
 SF_PLAIN=dave
-CLIENT_ID=$FP_CLIENT FULL_PATH=true TEST_USER=$SF_PLAIN TEST_GROUP=devs "$HERE/realm.sh" >/dev/null || die "realm.sh ($SF_PLAIN)"
+CLIENT_ID=$FP_CLIENT AMR_CLAIM=true FULL_PATH=true TEST_USER=$SF_PLAIN TEST_GROUP=devs "$HERE/realm.sh" >/dev/null || die "realm.sh ($SF_PLAIN)"
+# $SF_NEWUSER is in admins with a password and no authenticator yet (the required action CONFIGURE_TOTP).
+SF_NEWUSER=grace
+CLIENT_ID=$FP_CLIENT AMR_CLAIM=true NO_OTP=true FULL_PATH=true TEST_USER=$SF_NEWUSER TEST_GROUP=admins "$HERE/realm.sh" >/dev/null || die "realm.sh ($SF_NEWUSER)"
 
 step "OIDCConfigs keycloak (stepUp maxAge 5m), keycloak-stale (maxAge 60s, for d and e), keycloak-sweep (ttl 10m, for f), keycloak-nomaxage (maxAge 60s, sendMaxAge false, for g)"
 kubectl -n "$NS" create secret generic keycloak-portal --from-literal=clientSecret="$CLIENT_SECRET" \

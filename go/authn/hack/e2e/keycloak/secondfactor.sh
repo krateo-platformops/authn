@@ -20,6 +20,9 @@
 #         /oidc/stepup -> 200 (level without method and method without level are in the route tests: Keycloak's flow
 #         can't reach the level without the code)
 #   s6    an unlisted person signs in with the password only -> 200
+#   s7    $SF_NEWUSER (listed, a password and no authenticator): a session without a second factor, the
+#         set-up page is filled from what the page itself carries -> 403 SecondFactorRequired; a later sign-in
+#         with the code -> 200
 #
 # cluster.sh creates $SF_USER (password, a TOTP credential, group admins) and $SF_PLAIN (password and TOTP, group devs)
 # with realm.sh, in the client $SF_CLIENT. Every code works once: next_otp (lib.sh) waits for the next window between
@@ -29,7 +32,7 @@
 # and reasons, and pam-plugin.sh shows how a collector is wired when a record has to be read from a real run.
 #
 # Env: AUTHN_URL, TEST_PASSWORD, TOTP_SEED, CLIENT_SECRET, KC_URL, KC_CURL_ARGS, AUTHN_NAMESPACE, and kubectl on the cluster;
-# SF_CLIENT=portal-fullpath SF_USER=carol SF_PLAIN=dave SF_OIDC=keycloak-sf SF_OIDC_NOBLOCK=keycloak-fullpath-open
+# SF_CLIENT=portal-fullpath SF_USER=carol SF_PLAIN=dave SF_NEWUSER=grace SF_OIDC=keycloak-sf SF_OIDC_NOBLOCK=keycloak-fullpath-open
 # SF_OIDC is applied here: an OIDCConfig of $SF_CLIENT with spec.secondFactor and spec.stepUp.
 set -uo pipefail
 
@@ -38,6 +41,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SF_CLIENT=${SF_CLIENT:-portal-fullpath}
 SF_USER=${SF_USER:-carol}
 SF_PLAIN=${SF_PLAIN:-dave}
+SF_NEWUSER=${SF_NEWUSER:-grace}
 SF_OIDC=${SF_OIDC:-keycloak-sf}
 SF_OIDC_NOBLOCK=${SF_OIDC_NOBLOCK:-keycloak-fullpath-open}
 SF_BASIC=${SF_BASIC:-sf-basic-admin}
@@ -187,6 +191,23 @@ C=$(stepup "$SF_OIDC" "$CODE" "$W/r-s5b.json")
 step "s6. an unlisted person with the password only"
 signin "$SF_PLAIN" "$SF_OIDC" "$(login_url "$SF_OIDC")" "$W/j-s6" "$W/r-s6.json"
 [[ "$C" == 200 ]] && pass "s6: 200 (devs is not listed)" || fail "s6: $C $(cat "$W/r-s6.json" 2>/dev/null)"
+
+step "s7. $SF_NEWUSER: a session without a second factor, then a sign-in with the code"
+RV7=$(secret_rv "$SF_NEWUSER")
+NEW_TOTP_SEED=""
+signin "$SF_NEWUSER" "$SF_OIDC" "$(login_url "$SF_OIDC")" "$W/j-s7a" "$W/r-s7a.json"
+echo "s7a: pages=$PAGES seed=${NEW_TOTP_SEED:+registered}"
+[[ -n "$NEW_TOTP_SEED" ]] && pass "s7a: the page's own seed was read" || fail "s7a: no seed was read (pages=$PAGES)"
+cause_is 403 SecondFactorRequired "$W/r-s7a.json" && pass "s7a: 403 SecondFactorRequired" || fail "s7a: $C $(cat "$W/r-s7a.json" 2>/dev/null)"
+[[ "$(secret_rv "$SF_NEWUSER")" == "$RV7" ]] && pass "s7a: no credential was written" || fail "s7a: $SF_NEWUSER's Secret changed"
+if [[ -n "$NEW_TOTP_SEED" ]]; then
+  SAVED_SEED=$TOTP_SEED; TOTP_SEED=$NEW_TOTP_SEED
+  signin "$SF_NEWUSER" "$SF_OIDC" "$SF_URL" "$W/j-s7b" "$W/r-s7b.json"
+  TOTP_SEED=$SAVED_SEED
+  echo "s7b: pages=$PAGES"
+  [[ "$PAGES" == *otp* ]] && pass "s7b: Keycloak asked for the code" || fail "s7b: pages=$PAGES"
+  [[ "$C" == 200 ]] && pass "s7b: /oidc/login 200 with the code" || fail "s7b: $C $(cat "$W/r-s7b.json" 2>/dev/null)"
+fi
 
 echo
 if (( ${#FAILS[@]} )); then printf 'FAILED (%d):\n' "${#FAILS[@]}"; printf '  %s\n' "${FAILS[@]}"; exit 1; fi
