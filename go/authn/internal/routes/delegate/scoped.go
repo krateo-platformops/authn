@@ -206,7 +206,9 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 
 	// The identity: one group, no inherited ones, nothing of the caller's.
 	group := policy.Group(sc.namespace)
-	person := userinfo.NewDefaultUser(username, "", []string{group}, nil)
+	// The one group, and authn's delegated marker.
+	groups := userinfo.WithDelegatedGroup([]string{group})
+	person := &userinfo.DefaultUser{Name: username, Groups: groups}
 	if r.opts.Generator == nil {
 		failed(status.Failed(CauseIssuanceFailed, errors.New("no credential generator is configured for delegated tokens")), "namespace-scoped delegation failed")
 		return
@@ -238,7 +240,7 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 
 	tok, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
 		Username:   username,
-		Groups:     []string{group},
+		Groups:     groups,
 		Duration:   ttl,
 		KeyID:      r.opts.KeyID,
 		PrivateKey: r.opts.PrivateKey,

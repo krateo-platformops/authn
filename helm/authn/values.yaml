@@ -288,7 +288,7 @@ publicURL: ""
 #               username, and the owner of the <username>-clientconfig Secret the platform reads
 #   groups:     the identity's groups: the token's groups and the certificate's O=. authn refuses to start
 #               when one is reserved: Kubernetes' own (system:...), authn's own (krateo:loa:...,
-#               krateo:principal:human) or under a reserved delegation prefix (krateo:pam: and every
+#               krateo:principal:human, krateo:principal:delegated) or under a reserved delegation prefix (krateo:pam: and every
 #               delegation.reservedPrefixes entry). Other krateo: platform groups are allowed
 #   principal:  agent, controller or service (default)
 #   maxTokenTTL: how long a token lives, a Go duration (default 1h); never longer than its certificate
@@ -377,7 +377,7 @@ audienceExchange:
 #                label), such as "krateo:incident-analysis:". Any other shape could build the name of a group that
 #                exists ("cluster-" with the namespace "admins" is "cluster-admins"), so authn refuses to start and
 #                the schema refuses to install. Prefixes of different policies don't overlap, and don't overlap
-#                krateo:loa:, krateo:pam:, krateo:principal:human or system:
+#                krateo:loa:, krateo:pam:, krateo:principal:human, krateo:principal:delegated or system:
 #   namespaces:  an allowlist of RE2 patterns, each matched against the whole namespace name and each
 #                compiling on its own; at least one
 #   ttl:         the longest a token lives, a positive Go duration (default 10m; 0s is refused). A request may ask
@@ -442,7 +442,7 @@ delegation:
 #   requireFullPath: true: every group an identity SOURCE sends (ldap, oauth, oidc, and a RESTAction's
 #                    groups) must start with "/" (a full-path group, such as Keycloak's group mapper
 #                    with full path on sends), else the identity is refused 403 GroupNameNotAllowed.
-#                    authn's own markers (krateo:loa:..., krateo:principal:human) are exempt, and so
+#                    authn's own markers (krateo:loa:..., krateo:principal:human, krateo:principal:delegated) are exempt, and so
 #                    are administrator-provisioned identities. For LDAP, whose groups have no path,
 #                    set the LDAPConfig's spec.groupPrefix (such as "/ldap/"). Off by default.
 # Set these values, never env.AUTHN_RESERVED_GROUPS or env.AUTHN_REQUIRE_FULL_PATH: the chart refuses

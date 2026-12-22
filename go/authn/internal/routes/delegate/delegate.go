@@ -320,7 +320,9 @@ func (r *route) Handler() http.HandlerFunc {
 		// claim and its credential's certificate O alike, so a reader that
 		// checks one against the other (endpoints.CheckDelegatedCredential)
 		// never finds them apart.
-		groups := withoutReserved(subject.Groups)
+		// The delegated marker is added once, after the subject's own groups
+		// were stripped of every reserved one (a delegated subject's included).
+		groups := userinfo.WithDelegatedGroup(withoutReserved(subject.Groups))
 		ttl := min(r.opts.TTL, time.Until(exp))
 		// A subject token accepted within the validation leeway can already be
 		// past its exp. Refuse before a credential is issued: a credential
@@ -401,7 +403,9 @@ func (r *route) issueCredential(req *http.Request, log zerolog.Logger, strategy 
 	if r.opts.Generator == nil {
 		return kubeconfig.Issued{}, status.Failed(CauseIssuanceFailed, errors.New("no credential generator is configured for delegated tokens"))
 	}
-	person := userinfo.NewDefaultUser(subject.Username, "", groups, nil)
+	// groups were stripped of every reserved group and carry the marker once
+	// (the token's own): the identity is built from them as they are.
+	person := &userinfo.DefaultUser{Name: subject.Username, Groups: groups}
 	issued, err := r.opts.Generator.GenerateDelegated(strategy, person, actor, claim, ttl, kubeconfig.Logger(log))
 	r.opts.Audit.Issuance(req, auditlog.ActionDelegateCredential, person, subject.Principal, issued, err)
 	return issued, err
@@ -563,7 +567,9 @@ func (r *route) verifySubject(actor *sav1alpha1.ServiceAccount, token string) (j
 // fresh, stronger sign-in by the person, which an actor didn't make, and
 // userinfo.HumanGroup marks the person's own interactive sign-in, which a
 // delegated credential is not. A person's token carries both, so they are
-// stripped here, never refused: a delegated credential has neither.
+// stripped here, never refused: a delegated credential has neither. A delegated
+// subject carries userinfo.DelegatedGroup, stripped here too, so the marker is
+// added once (userinfo.WithDelegatedGroup).
 func withoutReserved(groups []string) []string {
 	kept := []string{}
 	for _, g := range groups {

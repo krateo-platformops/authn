@@ -85,6 +85,53 @@ func NewHumanUser(base Info) *DefaultUser {
 	}
 }
 
+// DelegatedGroup marks a credential issued by POST /delegate or
+// POST /delegate/token, so admission policies can select delegated credentials
+// as they select a person's by HumanGroup. The contract:
+//   - authn adds it to every delegated token (its groups claim) and to the
+//     certificate of the credential issued with it (its O), exactly once, and
+//     only through NewDelegatedUser and WithDelegatedGroup; this covers a
+//     subject that is authn's own session token, an identity provider's access
+//     token, a client-assertion caller's, a delegated token (re-delegation:
+//     the marker the subject carries is stripped, then added once) and a
+//     namespace-scoped delegated identity;
+//   - authn never adds it to a person's sign-in or step-up, to /exchange, to
+//     pam, or to a ServiceAccount sign-in;
+//   - no source can assert it: it is dropped, like HumanGroup, from every
+//     groups claim, LDAP group, RESTAction answer, User spec, mapping and
+//     client, and from the groups of a subject token a delegation reads;
+//   - it is authn's: groups.reserved, groups.requireFullPath and an
+//     OIDCConfig's allowedGroups never count it.
+//
+// It is hard-coded and not configurable.
+const DelegatedGroup = "krateo:principal:delegated"
+
+// WithDelegatedGroup returns groups with DelegatedGroup exactly once, at the
+// end: any other copy is removed first.
+func WithDelegatedGroup(groups []string) []string {
+	out := make([]string, 0, len(groups)+1)
+	for _, g := range groups {
+		if g != DelegatedGroup {
+			out = append(out, g)
+		}
+	}
+	return append(out, DelegatedGroup)
+}
+
+// NewDelegatedUser returns a copy of base that also carries DelegatedGroup
+// once. It is the one way an identity gets the marker: call it only for a
+// credential POST /delegate or POST /delegate/token issues.
+func NewDelegatedUser(base Info) *DefaultUser {
+	return &DefaultUser{
+		Name:       base.GetUserName(),
+		ID:         base.GetID(),
+		Groups:     WithDelegatedGroup(base.GetGroups()),
+		Extensions: base.GetExtensions(),
+		Subject:    base.GetSubject(),
+		dropped:    base.DroppedGroups(),
+	}
+}
+
 // StepUpGroup is the reserved group recording a step-up login at level, e.g.
 // krateo:loa:2.
 func StepUpGroup(level int) string {
@@ -120,7 +167,7 @@ func (s Subject) IsZero() bool { return s.Issuer == "" && s.ID == "" }
 
 // IsReserved reports whether group is one only authn may grant.
 func IsReserved(group string) bool {
-	return strings.HasPrefix(group, ReservedGroupPrefix) || group == HumanGroup
+	return strings.HasPrefix(group, ReservedGroupPrefix) || group == HumanGroup || group == DelegatedGroup
 }
 
 // withoutReserved splits groups into those an identity source may assert and

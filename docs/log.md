@@ -14,6 +14,24 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-22 (unreleased) — `krateo:principal:delegated` marks every delegated credential
+
+Admission policies can select delegated credentials, as they select a person's by
+`krateo:principal:human`. Every credential `POST /delegate` and `POST /delegate/token` issue now
+carries the reserved group `krateo:principal:delegated` (`userinfo.DelegatedGroup`), once, in the
+token's `groups` and in the certificate's `O=` alike (so the `authn.krateo.io/groups` annotation,
+and the reader's group check, see the same list): whether the subject is authn's own token, an
+identity provider's access token, a client-assertion caller's or a delegated token being
+delegated again, and a namespace-scoped delegated identity (its one policy group, and the marker).
+
+It is hard-coded and authn's: no identity source can assert it (every `userinfo` constructor
+drops it, as it drops `krateo:principal:human`), `groups.reserved`, `groups.requireFullPath` and an
+OIDCConfig's `allowedGroups` never count it, a delegation policy's `groupPrefix` may not overlap
+it, and no sign-in, step-up, `/exchange`, pam or ServiceAccount login carries it. The delegated
+credential's Secret is named by the person, the actor and the groups, so a credential
+issued before this version stays under its own name, for its own tokens, and the first exchange
+after the upgrade writes the new one beside it.
+
 ## 2026-12-22 (unreleased) — a second factor for the groups that need one (authn#255)
 
 New chart value `secondFactor.requiredGroups` (default empty: nothing changes) and OIDCConfig `spec.secondFactor` (`claim`, default `amr`, and `methods`,

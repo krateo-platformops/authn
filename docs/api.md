@@ -102,7 +102,7 @@ where snowplow reads the identity, and the token carries `iss` `krateo.io`, `sub
 `username` the identity, `groups`, `principal` and `exp`, signed with the same key and `kid`
 as every login token. A name another identity holds is refused, as everywhere. authn refuses to
 start when a client declares a group that is reserved: Kubernetes' own (`system:...`), authn's own
-(`krateo:loa:...`, `krateo:principal:human`) or under a reserved delegation prefix (`krateo:pam:` and
+(`krateo:loa:...`, `krateo:principal:human`, `krateo:principal:delegated`) or under a reserved delegation prefix (`krateo:pam:` and
 `delegation.reservedPrefixes`). Other `krateo:` platform groups are allowed: the administrator who
 declares the client decides. The claim recorded for a client's identity has the issuer
 `krateo:oauth-client`, which no namespace name can be, so it can't equal a ServiceAccount login's
@@ -239,6 +239,12 @@ sign-in so an admission policy can match a person positively. A serviceaccount l
 never carries it, and no identity source can assert it: it is dropped from an IdP claim,
 an LDAP group, a RESTAction's answer, a User's or a mapping's `spec.groups`. Credentials
 issued before this version lack it until the person signs in again.
+
+Every token `POST /delegate` and `POST /delegate/token` issue carries the group
+`krateo:principal:delegated` once in its `groups`, and so does the certificate of the credential
+issued with it (`O=`): admission policies can select delegated credentials, as they select a
+person's by `krateo:principal:human`. No identity source can assert it, and nothing else carries
+it ([behavior](./behavior.md#the-delegated-marker)).
 
 `data` is a complete kubeconfig whose client certificate carries
 `CN=username, O=groups`: the caller's Kubernetes identity, scoped from then on by

@@ -14,6 +14,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/configtest"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -36,7 +37,7 @@ func TestTwoPoliciesSideBySide(t *testing.T) {
 	h, _ := k.scopedRoute(t, rc, twoPolicies, clusterWith("tenant-a", "finance"), gen)
 
 	out, nfo := issued(t, k, exchange(h, "sa", scopedForm("incident-analysis", "tenant-a")))
-	assert.Equal(t, []string{"krateo:incident-analysis:tenant-a"}, nfo.Groups)
+	assert.Equal(t, []string{"krateo:incident-analysis:tenant-a", userinfo.DelegatedGroup}, nfo.Groups)
 	assert.Equal(t, "krateo:delegated:incident-analysis:tenant-a", nfo.Username)
 	assert.Equal(t, []string{"krateo-incident-analysis"}, audOf(t, out.AccessToken))
 	assert.InDelta(t, (30 * time.Minute).Seconds(), out.ExpiresIn, 2)
@@ -55,7 +56,7 @@ func TestTwoPoliciesSideBySide(t *testing.T) {
 	rc2, _ := apiserver(t, strings.Replace(mapping(""), `"kagent"`, `"somebody-else"`, 1))
 	h2, _ := k.scopedRoute(t, rc2, twoPolicies, clusterWith("tenant-a", "finance"), gen)
 	out, nfo = issued(t, k, exchange(h2, "sa", scopedForm("cost-review", "finance", "ttl", "2m")))
-	assert.Equal(t, []string{"krateo:cost-review:finance"}, nfo.Groups)
+	assert.Equal(t, []string{"krateo:cost-review:finance", userinfo.DelegatedGroup}, nfo.Groups)
 	assert.Equal(t, []string{"krateo-cost-review"}, audOf(t, out.AccessToken))
 	assert.InDelta(t, (2 * time.Minute).Seconds(), out.ExpiresIn, 2)
 	assert.Equal(t, "TTLExceedsPolicy", cause(t, exchange(h2, "sa", scopedForm("cost-review", "finance", "ttl", "6m"))), "its own max ttl")
@@ -96,7 +97,7 @@ func TestScopedOverClientAssertion(t *testing.T) {
 			require.Equal(t, tc.code, rec.Code, rec.Body.String())
 			if tc.code == http.StatusOK {
 				out, nfo := issued(t, g.keys, rec)
-				assert.Equal(t, []string{"krateo:incident-analysis:tenant-a"}, nfo.Groups)
+				assert.Equal(t, []string{"krateo:incident-analysis:tenant-a", userinfo.DelegatedGroup}, nfo.Groups)
 				assert.Equal(t, "gateway", nfo.Act.Sub)
 				assert.Equal(t, []string{"krateo-incident-analysis"}, audOf(t, out.AccessToken))
 			} else {

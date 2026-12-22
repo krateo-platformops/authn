@@ -128,6 +128,8 @@ func TestScopedDelegationIsTheOnlyExemption(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
 	name := userinfo.ScopedUsername("incident-analysis", "tenant-a")
 	scoped := func(g *realgen.Gen, u *userinfo.DefaultUser, group string) error {
+		// As the route builds it: with authn's delegated marker, once.
+		u = userinfo.NewDelegatedUser(u)
 		_, err := g.GenerateDelegated(storage.StrategyServiceAccount, u, "alert-provider", "", 10*time.Minute, kubeconfig.ScopedDelegation(group))
 		return err
 	}
@@ -190,4 +192,28 @@ func TestPAMPrefixIsReservedEverywhereByDefault(t *testing.T) {
 	_, err = gen.GenerateDelegated(storage.StrategyServiceAccount, person("krateo:delegated:p:ns", "krateo:pam:ops"), "dispatcher", "", time.Minute, kubeconfig.ScopedDelegation("krateo:pam:ops"))
 	require.Error(t, err)
 	assert.Zero(t, gen.CSRs())
+}
+
+// The scoped identity is one group and authn's delegated marker once: without
+// the marker, with it twice or with a second group besides it, it is a failure.
+func TestScopedDelegationCarriesTheMarkerOnce(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	name := userinfo.ScopedUsername("incident-analysis", "tenant-a")
+	issue := func(gen *realgen.Gen, groups ...string) error {
+		u := &userinfo.DefaultUser{Name: name, Groups: groups}
+		_, err := gen.GenerateDelegated(storage.StrategyServiceAccount, u, "alert-provider", "", 10*time.Minute, kubeconfig.ScopedDelegation(delegGroup))
+		return err
+	}
+	gen := realgen.New(t, delegPrefix)
+	require.NoError(t, issue(gen, delegGroup, userinfo.DelegatedGroup))
+	assert.Equal(t, 1, gen.CSRs())
+	for name, groups := range map[string][]string{
+		"no marker":    {delegGroup},
+		"twice":        {delegGroup, userinfo.DelegatedGroup, userinfo.DelegatedGroup},
+		"a second one": {delegGroup, "devs", userinfo.DelegatedGroup},
+		"only marker":  {userinfo.DelegatedGroup},
+	} {
+		require.Error(t, issue(gen, groups...), name)
+	}
+	assert.Equal(t, 1, gen.CSRs(), "nothing more minted")
 }

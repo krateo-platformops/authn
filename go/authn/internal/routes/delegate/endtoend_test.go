@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"encoding/json"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -107,7 +108,7 @@ func TestTheIssuedTokenIsTheStoredCredentials(t *testing.T) {
 
 	out, nfo := issued(t, k, exchange(h, "projected-sa-token", form(token(t, k.current, "current", time.Hour, nil))))
 	require.NotNil(t, nfo.Act)
-	assert.Equal(t, []string{"devs"}, nfo.Groups)
+	assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, nfo.Groups)
 	sec, ok := api.read(endpoints.DelegatedSecretName(nfo.Username, nfo.Act.Sub, nfo.Groups))
 	require.True(t, ok, "the credential is stored under the token's person, actor and groups")
 	assert.Equal(t, endpoints.DelegatedCredentialHeld,
@@ -146,4 +147,35 @@ func tokenWithGroups(t *testing.T, k keys, groups []string) string {
 	})
 	require.NoError(t, err)
 	return tok
+}
+
+// The delegated marker is in the token and in the certificate once, whatever
+// the subject carried: a person's token (and its human marker), a delegated
+// token being delegated again (agent to agent), and one that somehow carries it
+// twice. The reader's check finds the credential held against the token.
+func TestDelegatedMarkerIsOnceInTokenAndCertificate(t *testing.T) {
+	k := newKeys(t)
+	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
+	api, storeRC := newSecretsAPI(t)
+	signer, _ := configtest.FakeSigner(t)
+	gen := kubeconfig.NewGenerator(storeRC, kubeconfig.CAData("ca"), kubeconfig.KubernetesURL("https://k8s.example"),
+		kubeconfig.Log(zerolog.Nop()), kubeconfig.Lookup(everyoneSignedIn{}),
+		kubeconfig.Storage(storage.Default(storeRC)), kubeconfig.CSRClient(signer))
+	h, _ := k.withGenerator(t, rc, everyoneSignedIn{}, gen)
+
+	for name, groups := range map[string][]string{
+		"a person's token":    {"devs", userinfo.HumanGroup},
+		"a delegated subject": {"devs", userinfo.DelegatedGroup},
+		"carried twice":       {userinfo.DelegatedGroup, "devs", userinfo.DelegatedGroup},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, nfo := issued(t, k, exchange(h, "projected-sa-token", form(tokenWithGroups(t, k, groups))))
+			assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, nfo.Groups, "the token's groups")
+			sec, ok := api.read(endpoints.DelegatedSecretName(nfo.Username, nfo.Act.Sub, nfo.Groups))
+			require.True(t, ok)
+			assert.Equal(t, endpoints.DelegatedCredentialHeld,
+				endpoints.CheckDelegatedCredential(sec, nfo.Username, nfo.Act.Sub, nfo.Groups, time.Now()))
+			assert.Equal(t, "devs\n"+userinfo.DelegatedGroup, sec.Annotations[storage.GroupsAnnotation])
+		})
+	}
 }

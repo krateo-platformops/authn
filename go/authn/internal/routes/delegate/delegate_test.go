@@ -225,7 +225,7 @@ func TestDelegationIssuesActorToken(t *testing.T) {
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 
 	assert.Equal(t, "alice", nfo.Username)
-	assert.Equal(t, []string{"devs"}, nfo.Groups, "a step-up group never passes through delegation")
+	assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, nfo.Groups, "a step-up group never passes through delegation; the delegated marker is added")
 	assert.Equal(t, &jwtutil.Actor{Sub: "kagent", Principal: jwtutil.PrincipalService}, nfo.Act,
 		"a mapping that declares no principal acts as a service")
 	assert.Equal(t, []string{"kagent", "alice"}, nfo.DelegationChain())
@@ -258,9 +258,9 @@ func TestDelegationStripsThePersonsMarkers(t *testing.T) {
 			rec := exchange(h, "projected-sa-token", form(subject))
 			_, nfo := issued(t, k, rec)
 
-			assert.Equal(t, []string{"devs"}, nfo.Groups, "the delegated token's groups")
+			assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, nfo.Groups, "the delegated token's groups")
 			require.Len(t, gen.calls, before+1)
-			assert.Equal(t, []string{"devs"}, gen.calls[before].groups, "the delegated certificate's groups")
+			assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, gen.calls[before].groups, "the delegated certificate's groups")
 		})
 	}
 }

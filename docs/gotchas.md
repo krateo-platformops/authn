@@ -328,3 +328,12 @@ LimitRange and ResourceQuota, with `synchronize: true`). Deleting the Secret the
 deletes all of it. To move a name to a new identity, write the new identity's claim
 onto the existing Secret instead ([behavior](./behavior.md), "Moving a name to a new
 identity").
+
+## Delegated credentials carry their own marker group
+A delegated token and its credential carry `krateo:principal:delegated` once, where a person's
+sign-in carries `krateo:principal:human`. They are two names for two kinds of credential, and no
+credential has both: a policy that should cover both names both groups
+(`request.userInfo.groups.exists(g, g == 'krateo:principal:human' || g == 'krateo:principal:delegated')`).
+The credential's Secret name hashes the groups, the marker among them, so a credential issued
+before the marker existed stays under the old name until it expires, and a token issued with it is
+read against it; the first exchange after an upgrade writes a second Secret.

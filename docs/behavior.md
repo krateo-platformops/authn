@@ -1460,8 +1460,9 @@ applies the rules of the strategy that signed the person in:
   is not `viewers`), and a name that merely contains an entry (`xviewers`, `/team/ops:x`) passes.
   The built-in `kubeadm:` prefix is matched with one leading slash trimmed, as `system:` and
   `krateo:` are; the built-in name `authn` is verbatim (`/authn` passes: the chart binds `authn`).
-- **Markers are exempt.** `krateo:loa:2` and `krateo:principal:human` (`userinfo.IsReserved`) are
-  authn's own, added after the identity source spoke: no entry and no switch counts them.
+- **Markers are exempt.** `krateo:loa:2`, `krateo:principal:human` and `krateo:principal:delegated`
+  (`userinfo.IsReserved`) are authn's own, added after the identity source spoke: no entry and no
+  switch counts them.
 - **`/delegate`.** An exchange of authn's own token is checked when the delegated credential is
   issued (`GenerateDelegated`), an identity provider's token before any credential is asked for
   (`VouchForExchange`), both with the rule of the sign-in strategy that recorded the person. A
@@ -1475,7 +1476,8 @@ applies the rules of the strategy that signed the person in:
   and an administrator reading it looks at `groups`, not at `delegation`.
 - **Start.** `AUTHN_RESERVED_GROUPS` must be a JSON array of strings; an invalid entry (empty,
   whitespace at an end, a control character, only `:` or `/`) stops authn, naming its position.
-  Entries under `system:`, `krateo:loa:`, `krateo:pam:` and `krateo:principal:human` are
+  Entries under `system:`, `krateo:loa:`, `krateo:pam:`, `krateo:principal:human` and
+  `krateo:principal:delegated` are
   pointless (already refused or exempt) but harmless.
 - **Full paths without a path.** LDAP groups carry none: set `spec.groupPrefix` (`/ldap/`) on the
   LDAPConfig before turning `requireFullPath` on, or its sign-ins are all refused.
@@ -1500,12 +1502,42 @@ so the marker is present on every person's credential and nothing else can carry
   Basic and serviceaccount identities may still carry other `krateo:` groups.
 - **Delegation strips it.** A person's token carries it, so `/delegate` removes it, and
   `krateo:loa:`, from the groups it derives (`withoutReserved`): the delegated token and
-  credential carry neither, and the exchange of an ordinary person works as before.
+  credential carry neither, and the exchange of an ordinary person works as before. A
+  delegated token's own marker (`krateo:principal:delegated`) is stripped the same way, and the
+  [delegated marker](#the-delegated-marker) is added once.
 - **Refused loudly** if it still reaches the generator on a serviceaccount, self or
   delegated identity (`checkGroups`), the way a session credential carrying `krateo:loa:`
   is.
 - Hard-coded, not configurable. Credentials issued before this version lack it until the
   person signs in again, so a policy matching it does not gate them until they expire.
+
+### The delegated marker
+`krateo:principal:delegated` (`userinfo.DelegatedGroup`) lets admission policies select delegated
+credentials, as `krateo:principal:human` selects a person's:
+`request.userInfo.groups.exists(g, g == 'krateo:principal:delegated')`. The match is positive, so
+every credential `POST /delegate` and `POST /delegate/token` issue carries it and nothing else can:
+
+- **Added** once, to the token's `groups` and the certificate's `O=` alike (and so the
+  `authn.krateo.io/groups` annotation), for every kind of subject: authn's own session token, an
+  identity provider's access token, a client-assertion caller's, a delegated token delegated
+  again (the subject's marker is stripped, then added once), and the namespace-scoped delegated
+  identity (the policy's one group, and the marker).
+- **Never added** to a person's sign-in or step-up, to `/exchange`, to pam, or to a ServiceAccount
+  login; `checkGroups` refuses it on every credential that isn't a delegated one, and the
+  generator refuses a delegated one that doesn't carry it exactly once.
+- **Stripped from every source,** like `krateo:principal:human`: a groups claim, an LDAP group, a
+  RESTAction's answer, a basic User's or a mapping's `spec.groups`, an OAuth client's groups, and
+  the groups of a subject token a delegation reads. A delegation policy's `groupPrefix` may not
+  overlap it.
+- **authn's, never counted** by `groups.reserved`, `groups.requireFullPath` or an OIDCConfig's
+  `allowedGroups`.
+- **The credential Secret** is named by the person, the actor and the groups
+  (`endpoints.DelegatedSecretName`), the marker among them: a credential issued before the marker
+  existed stays under its own name, serving the tokens issued with it, and the first exchange
+  after the upgrade writes a second Secret beside it. The reader's check (the certificate's `O=`
+  equals the token's groups) therefore never meets a token with the marker and a certificate
+  without it. The audit records list the groups as issued, the marker among them.
+- Hard-coded, not configurable.
 
 ### Kubernetes system identities
 No strategy, in either naming mode, is issued a Kubernetes system identity, in a JWT or a

@@ -98,7 +98,7 @@ var issuers = []issuer{
 		return g.GenerateStepUp(storage.StrategyOIDC, userinfo.NewStepUpUser(userAs("alice", "kc", "a", "devs"), 2), time.Hour)
 	}},
 	{"delegated", func(g *kubeconfigGenerator) (Issued, error) {
-		return g.GenerateDelegated(storage.StrategyOIDC, userAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", time.Hour)
+		return g.GenerateDelegated(storage.StrategyOIDC, delegatedAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", time.Hour)
 	}},
 }
 
@@ -125,7 +125,7 @@ func TestPolicyRefusal(t *testing.T) {
 							// real store, so the longer one asked for replaces it: an update.
 							api, rc := newStoreAPI(t, nil)
 							_, err := exactGenerator(t, rc, nil).GenerateDelegated(storage.StrategyOIDC,
-								userAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", MinCertDuration)
+								delegatedAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", MinCertDuration)
 							require.NoError(t, err)
 							for _, sec := range api.stored {
 								stored = append(stored, sec)
