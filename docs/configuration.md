@@ -143,21 +143,24 @@ the other two steps in either order:
 3. Set `edge.clientAddress.enabled: true` and `edge.networkPolicy.from` to the proxy's pods (in a virtual cluster whose
    proxy is in the host cluster, `edge.networkPolicy.managedExternally: true` and make the rule in the host cluster).
 
-**Check it after switching on.** NetworkPolicies only ever add permissions. If any other policy in authn's namespace
-already allows ingress to authn's pods on all ports, this chart's rule restricts nothing and any pod there can write a
-false address. From an ordinary pod in authn's namespace (one that is not the proxy), a connection to the edge port must
-fail:
+4. **Check it, and don't rely on the address before it passes.** NetworkPolicies only ever add permissions. If any other
+   policy already allows ingress to authn's pods on all ports, the edge rule restricts nothing and any pod that policy
+   admits can write a false address. From an ordinary pod in authn's own namespace (not the proxy), a connection to
+   `<release>-edge:8092` must FAIL while one to the public port succeeds (the second shows the test pod works):
 
-```sh
-kubectl --context <ctx> -n <authn-namespace> run edge-check --rm -i --restart=Never \
-  --image=docker.io/curlimages/curl --command -- \
-  curl -sS -m 5 -o /dev/null http://<release>-edge:8092/health
-```
+   ```sh
+   kubectl --context <ctx> -n <authn-namespace> run edge-check --rm -i --restart=Never \
+     --image=docker.io/curlimages/curl:8.24.0 --command -- sh -c '
+       curl -sS -m 5 -o /dev/null http://<release>:<service.port>/health && echo "public port: reachable (expected)";
+       curl -sS -m 5 -o /dev/null http://<release>-edge:8092/health && echo "EDGE PORT REACHABLE: do not trust the address" || echo "edge port: refused (expected)"'
+   ```
 
-It must time out (curl exit 28; kubectl reports the pod failed). If it prints nothing and succeeds, find the policy that
-admits it (`kubectl -n <authn-namespace> get networkpolicy -o yaml`, look for a rule without `ports` or `from` that selects
-authn's pods) and narrow it. Run the same from a pod in another namespace too. CI proves both that this check detects an
-allow-all policy and that it passes once it is removed (`go/authn/hack/edge-proof`).
+   If the edge port is reachable, find the policy that admits the pod (`kubectl -n <authn-namespace> get networkpolicy -o yaml`:
+   a rule with no `ports` or no `from` that selects authn's pods) and narrow it. Repeat from a pod in another namespace.
+   CI proves that this check detects an allow-all policy and passes once it is removed (`go/authn/hack/edge-proof`).
+
+   When the switch is turned on, authn may start believing the header a moment before the cluster has applied the new
+   policy, so don't rely on addresses recorded during the change.
 
 It relies on the cluster enforcing NetworkPolicy, which `go/authn/hack/cluster-check/cluster-check.sh` checks (C5), and on
 nobody but the proxy being able to create pods that match `from`.

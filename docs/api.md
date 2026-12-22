@@ -153,7 +153,7 @@ target port named `edge`, so a pod from before an upgrade is not an endpoint of 
 `edge.clientAddress.enabled`, it reads the one header the edge proxy overwrites and records its value as
 `krateo.request.client_address` ([behavior](./behavior.md#audit-records)). It serves none of the internal listener's
 paths, and `TestEdgeSurfaceIsThePublicSurface` pins both. It must differ from the public and internal ports;
-authn refuses to start otherwise.
+authn refuses to start otherwise. The container port NAME `edge` is a contract: charts that select authn's pods directly use it as their `targetPort`, so it is never renamed (the number may change). `TestChartEdgePortNameIsAContract` pins the Deployment's port name and the Service's `targetPort`.
 
 ### The internal listener
 

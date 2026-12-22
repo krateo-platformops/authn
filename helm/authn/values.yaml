@@ -141,6 +141,8 @@ internal:
 # (audit.NormalizeClientAddress) counts; anything else leaves the field out,
 # without an error and without refusing the request.
 edge:
+  # The container port is NAMED "edge" (the number is this value): a contract, see
+  # above. Never renamed.
   port: 8092
   clientAddress:
     # Off by default: the header is ignored on every port, the edge one too.
@@ -154,6 +156,9 @@ edge:
   # open to everyone and the internal one stays restricted to its own peers
   # (policies on the same pods add up, so the edge rule never opens another
   # port).
+  # NetworkPolicies only add permissions: another policy that allows all ports to
+  # authn's pods makes this one restrict nothing. Check it after switching on, as
+  # docs/configuration.md (step 4 of "Turning on the client address") says.
   networkPolicy:
     # The peers allowed to reach the edge port, as in internal.networkPolicy.from
     # (namespaceSelector and/or podSelector). Required, with the switch on:
