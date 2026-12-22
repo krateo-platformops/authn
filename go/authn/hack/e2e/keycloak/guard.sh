@@ -185,7 +185,7 @@ if [[ "$(exact_state)" == true ]]; then
     for _ in $(seq 1 40); do IPORT=$(sed -nE 's/.*127\.0\.0\.1:([0-9]+).*/\1/p' "$log" | head -1); [[ -n "$IPORT" ]] && return 0; sleep 0.5; done
     cat "$log"; return 1
   }
-  # internal <reserve|release> <user> <sub> [<response file>] [<strategy>]: POST as the mapped
+  # internal <reserve|release|check> <user> <sub> [<response file>] [<strategy>]: POST as the mapped
   # ServiceAccount; sets C to the HTTP code and leaves the answer in the file.
   internal() {
     local out=${4:-$W/internal.json} tok
@@ -210,6 +210,7 @@ metadata: {name: guard-reserver, namespace: $AUTHN_NAMESPACE}
 spec:
   serviceAccountRef: {namespace: $RNS, name: reserver}
   usernameReserve: {allowed: true}
+  usernameCheck: {allowed: true}
 EOF
   ipf && pass "r1: port-forward to authn's internal listener on $IPORT" || fail "r1: no port-forward to authn-internal"
   new_user "$R"; new_user "$R2"; new_user "$R3"
@@ -245,6 +246,13 @@ EOF
   internal reserve "$R" "$SUB-other" "$W/r-r3c.json"
   [[ "$C" == 409 && "$(reason "$W/r-r3c.json")" == NameClaimed && "$(rv "$R")" == "$RV" ]] && pass "r3: another identity: 409 NameClaimed" || fail "r3: another $C $(cat "$W/r-r3c.json")"
 
+  internal check "$R" "$SUB" "$W/r-r3e.json"
+  [[ "$C" == 200 && "$(jq -r '.claimedBy' "$W/r-r3e.json")" == you && "$(jq -c '.signedIn' "$W/r-r3e.json")" == false ]] \
+    && pass "r3: /usernames/check says claimedBy you, signedIn false: a reservation nobody has used" || fail "r3: check $C $(cat "$W/r-r3e.json")"
+  internal check "$R" "$SUB-other" "$W/r-r3f.json"
+  [[ "$C" == 200 && "$(jq -r '.claimedBy' "$W/r-r3f.json")" == another && "$(jq -c 'has("signedIn")' "$W/r-r3f.json")" == false ]] \
+    && pass "r3: another's claim: claimedBy another, no signedIn" || fail "r3: check another $C $(cat "$W/r-r3f.json")"
+
   step "r3b. the rights, after the reservation: a RoleBinding names $R"
   kubectl -n "$RNS" create rolebinding reserve --role=cm-reader --user="$R" >/dev/null && pass "r3b: RoleBinding for User $R in $RNS" || fail "r3b: RoleBinding"
   internal reserve "$R" "$SUB" "$W/r-r3d.json"
@@ -265,6 +273,10 @@ EOF
   [[ "$(jq -r '.metadata.annotations["authn.krateo.io/reserved-at"] // "gone"' <<<"$S")" == gone ]] && pass "r4: the reserved-at marker is gone" || fail "r4: reserved-at still there"
   eventually_can "$R" "$RNS" yes && pass "r4: the kubeconfig reads configmaps in $RNS, as the RoleBinding allows" || fail "r4: $R can't read configmaps in $RNS"
   [[ "$(can_read "$R" default)" == no ]] && pass "r4: and not in default" || fail "r4: $R can read configmaps in default"
+
+  internal check "$R" "$SUB" "$W/r-r4b.json"
+  [[ "$C" == 200 && "$(jq -r '.claimedBy' "$W/r-r4b.json")" == you && "$(jq -c '.signedIn' "$W/r-r4b.json")" == true ]] \
+    && pass "r4: /usernames/check now says signedIn true" || fail "r4: check $C $(cat "$W/r-r4b.json")"
 
   step "r5. a second sign-in; and the reservation of a name in use is a no-op"
   signin "$R" "$W/r-r5.json"

@@ -97,6 +97,12 @@ type Response struct {
 	// or "another". Only when the request carried a claimant and the reason is
 	// name_claimed; omitted otherwise.
 	ClaimedBy kubeconfig.ClaimedBy `json:"claimedBy,omitempty"`
+	// SignedIn is whether that identity has signed in under the name (true), or
+	// only holds a reservation of it (false: written, never used). Only with
+	// claimedBy "you", and then always present, false included; absent for
+	// another's name and for a request with no claimant. A claim alone doesn't
+	// mean signed in.
+	SignedIn *bool `json:"signedIn,omitempty"`
 }
 
 // Options configures the route.
@@ -177,7 +183,8 @@ func (r *route) Handler() http.HandlerFunc {
 				return
 			}
 		}
-		why, claimedBy, err := kubeconfig.CheckUsernameFor(req.Context(), lookup, r.opts.Naming, username, expected)
+		found, err := kubeconfig.CheckUsernameDetail(req.Context(), lookup, r.opts.Naming, username, expected)
+		why, claimedBy := found.Unavailable, found.ClaimedBy
 		if err != nil {
 			// Fail closed: the caller can't know, so it treats the name as
 			// unavailable and retries.
@@ -194,7 +201,7 @@ func (r *route) Handler() http.HandlerFunc {
 		log.Info().Bool("available", why == "").Str("reason", string(why)).Msg("username checked")
 		wri.Header().Set("Content-Type", "application/json")
 		wri.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(wri).Encode(Response{Available: why == "", Reason: why, ClaimedBy: claimedBy})
+		_ = json.NewEncoder(wri).Encode(Response{Available: why == "", Reason: why, ClaimedBy: claimedBy, SignedIn: found.SignedIn})
 	}
 }
 

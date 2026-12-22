@@ -65,6 +65,14 @@ skips it, the strip, the sweep and the renewal never scan it, and an exchange of
 no change (authn's Role already has `delete` on Secrets in its namespace). The CRD gains one optional field
 (`spec.usernameReserve`, `allowed` required inside it), in both CRD copies.
 
+## 2026-12-22 (unreleased) — `POST /usernames/check` says whether the claimant has signed in
+
+A name reserved for an account carries its claim before it signs in, so `name_claimed` +
+`claimedBy: you` no longer meant "has signed in". The answer now adds `signedIn` with `claimedBy: you`
+(`true`: a session of the claimant's, a stripped one included; `false`: only a reservation, from the
+endpoint or by hand), written even when false, and absent otherwise. With exact naming every name the
+session may have is read. Nothing else in the answer or the audit record changes.
+
 ## 2026-12-22 (unreleased) — the audit records of reserved names follow audit v0.27.0
 
 The records of `POST /usernames/reserve` and `/release` use the library's own actions and reasons

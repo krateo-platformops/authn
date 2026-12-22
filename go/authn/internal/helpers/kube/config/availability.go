@@ -6,6 +6,7 @@ import (
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/plumbing/usernames"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // Unavailable is why a username can't be given to a new identity (POST
@@ -72,12 +73,29 @@ const (
 	ClaimedByAnother ClaimedBy = "another"
 )
 
+// NameCheck is what CheckUsernameDetail found.
+type NameCheck struct {
+	// Unavailable is why the name can't be given to a new identity, "" when it
+	// can.
+	Unavailable Unavailable
+	// ClaimedBy is whether the name's claim is the expected identity's. Set
+	// only with UnavailableClaimed and an expected claim.
+	ClaimedBy ClaimedBy
+	// SignedIn is set only with ClaimedByYou: whether the expected identity
+	// has signed in under the name (a Secret that carries its claim and is no
+	// reservation, storage.IsReservation), or only holds a reservation of it.
+	// Nil otherwise: nothing about another's name, or about no expected
+	// identity, is said.
+	SignedIn *bool
+}
+
 // CheckUsernameFor is CheckUsername under naming, for a caller that expects a
 // given identity to hold the name: expected is that identity's claim
 // (storage.EncodeClaim), "" for none. When the name is claimed
 // (UnavailableClaimed) and expected is set, it also reports whether the claim
-// is expected's, so an access-request controller can tell that the person it
-// created has signed in, without learning who else holds a name it doesn't.
+// is expected's, without learning who else holds a name it doesn't (whether
+// the person has signed in is CheckUsernameDetail's SignedIn: a claim alone
+// may be a reservation nobody has used).
 // With expected "", or for any other answer, ClaimedBy is "".
 //
 // With exact naming (authn#140) a name is invalid when its Secret can't be
@@ -92,6 +110,53 @@ const (
 // authn would write; name_held_legacy otherwise. Only a name_claimed answer is
 // compared with expected.
 func CheckUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (Unavailable, ClaimedBy, error) {
+	c, err := CheckUsernameDetail(ctx, lookup, naming, username, expected)
+	return c.Unavailable, c.ClaimedBy, err
+}
+
+// CheckUsernameDetail is CheckUsernameFor with whether the expected identity
+// has signed in (NameCheck.SignedIn), for a name its claim holds. With exact
+// naming every name the session Secret may have is read (SessionNames), as the
+// guard and SessionIdentity do: an own session under any of them is a sign-in,
+// even when a reservation sits under the first.
+func CheckUsernameDetail(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (NameCheck, error) {
+	why, by, err := checkUsernameFor(ctx, lookup, naming, username, expected)
+	c := NameCheck{Unavailable: why, ClaimedBy: by}
+	if err != nil || by != ClaimedByYou {
+		return c, err
+	}
+	in, err := signedInUnder(ctx, lookup, naming, username, expected)
+	if err != nil {
+		return NameCheck{}, err
+	}
+	c.SignedIn = &in
+	return c, nil
+}
+
+// signedInUnder reports whether a Secret of username's names carries expected's
+// claim and is no reservation: the person has signed in. A stripped session
+// counts (it carries its strategy).
+func signedInUnder(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (bool, error) {
+	own := func(sec *corev1.Secret) bool {
+		return sec != nil && storage.SameClaim(sec.GetAnnotations()[storage.ClaimAnnotation], expected) && !storage.IsReservation(sec)
+	}
+	if !naming.Exact {
+		sec, err := lookup.SessionSecret(ctx, username)
+		return own(sec), err
+	}
+	for i, name := range naming.SessionNames(username) {
+		sec, err := lookup.Secret(ctx, name)
+		if err != nil {
+			return false, err
+		}
+		if own(sec) && (i == 0 || naming.Owns(sec, username)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (Unavailable, ClaimedBy, error) {
 	if lookup == nil {
 		return "", "", errors.New("no name lookup")
 	}

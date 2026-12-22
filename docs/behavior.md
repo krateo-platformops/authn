@@ -1301,13 +1301,23 @@ verified caller is an audit record (`authn.username.check`, [Audit records](#aud
 
 **Whose claim (`claimant`).** An access-request controller that created an identity (a Keycloak
 user) needs to know when *that* person has signed in, which is a `name_claimed` answer whose
-claim is theirs, not anyone's. So the request may name the identity it expects: `claimant`
+claim is theirs, not anyone's, and (see `signedIn` below) a session and not only a reservation. So the request may name the identity it expects: `claimant`
 `{strategy, issuer, subject}`, which authn encodes as a claim (`storage.EncodeClaim`) and
 compares with the Secret's (`config.CheckUsernameFor`). The answer adds `claimedBy`: `you`
 when they're equal, `another` otherwise. It never returns who holds a name, so the endpoint
 discloses no more than before (Diego, 2026-11-12). Without a claimant, or for any answer
 other than `name_claimed`, there's no `claimedBy`. A claimant without all three fields, or
 with a strategy that records no claim (`self`, `unknown`), is a bad request.
+
+**Has the person signed in (`signedIn`).** A claimed name alone doesn't mean signed in: a name
+reserved for the person (`POST /usernames/reserve`, or by hand) carries their claim before they ever
+sign in. So with `claimedBy: you` the answer adds `signedIn`, `true` or `false`, always written (a
+`false` is not omitted): `true` when a Secret under one of the username's names (with exact naming,
+all of them, as the guard and `SessionIdentity` read them) carries the claimant's claim and is no
+reservation (`storage.IsReservation`, by shape; a session whose credential was stripped counts as
+signed in), `false` when there is only a reservation. With `claimedBy: another`, with no claimant or
+for any other answer there is no `signedIn`, and nothing in the answer or the log hints at it.
+`available`, `reason`, `claimedBy` and the audit `check_result` are as they were.
 
 **Who may reach it (NetworkPolicy).** The chart's `internal.networkPolicy` (on by default)
 admits ingress to the internal port only from the configured peers (identity-lifecycle's

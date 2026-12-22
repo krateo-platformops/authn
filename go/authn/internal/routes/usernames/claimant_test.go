@@ -45,6 +45,7 @@ func TestCheckWithAClaimant(t *testing.T) {
 	kcUser := map[string]string{"strategy": "oidc", "issuer": kcIssuer, "subject": "user-1"}
 	mine := storage.EncodeClaim(storage.StrategyOIDC, kcIssuer, "user-1")
 	theirs := storage.EncodeClaim(storage.StrategyOIDC, otherIssuer, otherSubject)
+	no := false
 	for _, tc := range []struct {
 		name     string
 		l        lookup
@@ -52,7 +53,7 @@ func TestCheckWithAClaimant(t *testing.T) {
 		want     Response
 	}{
 		{"claimed by the expected user", lookup{secret: claimedSecret(mine)}, kcUser,
-			Response{Reason: "name_claimed", ClaimedBy: "you"}},
+			Response{Reason: "name_claimed", ClaimedBy: "you", SignedIn: &no}}, // a bare claim: a reservation
 		{"claimed by another", lookup{secret: claimedSecret(theirs)}, kcUser,
 			Response{Reason: "name_claimed", ClaimedBy: "another"}},
 		{"no claimant: no claimedBy", lookup{secret: claimedSecret(mine)}, nil,
@@ -72,6 +73,9 @@ func TestCheckWithAClaimant(t *testing.T) {
 			assert.NotContains(t, rec.Body.String(), otherSubject, "no answer names the claimant")
 			if tc.want.ClaimedBy == "" {
 				assert.NotContains(t, rec.Body.String(), "claimedBy")
+			}
+			if tc.want.SignedIn == nil {
+				assert.NotContains(t, rec.Body.String(), "signedIn", "only with claimedBy you")
 			}
 		})
 	}
