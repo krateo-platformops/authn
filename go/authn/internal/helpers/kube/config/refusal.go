@@ -42,6 +42,12 @@ const (
 	// identity carries a group under a delegation policy's prefix (the cause tells
 	// which; the schema's denial reason is the same).
 	RefusalPlatformGroup Refusal = "platform_group"
+	// RefusalReservedGroup: the identity carries a group name the installation
+	// reserves (groups.reserved), a `kubeadm:` group from an identity source,
+	// or, with groups.requireFullPath, a group without a leading "/". The audit
+	// record uses the platform_group denial reason until the audit library has
+	// one of its own.
+	RefusalReservedGroup Refusal = "reserved_group"
 	// RefusalStepUpNotEnabled: a step-up was asked of an OIDCConfig without
 	// spec.stepUp.
 	RefusalStepUpNotEnabled Refusal = "stepup_not_enabled"
@@ -73,7 +79,7 @@ func refused(reason Refusal, err error) error { return refusedError{reason: reas
 // Refusals lists every Refusal, for a caller that maps them (the audit record's
 // denial reason) to prove its map complete.
 var Refusals = []Refusal{RefusalNameMissing, RefusalReserved, RefusalNotIssued, RefusalClaimed, RefusalHeldLegacy, RefusalProvisioned,
-	RefusalBound, RefusalSystemGroup, RefusalGroupNotAllowed, RefusalPlatformGroup,
+	RefusalBound, RefusalSystemGroup, RefusalGroupNotAllowed, RefusalPlatformGroup, RefusalReservedGroup,
 	RefusalStepUpNotEnabled, RefusalInsufficientAssurance, RefusalStaleAuthentication, RefusalNotSignedIn}
 
 // Refused marks err, the status error a caller answers with, as a refusal of a

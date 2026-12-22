@@ -353,6 +353,37 @@
         }
       }
     },
+    "groups": {
+      "type": "object",
+      "title": "Group names",
+      "additionalProperties": false,
+      "description": "Group names an identity may carry. authn already refuses system: groups on every path, krateo: groups from an identity source, and kubeadm: groups from an identity source (an administrator-provisioned identity may carry one unless it is listed in reserved). Rendered as AUTHN_RESERVED_GROUPS and AUTHN_REQUIRE_FULL_PATH.",
+      "properties": {
+        "reserved": {
+          "type": "array",
+          "title": "Reserved group names",
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$",
+            "not": {
+              "enum": [
+                ":",
+                "/",
+                "/:"
+              ]
+            }
+          },
+          "description": "Names no identity may carry, on every sign-in method and on POST /delegate: an entry ending in \":\" is a prefix, any other is an exact name. Entries are compared verbatim with the group, no slash trimmed on either side (Kubernetes compares names exactly: a binding for \"viewers\" never matches the full-path group \"/viewers\"); the comparison is case-sensitive. An identity carrying one is refused 403 GroupNameNotAllowed. An entry may not be empty, have whitespace at its start or end, hold a control character, or be only \":\" or \"/\"; authn refuses to start with one too. Empty by default."
+        },
+        "requireFullPath": {
+          "type": "boolean",
+          "title": "Require full-path groups",
+          "default": false,
+          "description": "true: every group an identity source (ldap, oauth, oidc) sends must start with \"/\", else the identity is refused 403 GroupNameNotAllowed. authn's own markers and administrator-provisioned identities are exempt. For LDAP set the LDAPConfig's spec.groupPrefix."
+        }
+      }
+    },
     "loginTimes": {
       "type": "object",
       "title": "Sign-in times",

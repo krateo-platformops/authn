@@ -13,6 +13,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/stretchr/testify/assert"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/log/embedded"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
@@ -70,6 +71,40 @@ func String(r sdklog.Record, key string) string {
 		}
 	}
 	return ""
+}
+
+// Strings returns the record's string-list attribute key (the groups, in
+// user.roles), nil when absent.
+func Strings(r sdklog.Record, key string) []string {
+	for _, kv := range audittest.Attributes(r) {
+		if string(kv.Key) != key {
+			continue
+		}
+		switch kv.Value.Type() {
+		case attribute.STRINGSLICE:
+			return kv.Value.AsStringSlice()
+		case attribute.SLICE:
+			var out []string
+			for _, v := range kv.Value.AsSlice() {
+				out = append(out, v.AsString())
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+// OnlyDenied returns the single record, after checking that it conforms for
+// the request writer (Only) and records action refused: outcome denied with the
+// closed-set denial reason, and no object UID (nothing was stored).
+func OnlyDenied(t testing.TB, rec *audittest.Recorder, action, reason string) sdklog.Record {
+	t.Helper()
+	r := Only(t, rec)
+	assert.Equal(t, action, String(r, "krateo.action"))
+	assert.Equal(t, audit.OutcomeDenied, String(r, "krateo.audit.outcome"))
+	assert.Equal(t, reason, String(r, audit.KeyDenialReason))
+	assert.Empty(t, String(r, audit.KeyObjectUID), "nothing was stored")
+	return r
 }
 
 // Created is the write a fake generator reports for username's session

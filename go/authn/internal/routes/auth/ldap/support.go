@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"text/template"
 
@@ -47,6 +48,9 @@ type ldapConfig struct {
 	groupBaseDN   string
 	groupFilter   *template.Template
 	groupNameAttr string
+	// groupPrefix is spec.groupPrefix: put in front of every group name the
+	// search returns, before any check ("" puts nothing).
+	groupPrefix string
 }
 
 // groupFilterVars are the values spec.groupSearch.filter is rendered with.
@@ -114,6 +118,16 @@ func getConfig(rc *rest.Config, name string) (ldapConfig, error) {
 
 		groupBaseDN:   cfg.Spec.BaseDN,
 		groupNameAttr: defaultGroupNameAttribute,
+	}
+
+	// The CRD's pattern already refuses a bad prefix; an apiserver that predates
+	// it, or a config written before the CRD was upgraded, is refused here.
+	if p := cfg.Spec.GroupPrefix; p != "" {
+		if !groupPrefixPattern.MatchString(p) || len(p) > maxGroupPrefixLength {
+			return res, status.Failed(CauseLDAPConfigInvalid,
+				fmt.Errorf("LDAPConfig %q: spec.groupPrefix must start and end with \"/\", with path segments of letters, digits, \".\", \"_\", \":\" and \"-\", and be at most %d characters", name, maxGroupPrefixLength))
+		}
+		res.groupPrefix = p
 	}
 
 	groupFilter := defaultGroupFilter
@@ -274,7 +288,27 @@ func doLogin(username, password string, cfg ldapConfig) (userinfo.Info, error) {
 
 	// The user's groups are exactly what the group search found (#72): the
 	// user entry's own attributes (e.g. ou) are not groups.
-	return ldapEntryToUserInfo(user, groupNames(groupSR.Entries, cfg.groupNameAttr), cfg.name), nil
+	return ldapEntryToUserInfo(user, prefixed(cfg.groupPrefix, groupNames(groupSR.Entries, cfg.groupNameAttr)), cfg.name), nil
+}
+
+// groupPrefixPattern is spec.groupPrefix's CRD pattern.
+var groupPrefixPattern = regexp.MustCompile(`^/([A-Za-z0-9._:-]+/)+$`)
+
+// maxGroupPrefixLength is spec.groupPrefix's CRD maxLength.
+const maxGroupPrefixLength = 63
+
+// prefixed puts prefix in front of every group name (spec.groupPrefix). It is
+// applied here, before the identity exists, so that the name every later check,
+// the certificate's O, the token and the audit record carry is the prefixed one.
+func prefixed(prefix string, groups []string) []string {
+	if prefix == "" {
+		return groups
+	}
+	out := make([]string, len(groups))
+	for i, g := range groups {
+		out[i] = prefix + g
+	}
+	return out
 }
 
 // groupNames names each group entry by its nameAttr value, in order and

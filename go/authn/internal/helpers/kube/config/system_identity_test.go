@@ -38,7 +38,7 @@ func TestNoStrategyIsIssuedASystemIdentity(t *testing.T) {
 // The exchange runs the same guard, for whichever strategy it is given.
 func TestNoExchangeVouchesForASystemUsername(t *testing.T) {
 	for _, strategy := range []storage.Strategy{storage.StrategyBasic, storage.StrategyOIDC} {
-		_, err := VouchForExchange(context.Background(), &fakeLookup{}, storage.Naming{}, zerolog.Nop(),
+		_, err := VouchForExchange(context.Background(), &fakeLookup{}, storage.Naming{}, GroupNames{}, zerolog.Nop(),
 			strategy, userAs("system:anonymous", "kc", "1"))
 		assert.Equal(t, RefusalReserved, RefusalOf(err), "%s", strategy)
 	}

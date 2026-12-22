@@ -75,7 +75,7 @@ func TestVouchForExchange(t *testing.T) {
 			user: userAs("Alice.Smith", iss, "uid-a"), want: RefusalNotIssued, cause: status.CauseUsernameUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			claim, err := VouchForExchange(context.Background(), tc.lookup, tc.naming, zerolog.Nop(), storage.StrategyOIDC, tc.user, tc.opts...)
+			claim, err := VouchForExchange(context.Background(), tc.lookup, tc.naming, GroupNames{}, zerolog.Nop(), storage.StrategyOIDC, tc.user, tc.opts...)
 			if tc.want == "" {
 				require.NoError(t, err)
 				assert.Equal(t, storage.EncodeClaim(storage.StrategyOIDC, iss, tc.user.GetSubject().ID), claim)
@@ -98,13 +98,13 @@ func TestVouchForExchange(t *testing.T) {
 // is a failure too.
 func TestVouchForExchangeFailures(t *testing.T) {
 	const iss = "https://kc.example/realms/krateo"
-	_, err := VouchForExchange(context.Background(), &fakeLookup{err: errors.New("apiserver down")}, storage.Naming{}, zerolog.Nop(),
+	_, err := VouchForExchange(context.Background(), &fakeLookup{err: errors.New("apiserver down")}, storage.Naming{}, GroupNames{}, zerolog.Nop(),
 		storage.StrategyOIDC, userAs("alice", iss, "uid-alice"))
 	require.Error(t, err)
 	assert.Empty(t, RefusalOf(err))
 	assert.Equal(t, http.StatusInternalServerError, status.FromError(err).Code)
 
-	_, err = VouchForExchange(context.Background(), nil, storage.Naming{}, zerolog.Nop(), storage.StrategyOIDC, userAs("alice", iss, "uid-alice"))
+	_, err = VouchForExchange(context.Background(), nil, storage.Naming{}, GroupNames{}, zerolog.Nop(), storage.StrategyOIDC, userAs("alice", iss, "uid-alice"))
 	require.Error(t, err)
 	assert.Equal(t, http.StatusInternalServerError, status.FromError(err).Code)
 }

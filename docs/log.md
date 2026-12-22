@@ -14,6 +14,26 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-22 (unreleased) — group names the cluster binds for itself (authn#258)
+
+A group name goes into the certificate and the token as it is, and a cluster grants whatever its bindings name:
+an identity source that sends a name the cluster binds for itself would give its people those rights by
+coincidence. `groups.reserved` (a list; an entry ending in `:` is a prefix, any other an exact name; empty by
+default, the names come from whoever runs the cluster) refuses an identity carrying one, in every sign-in method,
+on step-up and on `/delegate`, `403 GroupNameNotAllowed`, with a `denied` record (reason `platform_group` until audit
+has `reserved_group`). `kubeadm:` and the exact name `authn` (the group of authn's own identity, bound by the chart) are now reserved built in
+for identity sources, beside `system:` and `krateo:`; this
+breaks an installation that maps people to one on purpose (upgrade note in
+[configuration](./configuration.md#upgrade-note-kubeadm-groups-from-an-identity-source-authn258)).
+`groups.requireFullPath` (off by default) makes every group an identity source sends start with `/`, and an
+LDAPConfig's `spec.groupPrefix` (`/ldap/`) gives LDAP groups the path they lack, before any check. One place decides
+(`GroupNames.check`, beside the `system:` and `krateo:` checks); `groups.reserved` entries are compared verbatim with the group (no slash trimmed: Kubernetes
+compares names exactly, so `/viewers` never matches a binding for `viewers`), the built-in `kubeadm:` trims one
+slash as `system:` does, and the comparison is exact. A cause of its own, `GroupNameNotAllowed`, because `ReservedGroupNotAllowed` means a delegation policy's
+prefix and the answer to an administrator differs: look at `groups`, not at `delegation`. The answer and the logs
+name no group (the person's data); the audit record's groups already list them. An invalid entry stops authn at
+start, naming its position only.
+
 ## 2026-12-22 (unreleased) — the client's address, only from a trusted edge (authn#252)
 
 audit v0.24.0 adds `krateo.request.client_address`: the address of the client, set only when a trusted edge vouches for

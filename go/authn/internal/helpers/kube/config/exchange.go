@@ -17,7 +17,8 @@ import (
 // token (/delegate, authn#155), may be issued that token. It runs what a
 // sign-in runs before it would mint, and writes nothing:
 //   - the identity's own groups: no system: group, and no krateo: group from
-//     an identity source;
+//     an identity source, and the installation's rule about group names
+//     (GroupNames);
 //   - opts' admission checks (an OIDCConfig's allowedGroups);
 //   - the username: present, not reserved, and, with exact naming, one its
 //     Secret can be named after;
@@ -37,12 +38,12 @@ import (
 //     the opaque 403 UsernameUnavailable.
 //
 // It returns the identity's claim.
-func VouchForExchange(ctx context.Context, lookup NameLookup, naming storage.Naming, log zerolog.Logger,
+func VouchForExchange(ctx context.Context, lookup NameLookup, naming storage.Naming, names GroupNames, log zerolog.Logger,
 	strategy storage.Strategy, user userinfo.Info, opts ...IssueOption) (string, error) {
 	if err := storage.ValidateGroups(user.GetGroups()); err != nil {
 		return "", err
 	}
-	if err := refuseGroups(strategy, user); err != nil {
+	if err := refuseGroups(names, strategy, user); err != nil {
 		return "", err
 	}
 	if err := NewIssueOptions(opts...).CheckAdmit(user); err != nil {

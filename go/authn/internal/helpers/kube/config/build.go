@@ -203,6 +203,17 @@ func ReservedGroupPrefixes(prefixes ...string) GeneratorOption {
 	}
 }
 
+// WithGroupNames sets the operator's rule about group names (GroupNames): the
+// reserved list, `kubeadm:` for identity sources, and requireFullPath. It
+// applies in Generate, GenerateStepUp and GenerateDelegated alike, so no
+// sign-in method, client or delegation can mint a credential it refuses. The
+// zero rule reserves nothing beyond what is built in.
+func WithGroupNames(n GroupNames) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.groupNames = n
+	}
+}
+
 func CAData(v string) GeneratorOption {
 	return func(g *kubeconfigGenerator) {
 		g.caData = v
@@ -322,6 +333,8 @@ type kubeconfigGenerator struct {
 	// reservedPrefixes are the delegation policies' group prefixes
 	// (ReservedGroupPrefixes).
 	reservedPrefixes []string
+	// groupNames is the operator's rule about group names (GroupNames).
+	groupNames GroupNames
 }
 
 // checkReserved refuses an identity that carries a group under one of the
@@ -371,11 +384,14 @@ func (g *kubeconfigGenerator) checkReserved(user userinfo.Info, scoped string) e
 // is before its assurance or a provider's allowedGroups is evaluated: a
 // system: group is never reported as a step-up or allowedGroups refusal
 // (authn#133 review).
-func refuseGroups(strategy storage.Strategy, user userinfo.Info) error {
+func refuseGroups(names GroupNames, strategy storage.Strategy, user userinfo.Info) error {
 	if err := checkSystemGroups(user); err != nil {
 		return err
 	}
-	return checkPlatformGroups(strategy, user)
+	if err := checkPlatformGroups(strategy, user); err != nil {
+		return err
+	}
+	return names.check(strategy, user)
 }
 
 func (g *kubeconfigGenerator) admit(strategy storage.Strategy, user userinfo.Info, log zerolog.Logger) (string, error) {
@@ -419,7 +435,7 @@ func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo useri
 	if err := g.checkGroups(strategy, userInfo, groupsSession, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
-	if err := refuseGroups(strategy, userInfo); err != nil {
+	if err := refuseGroups(g.groupNames, strategy, userInfo); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := o.CheckAdmit(userInfo); err != nil {
@@ -487,7 +503,7 @@ func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo
 	if err := g.checkGroups(strategy, userInfo, groupsStepUp, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
-	if err := refuseGroups(strategy, userInfo); err != nil {
+	if err := refuseGroups(g.groupNames, strategy, userInfo); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := o.CheckAdmit(userInfo); err != nil {
@@ -529,6 +545,15 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 	}
 	if err := g.checkGroups(strategy, userInfo, groupsDelegated, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
+	}
+	// The scoped delegated identity's one group is a delegation policy's, which
+	// checkReserved vetted; every other delegated credential carries a person's
+	// or a service's groups, which the installation may have reserved since
+	// they were issued.
+	if o.ScopedGroup == "" {
+		if err := g.groupNames.check(strategy, userInfo); err != nil {
+			return Issued{Secret: g.wouldWrite(target)}, err
+		}
 	}
 	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal}, claim, log)
 	if err != nil {

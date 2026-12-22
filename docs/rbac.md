@@ -212,6 +212,26 @@ identities authn issues.
   invisible to the resolver — but the **RBAC** objects live wherever the permission applies
   (`RoleBinding` in the target namespace, `ClusterRoleBinding` cluster-wide).
 
+### Finding the names to reserve
+
+A group name is reserved by the installation (`groups.reserved`) so that no identity can carry a
+name the cluster binds for itself. The candidates are the group names your RoleBindings and
+ClusterRoleBindings already grant rights to and that contain no `/` (a full-path group such as
+`/admins` can never equal one). This reads bindings only, and writes nothing:
+
+```sh
+kubectl get clusterrolebindings,rolebindings --all-namespaces -o json \
+  | jq -r '[.items[].subjects[]? | select(.kind == "Group") | .name
+            | select(startswith("system:") | not) | select(contains("/") | not)] | unique[]'
+```
+
+Each line is a name some binding grants rights to. Entries are compared verbatim: a name written here without a `/` reserves only that bare name. Review them: the ones your own identity
+sources legitimately send (a team's `devs`) stay out of the list; the ones that belong to the
+cluster or its tooling (`kubeadm:`-style names, a provider's or distribution's) go in, an exact
+name or, for a family, a prefix ending in `:`. Names under `system:` are refused already. With
+`groups.requireFullPath` on, every group an identity source sends has a `/`, so none of these can
+be sent by one at all; an LDAPConfig's `spec.groupPrefix` gives LDAP groups theirs.
+
 ## See also
 
 - [behavior](./behavior.md) — the login/response contract and where each strategy sources

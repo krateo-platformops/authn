@@ -48,7 +48,11 @@ try accept no-edge-block '{"env":{"AUTHN_KUBECONFIG_CRT_EXPIRES_IN":"1h"},"exact
 try accept edge-defaults '{"edge":{"port":8092,"clientAddress":{"enabled":false,"header":"X-Krateo-Client-Address"},"networkPolicy":{"from":[],"managedExternally":false}}}'
 try accept edge-on "{\"edge\":{\"clientAddress\":{\"enabled\":true},\"networkPolicy\":{\"from\":$PEERS}}}"
 try accept edge-managed-externally '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"managedExternally":true}}}'
+try accept groups-reserved '{"groups":{"reserved":["viewers","ops:","/team/ops:","Domain Admins"]}}'
+try accept groups-require-full-path '{"groups":{"requireFullPath":true}}'
 echo "== values that must be refused"
+try refuse groups-reserved-lone-colon '{"groups":{"reserved":["viewers",":"]}}'
+try refuse groups-reserved-leading-space '{"groups":{"reserved":[" x"]}}'
 try refuse edge-header-xff '{"edge":{"clientAddress":{"header":"x-forwarded-for"}}}'
 try refuse edge-port-out-of-range '{"edge":{"port":70000}}'
 # The converter cannot carry the schema's if/then ("the switch on needs peers") and says so in its warnings: the CRD

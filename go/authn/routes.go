@@ -55,6 +55,11 @@ type routeOptions struct {
 	// Naming is how session Secrets are named (AUTHN_EXACT_USERNAMES,
 	// authn#140); the zero value is the legacy naming.
 	Naming storage.Naming
+	// GroupNames is the installation's rule about group names
+	// (groups.reserved, groups.requireFullPath), which POST /delegate checks an
+	// identity provider's token against; the generator holds the same rule for
+	// every credential it issues.
+	GroupNames kubeconfig.GroupNames
 	// InternalTLS is whether the internal listener serves TLS.
 	InternalTLS bool
 	// BasicUnlisted leaves basic out of GET /strategies (AUTHN_BASIC_LISTED
@@ -142,7 +147,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 
 	accessToken, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
 		Username:   o.SelfUsername,
-		Groups:     []string{"authn"},
+		Groups:     []string{kubeconfig.SelfGroup},
 		KeyID:      o.KeyID,
 		PrivateKey: o.PrivateKey,
 		Duration:   time.Hour * 8760, // 1 year,
@@ -323,7 +328,8 @@ func delegateOptions(o routeOptions) delegate.Options {
 		Audit:        o.Audit,
 		// An identity provider's subject (authn#155) is checked against the
 		// Secrets a sign-in reads.
-		Naming: o.Naming,
+		Naming:     o.Naming,
+		GroupNames: o.GroupNames,
 		// Each delegated token is issued with its own credential (authn#167).
 		Generator: o.Generator,
 		// Namespace-scoped delegation (delegation.policies).

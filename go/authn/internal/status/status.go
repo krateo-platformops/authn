@@ -158,6 +158,14 @@ const (
 	// username. Only POST /delegate, for a caller a policy names, grants
 	// those: no login, ServiceAccount mapping or client may assert one.
 	CauseReservedGroupNotAllowed CauseType = "ReservedGroupNotAllowed"
+	// CauseGroupNameNotAllowed: the identity carries a group name the
+	// installation doesn't let it have: one in groups.reserved, a `kubeadm:`
+	// group from an identity source, or, with groups.requireFullPath, a group
+	// from an identity source that doesn't start with "/". The answer names no
+	// group. Unlike ReservedGroupNotAllowed, which is the delegation prefixes'
+	// and the platform's own, this is the cluster's names and the
+	// installation's own rules for them.
+	CauseGroupNameNotAllowed CauseType = "GroupNameNotAllowed"
 	// CauseSubjectNotSignedIn: a token exchange's subject verified, but
 	// their username has no credential Secret yet (authn#155): the person
 	// must sign in to the portal once, which gives the username its claim,
