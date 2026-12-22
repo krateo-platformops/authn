@@ -296,8 +296,14 @@
           }
         },
         {
+          "required": [
+            "networkPolicy"
+          ],
           "properties": {
             "networkPolicy": {
+              "required": [
+                "managedExternally"
+              ],
               "properties": {
                 "managedExternally": {
                   "const": true

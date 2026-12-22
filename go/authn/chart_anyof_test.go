@@ -62,3 +62,37 @@ func TestChartConditionalRulesAreAnyOf(t *testing.T) {
 		})
 	}
 }
+
+// The schema alone, without the chart's defaults: a key set to null is removed
+// before the schema sees the values, so what a generated CRD without defaults
+// would see (a missing block, a missing key) is seen here. In a JSON schema
+// "properties" is satisfied by a missing key, so each branch that must not pass
+// when the key is missing says so with "required" (authn#267).
+func TestChartConditionalRulesWithoutDefaults(t *testing.T) {
+	peers := `[{"namespaceSelector":{"matchLabels":{"a":"b"}}}]`
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		sets  []string
+		// schemaRefuses: helm says the schema refuses it (not only the template).
+		schemaRefuses bool
+	}{
+		{"edge on, no networkPolicy block", nil, []string{"edge.clientAddress.enabled=true", "edge.networkPolicy=null"}, true},
+		{"edge on, no managedExternally, no peers", nil, []string{"edge.clientAddress.enabled=true", "edge.networkPolicy.managedExternally=null"}, true},
+		{"edge on, no managedExternally, peers", []string{"--set-json", "edge.networkPolicy.from=" + peers}, []string{"edge.clientAddress.enabled=true", "edge.networkPolicy.managedExternally=null"}, false},
+		{"edge on, managed", nil, []string{"edge.clientAddress.enabled=true", "edge.networkPolicy.managedExternally=true"}, false},
+		{"edge switch missing", nil, []string{"edge.clientAddress.enabled=null", "edge.networkPolicy=null"}, false},
+		{"sa not created, name missing", nil, []string{"serviceAccount.create=false", "serviceAccount.name=null"}, true},
+		{"sa not created, named", nil, []string{"serviceAccount.create=false", "serviceAccount.name=x"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := renderChartWith(t, tc.flags, tc.sets...)
+			if tc.schemaRefuses {
+				assert.Error(t, err, out)
+				assert.Contains(t, out, "schema", "the schema refuses it, not only the template: %s", out)
+			} else {
+				assert.NotContains(t, out, "specifications of the schema", "the schema accepts it: %s", out)
+			}
+		})
+	}
+}
