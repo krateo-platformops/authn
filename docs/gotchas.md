@@ -216,6 +216,17 @@ but `groups` are read **only** from the ID token (`oidc/support.go:149-156`). An
 that returns groups only on UserInfo will yield a user with no groups (and therefore
 no RBAC), unless a `restActionRef` supplies them.
 
+## `onlyAllowedGroups` filters at sign-in; an older CRDs chart ignores the field
+`spec.onlyAllowedGroups: true` changes the identity a sign-in builds, not the ones already issued: a
+session's credential keeps its groups to its end, and the person's next sign-in (or step-up) is the first
+with the filter. The list is exact: `["/admins"]` keeps `/admins` and not `admins`, `/admins2` or
+`/admins/x`. A group that isn't issued is not judged: a left-out group that `groups.reserved`,
+`groups.requireFullPath` or `secondFactor.requiredGroups` would refuse does not refuse the person, and
+RBAC bound to a left-out group grants nothing. If no group is admitted the person is refused
+`GroupNotAllowed`. An `authn-crds` older than the field drops it when the OIDCConfig is applied (no error,
+the object stored without it), so the OIDCConfig keeps issuing every group: upgrade the CRDs chart first,
+and read the object back to see the field.
+
 ## Full-path groups ("/admins", "/team/dev") are exact names, and the reserved prefixes don't match them
 Keycloak's group-membership mapper with `full.path` on sends `/admins` and `/team/dev` where it
 sends `admins` and `dev` with it off. authn passes the groups claim through verbatim (it adds or

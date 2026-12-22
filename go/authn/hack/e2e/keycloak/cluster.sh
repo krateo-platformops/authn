@@ -195,10 +195,11 @@ EOF
 done
 
 step "OIDCConfigs for fullpath.sh (client $FP_CLIENT has full-path groups; keycloak has bare names)"
-# name:clientID:allowedGroups (a JSON list, or empty)
+# name:clientID:allowedGroups (a JSON list, or empty):onlyAllowedGroups (true, or empty)
 for c in 'keycloak-fullpath:portal-fullpath:["/admins"]' 'keycloak-fullpath-bare:portal-fullpath:["admins"]' \
-  'keycloak-fullpath-open:portal-fullpath:' 'keycloak-bare-fullpath:portal:["/admins"]'; do
-IFS=: read -r name client allowed <<<"$c"
+  'keycloak-fullpath-open:portal-fullpath:' 'keycloak-bare-fullpath:portal:["/admins"]' \
+  'keycloak-fullpath-only:portal-fullpath:["/admins"]:true'; do
+IFS=: read -r name client allowed only <<<"$c"
 cat <<EOF | kubectl apply -f - >/dev/null
 apiVersion: oidc.authn.krateo.io/v1alpha1
 kind: OIDCConfig
@@ -208,7 +209,8 @@ spec:
   redirectURI: "$REDIRECT_URI"
   clientID: $client
   clientSecret: { name: keycloak-portal, namespace: $NS, key: clientSecret }${allowed:+
-  allowedGroups: $allowed}
+  allowedGroups: $allowed}${only:+
+  onlyAllowedGroups: $only}
 EOF
 done
 

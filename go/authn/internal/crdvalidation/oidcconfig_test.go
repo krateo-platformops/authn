@@ -97,3 +97,59 @@ func TestOIDCConfigSecondFactorValidation(t *testing.T) {
 		}).Feature()
 	testenv.Test(t, f)
 }
+
+// spec.onlyAllowedGroups: false or omitted is accepted with or without
+// allowedGroups; true needs at least one allowedGroups entry (a CEL rule); the
+// field defaults to false.
+func TestOIDCConfigOnlyAllowedGroupsValidation(t *testing.T) {
+	f := features.New("OIDCConfig spec.onlyAllowedGroups").
+		Assess("valid and invalid", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
+			dyn, err := dynamic.NewForConfig(cfg.Client().RESTConfig())
+			require.NoError(t, err)
+			client := dyn.Resource(oidcConfigs).Namespace(namespace)
+			i := 0
+			create := func(only any, allowed []any) (*unstructured.Unstructured, error) {
+				i++
+				o := oidcConfig(fmt.Sprintf("oag-%d", i), nil)
+				if only != nil {
+					_ = unstructured.SetNestedField(o.Object, only, "spec", "onlyAllowedGroups")
+				}
+				if allowed != nil {
+					_ = unstructured.SetNestedSlice(o.Object, allowed, "spec", "allowedGroups")
+				}
+				return client.Create(ctx, o, metav1.CreateOptions{})
+			}
+			got, err := create(nil, nil)
+			require.NoError(t, err, "omitted")
+			v, found, _ := unstructured.NestedBool(got.Object, "spec", "onlyAllowedGroups")
+			require.True(t, found && !v, "the field defaults to false")
+			for name, tc := range map[string]struct {
+				only    any
+				allowed []any
+			}{
+				"false, no groups":       {false, nil},
+				"false, groups":          {false, []any{"/devs"}},
+				"true, one group":        {true, []any{"/devs"}},
+				"true, several groups":   {true, []any{"/devs", "/admins"}},
+				"omitted, groups":        {nil, []any{"/devs"}},
+				"true, with a bare name": {true, []any{"admins"}},
+			} {
+				_, err := create(tc.only, tc.allowed)
+				require.NoError(t, err, "%s must be accepted", name)
+			}
+			for name, tc := range map[string]struct {
+				only    any
+				allowed []any
+			}{
+				"true, no groups":      {true, nil},
+				"true, an empty list":  {true, []any{}},
+				"true, an empty entry": {true, []any{""}},
+				"not a boolean":        {"yes", []any{"/devs"}},
+			} {
+				_, err := create(tc.only, tc.allowed)
+				require.Error(t, err, "%s must be refused", name)
+			}
+			return ctx
+		}).Feature()
+	testenv.Test(t, f)
+}

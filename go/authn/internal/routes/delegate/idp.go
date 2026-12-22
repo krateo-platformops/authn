@@ -222,6 +222,17 @@ func (r *route) verifyIdPSubject(ctx context.Context, log zerolog.Logger, actor 
 		return invalid("the subject token's groups aren't a list of strings", nil)
 	}
 
+	// spec.onlyAllowedGroups, as the sign-in applies it: only the admitted groups
+	// are issued, before any other check looks at them.
+	if err := kubeconfig.ValidateOnlyAllowedGroups(keys.OnlyAllowedGroups, keys.AllowedGroups); err != nil {
+		return failed("this OIDCConfig's spec.onlyAllowedGroups is invalid", fmt.Errorf("OIDCConfig %q: %w", source.OIDCConfig, err))
+	}
+	if keys.OnlyAllowedGroups {
+		var left int
+		groups, left = kubeconfig.KeepAllowedGroups(keys.AllowedGroups, groups)
+		log.Info().Str("name", source.OIDCConfig).Int("groupsLeftOut", left).Msg("issuing only the admitted groups")
+	}
+
 	user := userinfo.NewDefaultUser(kubeutil.MakeDNS1123Compatible(preferred), "", groups, nil)
 	user.Subject = userinfo.Subject{Issuer: keys.Issuer, ID: sub}
 	person := jwtutil.UserInfo{Username: user.GetUserName(), Groups: user.GetGroups(), Principal: jwtutil.PrincipalHuman}

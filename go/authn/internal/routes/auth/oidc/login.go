@@ -189,6 +189,14 @@ func authenticate(wri http.ResponseWriter, req *http.Request, base context.Conte
 		}
 	}
 
+	// spec.onlyAllowedGroups: the identity gets only the admitted groups, taken
+	// from the final ones, before any other check looks at them.
+	if cfg.OnlyAllowedGroups {
+		var left int
+		tok.groups, left = kubeconfig.KeepAllowedGroups(cfg.AllowedGroups, tok.groups)
+		log.Info().Str("name", name).Int("groupsLeftOut", left).Msg("issuing only the admitted groups")
+	}
+
 	log.Debug().Str("name", name).Msg("validating idtoken")
 	nfo = validate(tok)
 

@@ -20,6 +20,9 @@
 #       person in the Keycloak group "krateo:pam:x" is refused 403
 #       ReservedGroupNotAllowed with full.path off (the claim is krateo:pam:x) and
 #       with it on (the claim is /krateo:pam:x), and no credential Secret is written
+#   p7  onlyAllowedGroups: the same person through an OIDCConfig that issues only the admitted
+#       groups holds /admins and not /team/dev, in the JWT and in the certificate's O=, and
+#       RBAC follows: the binding to /admins grants, the binding to /team/dev does not
 #
 # It expects what cluster.sh sets up: realm.sh run for two clients (CLIENT_ID,
 # full path off; FULL_PATH_CLIENT_ID, full path on), the users $FP_USER (groups
@@ -30,6 +33,7 @@
 #   keycloak-fullpath-bare    the full-path-on client, allowedGroups ["admins"]
 #   keycloak-fullpath-open    the full-path-on client, no allowedGroups
 #   keycloak-bare-fullpath    the full-path-off client, allowedGroups ["/admins"]
+#   keycloak-fullpath-only    the full-path-on client, allowedGroups ["/admins"], onlyAllowedGroups true
 #
 # Env: AUTHN_URL, TEST_PASSWORD, TOTP_SEED, KC_CURL_ARGS, AUTHN_NAMESPACE, and
 # kubectl on the cluster (Secrets in AUTHN_NAMESPACE; it creates and deletes the
@@ -149,6 +153,16 @@ signin keycloak-fullpath-open "$FP_RESERVED_USER" "$W/r-p6.json"
 [[ "$C" == 403 && "$(reason "$W/r-p6.json")" == ReservedGroupNotAllowed ]] && pass "p6: full path on, claim /krateo:pam:x: 403 ReservedGroupNotAllowed" || fail "p6: $C $(cat "$W/r-p6.json" 2>/dev/null)"
 [[ -z "$(kubectl -n "$AUTHN_NAMESPACE" get secret "$(secret_name "$FP_RESERVED_USER")" --ignore-not-found -o name)" ]] \
   && pass "p6: no credential Secret was written" || fail "p6: a credential Secret exists for $FP_RESERVED_USER"
+
+step "p7. onlyAllowedGroups: $FP_USER holds /admins and /team/dev at the provider, the identity only /admins"
+signin keycloak-fullpath-only "$FP_USER" "$W/r-p7.json"
+[[ "$C" == 200 ]] && pass "p7: /oidc/login 200" || fail "p7: $C $(cat "$W/r-p7.json" 2>/dev/null)"
+G=$(jwt_groups "$W/r-p7.json"); O=$(cert_orgs "$FP_USER")
+echo "p7: JWT groups $G, O= $O"
+jq -e 'index("/admins") and (index("/team/dev") | not)' <<<"$G" >/dev/null && pass "p7: the JWT holds /admins and not /team/dev" || fail "p7: JWT groups $G"
+jq -e 'index("/admins") and (index("/team/dev") | not)' <<<"$O" >/dev/null && pass "p7: O= holds /admins and not /team/dev" || fail "p7: O= $O"
+eventually "$FP_USER" fp-admins yes && pass "p7: a binding to /admins grants" || fail "p7: a binding to /admins does not grant $FP_USER"
+eventually "$FP_USER" fp-teamdev no && pass "p7: a binding to /team/dev does not grant: it was not issued" || fail "p7: a binding to /team/dev grants $FP_USER"
 
 echo
 if (( ${#FAILS[@]} )); then printf 'FAILED (%d):\n' "${#FAILS[@]}"; printf '  %s\n' "${FAILS[@]}"; exit 1; fi

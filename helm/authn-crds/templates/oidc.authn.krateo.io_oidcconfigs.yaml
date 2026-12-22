@@ -135,6 +135,16 @@ spec:
                   This is not a security control: an unlisted config is only not
                   advertised, and a client that knows its name can still use it.
                 type: boolean
+              onlyAllowedGroups:
+                default: false
+                description: |-
+                  OnlyAllowedGroups issues only the admitted groups: true gives the
+                  identity those of the person's groups that are in allowedGroups,
+                  compared exactly, and no others. The filter runs on the person's final
+                  groups (after the RESTAction) before every other check, so a group that
+                  is not issued is not judged. It needs at least one allowedGroups entry.
+                  false or omitted: the identity keeps every group the provider sent.
+                type: boolean
               redirectURI:
                 type: string
               restActionRef:
@@ -271,6 +281,10 @@ spec:
             - clientID
             - redirectURI
             type: object
+            x-kubernetes-validations:
+            - message: onlyAllowedGroups needs at least one allowedGroups entry
+              rule: (has(self.allowedGroups) && self.allowedGroups.size() > 0) ||
+                !(has(self.onlyAllowedGroups) && self.onlyAllowedGroups)
         required:
         - spec
         type: object

@@ -14,6 +14,19 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-22 (unreleased) — `OIDCConfig.spec.onlyAllowedGroups` issues only the admitted groups
+
+A new optional boolean (default `false`). `true` gives the identity only those of the person's final
+groups (after a RESTAction) that are in `spec.allowedGroups`, exact match, before every other check
+(system groups, `groups.reserved`, `requireFullPath`, the second factor), so what isn't issued isn't
+judged. Nothing admitted left: `403 GroupNotAllowed`. One function (`config.KeepAllowedGroups`) serves
+`/oidc/login`, `/oidc/stepup` and `/delegate` with the provider's access token; the Secret's annotation, the
+certificate's `O=`, the token, the answer and the audit record show the filtered list, authn's marks are
+added after it, and the log carries only how many were left out. The CRD refuses `true` without an
+`allowedGroups` entry (CEL), and the code refuses it with `OIDCConfigInvalid` for an object that bypassed the
+schema. Not affected: `/delegate` with authn's own token, basic, LDAP, OAuth. Upgrade `authn-crds` first:
+an older chart drops the field.
+
 ## 2026-12-22 (unreleased) — `krateo:principal:delegated` marks every delegated credential
 
 Admission policies can select delegated credentials, as they select a person's by
