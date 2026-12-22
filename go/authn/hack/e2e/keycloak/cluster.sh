@@ -246,6 +246,12 @@ step "secondfactor.sh (secondFactor.requiredGroups [/admins] from here on)"
 helm upgrade authn "${CHART[@]}" -n "$NS" --reuse-values --set-json 'secondFactor.requiredGroups=["/admins"]' --wait --timeout 4m >/dev/null \
   || die "helm upgrade (secondFactor.requiredGroups)"
 kubectl -n "$NS" rollout status deploy/authn --timeout=180s
+# The port-forward stays on the pod it was opened to until that pod is gone: wait for it, or the old pod, without the
+# rule, would answer the first scenarios.
+for _ in $(seq 1 60); do
+  [[ $(kubectl -n "$NS" get pods -l app.kubernetes.io/name=authn -o name | wc -l) -eq 1 ]] && break; sleep 2
+done
+[[ $(kubectl -n "$NS" get pods -l app.kubernetes.io/name=authn -o name | wc -l) -eq 1 ]] || die "the old authn pod is still there"
 AUTHN_NAMESPACE=$NS SF_USER=$FP_USER SF_PLAIN=$SF_PLAIN SF_CLIENT=$FP_CLIENT SF_OIDC_NOBLOCK=keycloak-fullpath-open WORKDIR=$WORKDIR/secondfactor \
   "$HERE/secondfactor.sh" || RC=1
 

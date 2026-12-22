@@ -218,7 +218,8 @@ spec:
                 x-kubernetes-validations:
                 - message: 'at least one method must be otp, security_key or external_second_factor:
                     a block that can never prove a second factor refuses everybody'
-                  rule: self.methods.exists(m, m.method in ['otp', 'security_key', 'external_second_factor'])
+                  rule: self.methods.exists(m, m.method in ['otp', 'security_key',
+                    'external_second_factor'])
               stepUp:
                 description: |-
                   StepUp enables POST /oidc/stepup for this provider: a login that proves

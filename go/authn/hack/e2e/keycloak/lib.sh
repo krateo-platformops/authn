@@ -54,30 +54,32 @@ next_otp() { # sets OTP
 pkce_challenge() { printf '%s' "$1" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 # totp_setup <jar> <body> <hdr> <action>: the page that asks a person with no authenticator to register one. Nothing
 # is assumed about its fields beyond the ones the script must use: every hidden input is sent as it comes, the
-# code goes in "totp", and the seed is the one the page shows (base32), which must also be its hidden "totpSecret".
+# code goes in "totp", and the seed is its hidden "totpSecret" (the text the page shows in its manual mode must be the same).
 # A missing field stops the script with its name. Sets NEW_TOTP_SEED (the raw key, as TOTP_SEED is).
 totp_setup() {
-  local jar=$1 body=$2 hdr=$3 action=$4 f shown seed tag n v hidden="" saved args=()
-  for f in 'name="totp"' 'name="totpSecret"' 'id="kc-totp-secret-key"'; do
+  local jar=$1 body=$2 hdr=$3 action=$4 f shown tag n v hidden="" saved args=()
+  for f in 'name="totp"' 'name="totpSecret"'; do
     grep -q "$f" "$body" || { echo "  the authenticator set-up page has no field $f"; return 1; }
   done
-  shown=$(grep -oE 'id="kc-totp-secret-key"[^>]*>[^<]+' "$body" | head -1 | sed -E 's/^[^>]*>//' | tr -d ' \n')
-  seed=$(python3 -I -c 'import base64,sys; print(base64.b32decode(sys.argv[1]+"="*(-len(sys.argv[1])%8)).decode(),end="")' "$shown" 2>/dev/null) \
-    || { echo "  the secret the page shows is not base32: $shown"; return 1; }
   while IFS= read -r tag; do
     n=$(sed -nE 's/.*name="([^"]*)".*/\1/p' <<<"$tag"); v=$(sed -nE 's/.*value="([^"]*)".*/\1/p' <<<"$tag" | sed 's/&amp;/\&/g; s/&#61;/=/g; s/&quot;/"/g')
     [[ -n "$n" ]] || continue
     [[ "$n" == totpSecret ]] && hidden=$v
     args+=(--data-urlencode "$n=$v")
   done < <(grep -oE '<input[^>]*type="hidden"[^>]*>' "$body")
-  [[ "$hidden" == "$seed" ]] || { echo "  the hidden totpSecret is not the secret the page shows"; return 1; }
+  [[ -n "$hidden" ]] || { echo "  the hidden totpSecret is empty"; return 1; }
+  # The page shows the secret as text (base32) only in its manual mode; then it must be the hidden one.
+  shown=$(grep -oE 'id="kc-totp-secret-key"[^>]*>[^<]+' "$body" | head -1 | sed -E 's/^[^>]*>//' | tr -d ' \n')
+  if [[ -n "$shown" && "$shown" != "$(printf '%s' "$hidden" | base32 | tr -d '=\n')" ]]; then
+    echo "  the hidden totpSecret is not the secret the page shows"; return 1
+  fi
   while IFS= read -r tag; do # a named submit is sent as a browser would
     n=$(sed -nE 's/.*name="([^"]*)".*/\1/p' <<<"$tag"); v=$(sed -nE 's/.*value="([^"]*)".*/\1/p' <<<"$tag")
     [[ -n "$n" ]] && args+=(--data-urlencode "$n=$v")
   done < <(grep -oE '<(input|button)[^>]*type="submit"[^>]*>' "$body")
   grep -q 'name="userLabel"' "$body" && args+=(--data-urlencode userLabel=e2e)
-  NEW_TOTP_SEED=$seed
-  saved=$TOTP_SEED; TOTP_SEED=$seed; next_otp; TOTP_SEED=$saved
+  NEW_TOTP_SEED=$hidden
+  saved=$TOTP_SEED; TOTP_SEED=$hidden; next_otp; TOTP_SEED=$saved
   kc -b "$jar" -c "$jar" -D "$hdr" -o "$body" "${args[@]}" --data-urlencode "totp=$OTP" "$action"
 }
 authorize() {

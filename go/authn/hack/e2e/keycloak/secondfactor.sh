@@ -88,10 +88,12 @@ kind: User
 metadata: { name: $SF_BASIC, namespace: $AUTHN_NAMESPACE }
 spec:
   displayName: SF basic
+  avatarURL: https://example.com/avatar.png
   groups: ["/admins"]
   passwordRef: { name: $SF_BASIC-password, namespace: $AUTHN_NAMESPACE, key: password }
 YAML
-sleep 3 # the strategies list reads the OIDCConfig
+# authn was just rolled (cluster.sh), so the port-forward may still be reconnecting: wait until authn answers and lists the OIDCConfig.
+for _ in $(seq 1 60); do [[ -n "$(strategy "$SF_OIDC" 2>/dev/null)" ]] && break; sleep 2; done
 
 REDIRECT_URI=$(strategy "$SF_OIDC" | jq -r '.redirectURL')
 [[ -n "$REDIRECT_URI" && "$REDIRECT_URI" != null ]] || { echo "no oidc strategy $SF_OIDC at $AUTHN_URL/strategies"; exit 1; }
