@@ -161,6 +161,18 @@ ends has a credential lifetime of its own: access can last the session's longest
 Which groups and persons hold administrator rights through role bindings is outside authn: compare them with the list, once before switching on and then
 regularly. authn warns at start when the list is set and no OIDCConfig can prove a factor.
 
+## Issuing only the admitted groups (`spec.onlyAllowedGroups`)
+
+An OIDCConfig with `spec.onlyAllowedGroups: true` and `spec.allowedGroups` gives the identity only those
+of the person's groups that `allowedGroups` lists (exact match). The OIDCConfig is the only place to set
+it; the chart has no value for it. See [behavior](./behavior.md) for where the filter runs and what it
+does not touch.
+
+**Order:** upgrade the CRDs chart (`authn-crds`) first, then authn, then set the field. An older CRDs
+chart drops the unknown field silently when the object is applied, and the OIDCConfig then keeps issuing
+every group. Credentials already issued keep their groups until they end; a person's next sign-in is the
+first with the filter.
+
 ## The CRDs chart
 
 `authn-crds` ([`helm/authn-crds/`](../helm/authn-crds/)) has no configuration: it

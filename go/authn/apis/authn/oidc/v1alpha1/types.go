@@ -5,6 +5,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// +kubebuilder:validation:XValidation:rule="(has(self.allowedGroups) && self.allowedGroups.size() > 0) || !(has(self.onlyAllowedGroups) && self.onlyAllowedGroups)",message="onlyAllowedGroups needs at least one allowedGroups entry"
 type OIDCConfigSpec struct {
 	//+optional
 	DiscoveryURL string `json:"discoveryURL"`
@@ -54,6 +55,16 @@ type OIDCConfigSpec struct {
 	//+optional
 	// +kubebuilder:validation:items:MinLength=1
 	AllowedGroups []string `json:"allowedGroups,omitempty"`
+
+	// OnlyAllowedGroups issues only the admitted groups: true gives the
+	// identity those of the person's groups that are in allowedGroups,
+	// compared exactly, and no others. The filter runs on the person's final
+	// groups (after the RESTAction) before every other check, so a group that
+	// is not issued is not judged. It needs at least one allowedGroups entry.
+	// false or omitted: the identity keeps every group the provider sent.
+	//+optional
+	// +kubebuilder:default=false
+	OnlyAllowedGroups bool `json:"onlyAllowedGroups,omitempty"`
 
 	// StepUp enables POST /oidc/stepup for this provider: a login that proves
 	// a higher assurance level (acr) gets a short-lived credential carrying

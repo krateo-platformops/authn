@@ -27,13 +27,15 @@ type oidcConfig struct {
 	// StepUp is nil when the OIDCConfig doesn't enable step-up.
 	StepUp        *stepUpConfig
 	AllowedGroups []string
-	DiscoveryURL  string
-	Issuer        string
-	AuthorizeURL  string
-	TokenURL      string
-	UserInfoURL   string
-	RedirectURI   string
-	ClientID      string
+	// OnlyAllowedGroups: the identity gets only the groups AllowedGroups names.
+	OnlyAllowedGroups bool
+	DiscoveryURL      string
+	Issuer            string
+	AuthorizeURL      string
+	TokenURL          string
+	UserInfoURL       string
+	RedirectURI       string
+	ClientID          string
 	// Public is true when the OIDCConfig names no clientSecret: no
 	// client_secret is sent, and a login must carry a PKCE verifier.
 	Public           bool
@@ -113,6 +115,14 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 		RESTActionRef:    cfg.Spec.RESTActionRef,
 		StepUp:           resolveStepUp(cfg.Spec.StepUp),
 		AllowedGroups:    cfg.Spec.AllowedGroups,
+
+		OnlyAllowedGroups: cfg.Spec.OnlyAllowedGroups,
+	}
+
+	// spec.onlyAllowedGroups is checked again here: an object may bypass the
+	// CRD's schema.
+	if err := kubeconfig.ValidateOnlyAllowedGroups(res.OnlyAllowedGroups, res.AllowedGroups); err != nil {
+		return res, status.Failed(CauseOIDCConfigInvalid, err)
 	}
 
 	// spec.secondFactor is checked again here: an object may bypass the CRD's

@@ -123,9 +123,12 @@ var ErrNoJWKS = errors.New("the identity provider's signing keys are unknown")
 // exchange refuses the config (Diego, 2026-11-13) rather than map the person
 // differently from their sign-in.
 type OIDCTokenKeys struct {
-	Issuer                string
-	JWKSURI               string
-	AllowedGroups         []string
+	Issuer        string
+	JWKSURI       string
+	AllowedGroups []string
+	// OnlyAllowedGroups is the config's spec.onlyAllowedGroups: the identity
+	// gets only the groups AllowedGroups names.
+	OnlyAllowedGroups     bool
 	MapsThroughRESTAction bool
 	// SecondFactor is the config's spec.secondFactor, nil when unset: how to
 	// read from the access token whether the person gave a second factor
@@ -237,7 +240,7 @@ func tokenKeys(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig,
 		return OIDCTokenKeys{}, fmt.Errorf("%w: the discovery document has no jwks_uri", ErrNoJWKS)
 	}
 	return OIDCTokenKeys{Issuer: issuer, JWKSURI: doc.JWKSURI, AllowedGroups: cfg.Spec.AllowedGroups,
-		MapsThroughRESTAction: cfg.Spec.RESTActionRef != nil, SecondFactor: cfg.Spec.SecondFactor}, nil
+		OnlyAllowedGroups: cfg.Spec.OnlyAllowedGroups, MapsThroughRESTAction: cfg.Spec.RESTActionRef != nil, SecondFactor: cfg.Spec.SecondFactor}, nil
 }
 
 // resolveOIDCConfig completes cfg for a login: the endpoints, and the issuer

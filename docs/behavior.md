@@ -617,6 +617,19 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   e.g. a per-child Keycloak client admitting `child:<name>:member`.
   Entries match exactly, as the groups are sent: with Keycloak's group mapper at full path,
   list `/admins`, not `admins` (see the gotcha "Full-path groups").
+- `spec.onlyAllowedGroups` (optional, default `false`) — issue only the admitted groups. `true`
+  gives the identity those of the person's final groups (ID token, then RESTAction) that are in
+  `spec.allowedGroups`, compared exactly and in the person's order, and no others. One function does it
+  for `/oidc/login`, `/oidc/stepup` and `/delegate` with the provider's access token, **before every
+  other check**: system groups, `groups.reserved`, `groups.requireFullPath` and
+  `secondFactor.requiredGroups` see only what is issued, so a group that isn't issued isn't judged. If
+  nothing is left, the person is refused `403 GroupNotAllowed` as ever. The Secret's groups annotation,
+  the certificate's `O=`, the token, the answer's groups and the audit record all show the filtered
+  list; authn's own marks (`krateo:principal:human`, `krateo:principal:delegated`, `krateo:loa:2`) are added after
+  it and stay. The log says how many groups were left out (`groupsLeftOut`), never which. It needs at
+  least one `allowedGroups` entry: the CRD refuses `true` without one, and an object that bypassed the
+  schema fails every sign-in with `500 OIDCConfigInvalid`. Not affected: `/delegate` with authn's own token
+  (it carries the filtered list already), basic, LDAP and OAuth.
 - `spec.stepUp` (optional) — enables `POST /oidc/stepup` (#49): `acrValues` (≥1, the
   `acr` values that prove LoA2; each non-empty and without whitespace), `maxAge` (default 5m, how recent `auth_time` must be), `sendMaxAge` (default `true`; `false` leaves `max_age` out of the step-up request only),
   `ttl` (default 15m, ≥10m, the step-up credential's requested lifetime, never
