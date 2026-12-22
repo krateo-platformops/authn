@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func serve(h http.Handler, method, path string) int {
 // one never answers /usernames/check, and the internal one serves it and
 // nothing public.
 func TestListenersServeTheirOwnSurface(t *testing.T) {
-	public, internal, err := listenerHandlers(testRouteOptions(t), testLogger())
+	public, internal, edge, err := listenerHandlers(testRouteOptions(t), testLogger(), "")
 	require.NoError(t, err)
 
 	assert.Equal(t, http.StatusNotFound, serve(public, http.MethodPost, "/usernames/check"),
@@ -65,20 +66,63 @@ func TestListenersServeTheirOwnSurface(t *testing.T) {
 	for _, path := range []string{"/health", "/strategies", "/.well-known/jwks.json"} {
 		assert.Equal(t, http.StatusNotFound, serve(internal, http.MethodGet, path), "the internal listener serves %s", path)
 	}
+
+	// The edge listener is the public surface: the same routes, none of the
+	// internal one's.
+	assert.Equal(t, http.StatusNotFound, serve(edge, http.MethodPost, "/usernames/check"),
+		"the edge listener must not serve /usernames/check")
+	assert.Equal(t, http.StatusOK, serve(edge, http.MethodGet, "/health"))
+	assert.Equal(t, http.StatusOK, serve(edge, http.MethodGet, "/strategies"))
+}
+
+// The edge listener serves exactly the public routes, with the same answers,
+// and leaks nothing the public surface does not (TestPublicSurface's probe).
+func TestEdgeSurfaceIsThePublicSurface(t *testing.T) {
+	ro := testRouteOptions(t)
+	all, err := buildRoutes(ro)
+	require.NoError(t, err)
+	var want []string
+	for _, r := range all {
+		want = append(want, r.Method()+" "+r.Pattern())
+	}
+	sort.Strings(want)
+	require.Equal(t, publicSurface, want)
+
+	public, internal, edge, err := listenerHandlers(ro, testLogger(), "X-Krateo-Client-Address")
+	require.NoError(t, err)
+	for _, route := range publicSurface {
+		method, path, _ := strings.Cut(route, " ")
+		assert.Equal(t, serve(public, method, path), serve(edge, method, path), "%s answers the same on the edge", route)
+	}
+	for _, route := range []string{"POST /usernames/check", "POST /delegate/token"} {
+		method, path, _ := strings.Cut(route, " ")
+		assert.Equal(t, http.StatusNotFound, serve(edge, method, path), "the edge serves %s", route)
+		_ = internal
+	}
+	found, n := probe(edge)
+	assert.Empty(t, found, "a request without a successful login got something it must not, on the edge")
+	t.Logf("%d unauthenticated requests checked on the edge", n)
 }
 
 // Each server gets its own handler and port, and the two may not share one.
 func TestNewServers(t *testing.T) {
-	public, internal, err := listenerHandlers(testRouteOptions(t), testLogger())
+	public, internal, edge, err := listenerHandlers(testRouteOptions(t), testLogger(), "")
 	require.NoError(t, err)
 
-	_, _, err = newServers(public, internal, 8082, 8082, nil)
-	assert.Error(t, err, "both listeners on one port")
+	_, _, _, err = newServers(public, internal, edge, 8082, 8082, 8092, nil)
+	assert.Error(t, err, "internal on the public port")
+	_, _, _, err = newServers(public, internal, edge, 8082, 8090, 8082, nil)
+	assert.Error(t, err, "edge on the public port")
+	_, _, _, err = newServers(public, internal, edge, 8082, 8090, 8090, nil)
+	assert.Error(t, err, "edge on the internal port")
 
-	pub, in, err := newServers(public, internal, 8082, 8090, nil)
+	pub, in, ed, err := newServers(public, internal, edge, 8082, 8090, 8092, nil)
 	require.NoError(t, err)
 	assert.Equal(t, ":8082", pub.Addr)
 	assert.Equal(t, ":8090", in.Addr)
+	assert.Equal(t, ":8092", ed.Addr)
+	assert.Equal(t, http.StatusNotFound, serve(ed.Handler, http.MethodPost, "/usernames/check"),
+		"the edge server's handler is the public surface")
 	assert.Equal(t, http.StatusNotFound, serve(pub.Handler, http.MethodPost, "/usernames/check"),
 		"the public server's handler is the public one")
 	assert.Equal(t, http.StatusUnauthorized, serve(in.Handler, http.MethodPost, "/usernames/check"),
@@ -159,10 +203,11 @@ func TestWrapListeners(t *testing.T) {
 	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
 	t.Cleanup(func() { otel.SetTracerProvider(prev) })
 
-	public, internal, err := listenerHandlers(testRouteOptions(t), testLogger())
+	public, internal, edge, err := listenerHandlers(testRouteOptions(t), testLogger(), "")
 	require.NoError(t, err)
 
-	pub, in := wrapListeners(public, internal, true)
+	pub, in, ed := wrapListeners(public, internal, edge, true)
+	assert.NotEmpty(t, preflight(ed, "/strategies"), "the edge listener answers a CORS preflight as the public one does")
 	assert.NotEmpty(t, preflight(pub, "/strategies"), "the public listener answers a CORS preflight when CORS is on")
 	assert.Empty(t, preflight(in, "/usernames/check"), "the internal listener must never answer a CORS preflight")
 
@@ -175,7 +220,8 @@ func TestWrapListeners(t *testing.T) {
 	assert.Contains(t, names, "/strategies", "the public listener is instrumented")
 	assert.Contains(t, names, "/usernames/check", "the internal listener is instrumented")
 
-	pub, _ = wrapListeners(public, internal, false)
+	pub, _, ed = wrapListeners(public, internal, edge, false)
+	assert.Empty(t, preflight(ed, "/strategies"), "CORS off: no preflight answer on the edge either")
 	assert.Empty(t, preflight(pub, "/strategies"), "CORS off: no preflight answer")
 }
 
@@ -189,12 +235,21 @@ func TestNewListeners(t *testing.T) {
 	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
 	t.Cleanup(func() { otel.SetTracerProvider(prev) })
 
-	_, _, err := newListeners(testRouteOptions(t), testLogger(), true, 8082, 8082, nil)
+	_, _, _, err := newListeners(testRouteOptions(t), testLogger(), true, 8082, 8082, 8092, "", nil)
 	assert.Error(t, err, "both listeners on one port")
+	_, _, _, err = newListeners(testRouteOptions(t), testLogger(), true, 8082, 8090, 8090, "", nil)
+	assert.Error(t, err, "the edge on the internal port")
 
-	pub, in, err := newListeners(testRouteOptions(t), testLogger(), true, 8082, 8090, nil)
+	pub, in, ed, err := newListeners(testRouteOptions(t), testLogger(), true, 8082, 8090, 8092, "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, ":8082", pub.Addr)
+	assert.Equal(t, ":8092", ed.Addr)
+	assert.True(t, func() bool {
+		before := len(spans.Ended())
+		assert.Equal(t, http.StatusOK, serve(ed.Handler, http.MethodGet, "/strategies"))
+		return len(spans.Ended()) > before
+	}(), "the edge server is instrumented")
+	assert.NotEmpty(t, preflight(ed.Handler, "/strategies"), "the edge server answers a CORS preflight")
 	assert.Equal(t, ":8090", in.Addr)
 
 	// spanned serves one request and reports whether it ended a server span.
@@ -213,7 +268,7 @@ func TestNewListeners(t *testing.T) {
 
 	// The client assertion's exchange is served with TLS only, and never publicly.
 	assert.Equal(t, http.StatusNotFound, serve(in.Handler, http.MethodPost, "/delegate/token"), "without TLS")
-	pub, in, err = newListeners(testRouteOptions(t), testLogger(), true, 8082, 8090, &tls.Config{MinVersion: tls.VersionTLS12})
+	pub, in, _, err = newListeners(testRouteOptions(t), testLogger(), true, 8082, 8090, 8092, "", &tls.Config{MinVersion: tls.VersionTLS12})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, serve(in.Handler, http.MethodPost, "/delegate/token"), "with TLS: an empty form")
 	assert.Equal(t, http.StatusNotFound, serve(pub.Handler, http.MethodPost, "/delegate/token"), "publicly")

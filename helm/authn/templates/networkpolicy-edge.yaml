@@ -1,0 +1,47 @@
+{{- $edge := .Values.edge }}
+{{- $on := (($edge).clientAddress).enabled }}
+{{- if $on }}
+{{- if not (and (kindIs "string" $edge.clientAddress.header) (regexMatch "^[A-Za-z0-9-]+$" $edge.clientAddress.header)) }}
+{{- fail "edge.clientAddress.header must be a header name of letters, digits and hyphens" }}
+{{- end }}
+{{- if eq (lower $edge.clientAddress.header) "x-forwarded-for" }}
+{{- fail "edge.clientAddress.header must not be X-Forwarded-For: every hop and the client write it, so it establishes nothing" }}
+{{- end }}
+{{- if not $edge.networkPolicy.managedExternally }}
+{{- if not $edge.networkPolicy.from }}
+{{- fail "edge.networkPolicy.from must list at least one peer when edge.clientAddress.enabled is true: an empty `from` would admit everyone to the edge port and any pod could forge the client address. Where the rule is made outside this cluster, set edge.networkPolicy.managedExternally=true" }}
+{{- end }}
+# authn's pods admit only the edge proxy on the edge port, where its header
+# is believed. Policies on the same pods add up, so this one lists only what
+# the others do not: with the internal policy on, that policy already admits
+# everyone to the public port and its own peers to the internal one, and this
+# adds the edge port for the proxy alone; with it off, selecting the pods here
+# isolates their other ports, so the public and internal ports are listed open,
+# as they are without any policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "authn.fullname" . }}-edge
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "authn.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- if not .Values.internal.networkPolicy.enabled }}
+    - ports:
+        - port: http
+          protocol: TCP
+        - port: internal
+          protocol: TCP
+    {{- end }}
+    - ports:
+        - port: edge
+          protocol: TCP
+      from:
+        {{- toYaml $edge.networkPolicy.from | nindent 8 }}
+{{- end }}
+{{- end }}

@@ -970,6 +970,32 @@ or a log line.
 | identity backfill at startup, exact naming on (background) | `authn.identity.inconsistent` | a `-clientconfig` Secret holding an identity key with another value, left as found | `update` (denied, `kept_existing_value`, one per key; no method, no status code) |
 | authn's own identity annotations (background) | `authn.servicecert.annotated` | authn's `-clientconfig` Secret | `update` |
 
+**Where the client was (`krateo.request.client_address`, authn#252).** Every record of a received request
+(the table's request rows, never the background ones) says where the request came from in
+`krateo.request.source_ips`: every `X-Forwarded-For` entry it carried, from any hop or from the client itself, then
+the TCP peer. That does not establish the client, and `source_ips` stays exactly that. Before authn#252 nothing in
+a record established the client's address. With `edge.clientAddress.enabled` a record may carry one more field,
+`krateo.request.client_address`: one IP address in canonical form (an IPv4-mapped IPv6 address as plain IPv4, IPv6 in
+its short form), which authn records only when a trusted edge proxy established it. Its rules:
+
+- Only the **edge listener** (`edge.port`, default `8092`) reads it, and only with the switch on. The proxy's route to
+  authn points at `<release>-edge:8092`; the NetworkPolicy admits only the proxy there, which is what makes the header
+  believable. On the public and internal listeners the header is ignored, whatever the settings: the listener is the
+  only thing in a request's path that marks it as edge-received, never the request itself.
+- The value counts only when the header (`edge.clientAddress.header`, default `X-Krateo-Client-Address`, any letter
+  case) has exactly **one** value and that is one bare IP address (`audit.NormalizeClientAddress`). A repeated header
+  (also in different letter case), a list, a port, a zone, brackets, a host name, spaces, an empty or invalid value:
+  the field is left out. The request is served as usual, with no error and no refusal; a debug line says a value was
+  not recorded, without the value.
+- `X-Forwarded-For` never sets it, and the header name may not be `X-Forwarded-For`.
+- A record without `client_address` means **not established**: the request came through the public port, the switch
+  was off, or the proxy had no address to give. It is not an error and says nothing about the client.
+- The address decides nothing in authn. It is recorded in the audit record only, never in an ordinary log line or a
+  span (it is personal data).
+- All six request records (login and step-up issuance, `/delegate`, the audience exchange, the break-glass exchange,
+  `/usernames/check`, and the unmapped-caller refusal) take it from the one place `auditlog.request` copies the
+  request's facts.
+
 - **Login, step-up.** A record is written right after the credential is issued, whatever
   the outcome:
   - `success`, with the apiserver's status for the request that stored the Secret (201 or
@@ -1150,6 +1176,13 @@ with a strategy that records no claim (`self`, `unknown`), is a bad request.
 admits ingress to the internal port only from the configured peers (identity-lifecycle's
 controller by default, never its public intake) and leaves the public port open, as without a
 policy.
+
+**The edge listener's NetworkPolicy (authn#252).** With `edge.clientAddress.enabled` the chart adds a second policy,
+`<release>-edge`, that admits ingress to the edge port only from `edge.networkPolicy.from`. Policies on the same pods
+add up, so the internal policy then no longer lists the edge port at all (with the switch off it lists it open, like
+the public one), and when the internal policy is off the edge policy also lists the public and internal ports open, so
+selecting the pods does not close them. `from` is required with the switch on: an empty one makes the render fail.
+`edge.networkPolicy.managedExternally: true` renders no edge rule for the case where it can not be made here.
 
 **TLS (#145; Diego, 2026-11-14).** Off by default: the internal listener is plain HTTP inside
 the cluster, as before. With `internal.tls.issuerRef` set to a cert-manager CA `Issuer` or

@@ -18,57 +18,72 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
-// newListeners builds authn's two servers, as main runs them: the routes
-// (listenerHandlers), their instrumentation and the public one's CORS
+// newListeners builds authn's three servers, as main runs them: the routes
+// (listenerHandlers), their instrumentation and the public and edge ones' CORS
 // (wrapListeners), each on its own port (newServers). main calls only this, so
-// TestNewListeners pins the whole composition.
-func newListeners(o routeOptions, log zerolog.Logger, corsOn bool, publicPort, internalPort int, internalTLS *tls.Config) (*http.Server, *http.Server, error) {
+// TestNewListeners pins the whole composition. edgeHeader is the header the
+// edge listener reads the client's address from; empty (the default) reads none.
+func newListeners(o routeOptions, log zerolog.Logger, corsOn bool, publicPort, internalPort, edgePort int, edgeHeader string, internalTLS *tls.Config) (public, internal, edge *http.Server, err error) {
 	o.InternalTLS = internalTLS != nil
-	public, internal, err := listenerHandlers(o, log)
+	pub, in, ed, err := listenerHandlers(o, log, edgeHeader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("building routes: %w", err)
+		return nil, nil, nil, fmt.Errorf("building routes: %w", err)
 	}
-	public, internal = wrapListeners(public, internal, corsOn)
-	return newServers(public, internal, publicPort, internalPort, internalTLS)
+	pub, in, ed = wrapListeners(pub, in, ed, corsOn)
+	return newServers(pub, in, ed, publicPort, internalPort, edgePort, internalTLS)
 }
 
-// listenerHandlers builds the two listeners' handlers. The public one serves
-// buildRoutes; the internal one serves only what in-cluster services call
-// (buildInternalRoutes), and the public one never serves its paths: whether a
-// username is held is decided in-cluster, never on a public surface.
-// TestListenersServeTheirOwnSurface pins both.
-func listenerHandlers(o routeOptions, log zerolog.Logger) (public, internal http.Handler, err error) {
+// listenerHandlers builds the three listeners' handlers. The public one serves
+// buildRoutes; the edge one serves exactly the same routes (it is the public
+// surface behind a trusted proxy, authn#252) and additionally reads the
+// client's address from edgeHeader; the internal one serves only what
+// in-cluster services call (buildInternalRoutes), and the public one never
+// serves its paths: whether a username is held is decided in-cluster, never on
+// a public surface. TestListenersServeTheirOwnSurface pins all three.
+func listenerHandlers(o routeOptions, log zerolog.Logger, edgeHeader string) (public, internal, edge http.Handler, err error) {
 	all, err := buildRoutes(o)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return auditlog.Middleware(routes.Serve(all, log)),
-		auditlog.Middleware(routes.Serve(buildInternalRoutes(o), log)), nil
+	public = auditlog.Middleware(routes.Serve(all, log))
+	// The edge listener's own chain over the same routes. Only here is the
+	// header read: a request that did not arrive on the edge port never has it.
+	edge = auditlog.EdgeClientAddress(edgeHeader, log, auditlog.Middleware(routes.Serve(all, log)))
+	return public, auditlog.Middleware(routes.Serve(buildInternalRoutes(o), log)), edge, nil
 }
 
-// newServers builds the public server on publicPort and the internal one on
-// internalPort, each with its own handler. The two must not share a port: the
-// internal listener has its own Service, which no public route references.
+// newServers builds the public server on publicPort, the internal one on
+// internalPort and the edge one on edgePort, each with its own handler. No two
+// may share a port: the internal listener has its own Service, which no public
+// route references, and the edge one's NetworkPolicy is per port.
 // internalTLS, when not nil, is the internal listener's TLS (authn#145);
 // listenAndServe then serves it over TLS only.
-func newServers(public, internal http.Handler, publicPort, internalPort int, internalTLS *tls.Config) (*http.Server, *http.Server, error) {
-	if publicPort == internalPort {
-		return nil, nil, fmt.Errorf("the internal listener must not share the public port %d", publicPort)
+func newServers(public, internal, edge http.Handler, publicPort, internalPort, edgePort int, internalTLS *tls.Config) (*http.Server, *http.Server, *http.Server, error) {
+	switch {
+	case publicPort == internalPort:
+		return nil, nil, nil, fmt.Errorf("the internal listener must not share the public port %d", publicPort)
+	case edgePort == publicPort:
+		return nil, nil, nil, fmt.Errorf("the edge listener must not share the public port %d", publicPort)
+	case edgePort == internalPort:
+		return nil, nil, nil, fmt.Errorf("the edge listener must not share the internal port %d", internalPort)
 	}
-	return &http.Server{
-			Addr:         fmt.Sprintf(":%d", publicPort),
-			Handler:      public,
+	publicServer := func(addr int, h http.Handler) *http.Server {
+		return &http.Server{
+			Addr:         fmt.Sprintf(":%d", addr),
+			Handler:      h,
 			ReadTimeout:  10 * time.Second,
 			WriteTimeout: 50 * time.Second,
 			IdleTimeout:  30 * time.Second,
-		}, &http.Server{
-			Addr:         fmt.Sprintf(":%d", internalPort),
-			Handler:      internal,
-			TLSConfig:    internalTLS,
-			ReadTimeout:  10 * time.Second,
-			WriteTimeout: 20 * time.Second,
-			IdleTimeout:  30 * time.Second,
-		}, nil
+		}
+	}
+	return publicServer(publicPort, public), &http.Server{
+		Addr:         fmt.Sprintf(":%d", internalPort),
+		Handler:      internal,
+		TLSConfig:    internalTLS,
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 20 * time.Second,
+		IdleTimeout:  30 * time.Second,
+	}, publicServer(edgePort, edge), nil
 }
 
 // shutdownServers stops every server at once: each stops accepting and drains
@@ -95,28 +110,33 @@ func shutdownServers(ctx context.Context, servers ...*http.Server) error {
 // its own context after the servers have drained.
 const flushTimeout = 10 * time.Second
 
-// wrapListeners instruments both handlers (each request is a server span and
-// counts in http.server.*, when those pipelines are opted in) and gives the
-// public one CORS when corsOn. The internal handler never gets CORS: only
-// in-cluster services call it, never a browser. TestWrapListeners pins both.
+// wrapListeners instruments all three handlers (each request is a server span
+// and counts in http.server.*, when those pipelines are opted in) and gives the
+// public and the edge one CORS when corsOn: the edge listener is the public
+// surface behind a proxy, so it behaves as the public one. The internal handler
+// never gets CORS: only in-cluster services call it, never a browser.
+// TestWrapListeners pins it.
 //
 // otelhttp is outermost, so the Server span is active when an audit record
 // marks it (auditlog.Middleware is inside, from listenerHandlers).
-func wrapListeners(public, internal http.Handler, corsOn bool) (http.Handler, http.Handler) {
-	public, internal = instrument(public), instrument(internal)
+func wrapListeners(public, internal, edge http.Handler, corsOn bool) (http.Handler, http.Handler, http.Handler) {
+	public, internal, edge = instrument(public), instrument(internal), instrument(edge)
 	if corsOn {
-		public = cors.New(cors.Options{
-			AllowedOrigins: []string{"*"},
-			AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-			// traceparent/tracestate/baggage are REQUIRED so the cross-origin
-			// browser->authn hop can carry W3C trace context to authn.
-			AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Auth-Code", "X-Code-Verifier", "traceparent", "tracestate", "baggage"},
-			ExposedHeaders:   []string{"Link"},
-			AllowCredentials: true,
-			MaxAge:           300, // Maximum value not ignored by any of major browsers
-		}).Handler(public)
+		withCORS := func(h http.Handler) http.Handler {
+			return cors.New(cors.Options{
+				AllowedOrigins: []string{"*"},
+				AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+				// traceparent/tracestate/baggage are REQUIRED so the cross-origin
+				// browser->authn hop can carry W3C trace context to authn.
+				AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Auth-Code", "X-Code-Verifier", "traceparent", "tracestate", "baggage"},
+				ExposedHeaders:   []string{"Link"},
+				AllowCredentials: true,
+				MaxAge:           300, // Maximum value not ignored by any of major browsers
+			}).Handler(h)
+		}
+		public, edge = withCORS(public), withCORS(edge)
 	}
-	return public, internal
+	return public, internal, edge
 }
 
 // instrument is OpenTelemetry's HTTP server instrumentation (gated, default

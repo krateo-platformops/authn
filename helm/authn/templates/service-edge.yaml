@@ -1,0 +1,25 @@
+# authn's edge listener (authn#252): the public routes for the trusted edge
+# proxy. ClusterIP always, whatever service.type says. The target port is the
+# container port's NAME, so a pod from before the upgrade (which has no port
+# called edge) is never an endpoint of this Service during a rollout.
+{{- if eq (int .Values.edge.port) (int .Values.service.port) }}
+{{- fail (printf "edge.port (%v) must differ from service.port: authn refuses to start with both listeners on one port" .Values.edge.port) }}
+{{- end }}
+{{- if eq (int .Values.edge.port) (int .Values.internal.port) }}
+{{- fail (printf "edge.port (%v) must differ from internal.port: the internal listener must never share a port with another" .Values.edge.port) }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "authn.fullname" . }}-edge
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.edge.port }}
+      targetPort: edge
+      protocol: TCP
+      name: edge
+  selector:
+    {{- include "authn.selectorLabels" . | nindent 4 }}

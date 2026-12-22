@@ -9,12 +9,14 @@ on:
     paths:
       - helm/authn/**
       - go/authn/chart_*_test.go
+      - go/authn/hack/edge-proof/**
       - .github/workflows/chart-tests.yaml
   push:
     branches: [main]
     paths:
       - helm/authn/**
       - go/authn/chart_*_test.go
+      - go/authn/hack/edge-proof/**
       - .github/workflows/chart-tests.yaml
 
 permissions:
@@ -37,3 +39,33 @@ jobs:
         env:
           AUTHN_REQUIRE_HELM: "1"
         run: go test -count=1 -run '^TestChart' -v .
+
+  # The edge port's NetworkPolicy is enforced (authn#252): the chart's own
+  # Service and policies, rendered by helm and applied to stand-in pods on a kind
+  # cluster (kindnet enforces NetworkPolicy). A pod that is not the proxy reaches
+  # the edge port before the switch and not after, reaches the public port both
+  # times, and the proxy's pod reaches the edge port after. The script creates
+  # the cluster itself and refuses to run outside CI.
+  edge-networkpolicy:
+    name: edge port NetworkPolicy is enforced (kind)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Install kind
+        env:
+          KIND_VERSION: v0.33.0
+          KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          kind version
+      - name: shellcheck
+        run: shellcheck -x go/authn/hack/edge-proof/*.sh
+      - name: edge port policy on kind
+        run: go/authn/hack/edge-proof/edge-proof.sh

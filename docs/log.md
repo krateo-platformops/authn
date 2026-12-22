@@ -14,6 +14,23 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-22 (unreleased) — the client's address, only from a trusted edge (authn#252)
+
+audit v0.24.0 adds `krateo.request.client_address`: the address of the client, set only when a trusted edge vouches for
+it and left out otherwise. authn now writes it on the records of a received request, from a third listener: the **edge**
+port (`edge.port`, `8092`, Service `<release>-edge`), always on, serving the public routes with the public CORS. Only
+there, and only with `edge.clientAddress.enabled` (off by default), authn reads one header
+(`edge.clientAddress.header`, default `X-Krateo-Client-Address`); the value counts only as exactly one bare IP address
+(`audit.NormalizeClientAddress`), else the field is left out without an error. On the public and internal ports the
+header is ignored. `X-Forwarded-For` never sets it and `krateo.request.source_ips` is unchanged. A NetworkPolicy admits
+only `edge.networkPolicy.from` to the edge port (required with the switch on; empty fails the render;
+`managedExternally` renders no rule, for a virtual cluster whose proxy is in the host cluster). Why a listener and not a
+list of trusted addresses: proxy pods change address, so the list would be the whole pod network and any pod could forge
+it. Upgrade order: authn first, then, in either order, the proxy's route to `<release>-edge:8092` (the proxy overwrites
+the header and removes it when it has no address) and the switch; before that, records do not establish the client's
+address, and a missing `client_address` means "not established". Dependencies: audit v0.20.0 to v0.24.0, plumbing
+v1.145.0 to v1.146.4. CI proves on kind that the policy is enforced (`go/authn/hack/edge-proof`).
+
 ## 2026-12-22 (unreleased) — how long access lasts after a person is disabled, measured (authn#250)
 
 A Keycloak e2e (`go/authn/hack/e2e/keycloak/leaver.sh`, its own job in `keycloak-e2e.yaml`) disables a person who is signed in, with

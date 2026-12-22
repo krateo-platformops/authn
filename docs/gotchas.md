@@ -278,6 +278,14 @@ counts the dropped records, but it is exported to the same endpoint, so on that 
 count is lost too. Check that the agent DaemonSet is ready on every node that runs authn
 (on a test installation and a demo installation, `otel-collector-daemonset` is ready on all nodes as of 2026-11-11).
 
+## A record without `client_address` does not say who the client was
+`krateo.request.client_address` is written only when the request arrived on the edge port, with
+`edge.clientAddress.enabled`, and carried exactly one bare IP address in the configured header. Everything else
+leaves it out: a request through the public port, a proxy that had no address, a malformed or repeated value. So an
+absent field means "not established" and is not an error. `krateo.request.source_ips` is not a substitute: its first
+entries are whatever the client and every hop wrote in `X-Forwarded-For`. And the edge port is only as trustworthy as
+its NetworkPolicy: with it unenforced, or `from` naming pods anyone can create, any pod can forge the address.
+
 ## Deleting a clientconfig Secret can delete a tenant
 A policy may generate objects from `<username>-clientconfig` (one installation's Kyverno
 `tenant-namespace-on-login` generates the user's tenant namespace, Role, RoleBinding,
