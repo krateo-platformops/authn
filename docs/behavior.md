@@ -873,8 +873,8 @@ With it on (`storage.Naming`, `config/storage/naming.go`; the naming helpers are
     which is what you want: never overwrite another identity's.
   - **No labels, no data.** Only the annotations. A label such as `authn.krateo.io/principal`
     written by hand is authn's to write; the credential comes at the first sign-in.
-  - **Before the first sign-in.** Once the person has signed in (or been refused for another
-    reason), the Secret exists; this case is for a name with no Secret at all.
+  - **Before the first sign-in.** Once the person has signed in, the Secret exists (a refused
+    sign-in creates none); this case is for a name with no Secret at all.
   - **The id comes from the identity provider** (for Keycloak the user's id, which it issues as
     `sub`), never from the person. authn compares the claim as the three strings it holds: a JSON
     array of exactly three strings (strategy, issuer exactly as the ID token's `iss`, id). Spacing
