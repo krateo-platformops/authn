@@ -144,10 +144,15 @@ without a proven factor from one value.
 
 **Order on an installation**, each step before the next:
 1. authn with the field (this version), and the CRDs chart (`spec.secondFactor`);
-2. the provider's flow (its `amr` values in the tokens, for as long as its sessions live) and each OIDCConfig's `spec.secondFactor`;
-3. a portal that knows `SecondFactorRequired` and `extensions.secondFactorAuthCodeURL`;
-4. a real administrator's sign-in, whose audit record shows the method (`krateo.audit.authentication.methods`);
-5. then `secondFactor.requiredGroups`.
+2. the provider sends the values: its flow writes them into the tokens' claim (`amr`), for as long as its sessions live.
+   Check it with a real step-up before going on;
+3. a portal that knows `SecondFactorRequired`, at sign-in and at step-up, and `extensions.secondFactorAuthCodeURL`;
+4. each OIDCConfig's `spec.secondFactor`. From here on **every** step-up through it needs a proving value, for everybody and
+   not only for listed groups: without steps 2 and 3 nobody could complete one;
+5. a real administrator's sign-in, whose audit record shows the method (`krateo.audit.authentication.methods`);
+6. then `secondFactor.requiredGroups`.
+
+To go back, undo it in the reverse order: the list, then the block, then the provider's values.
 
 Switching it on stops **new** sign-ins. Tokens and certificates issued before live to their own end, also when the provider's sessions are ended
 ([certificate renewal](./certificate-renewal.md)), so it is fully effective one credential lifetime later. A factor given at the provider's session start
