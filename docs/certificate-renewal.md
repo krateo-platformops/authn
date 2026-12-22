@@ -159,8 +159,8 @@ Measured by [`leaver.sh`](../go/authn/hack/e2e/keycloak/README.md#the-leaver-acc
 - was still answered after the disable: the token `403 stepup_missing` (a valid session token), the kubeconfig `200`;
 - was refused when the lifetime ended, not before and not later than the poll that followed: the kubeconfig `401 Unauthorized`
   from the apiserver at the certificate's `NotAfter` (591 s after the disable), the token `401 token_invalid` within the next 10 s
-  (601 s after the disable; the last accepted poll was 1 s past the token's `exp`);
-- kept a `kubectl exec` and a `kubectl logs -f` opened before the end **receiving new data**: both were still receiving 151 s
+  (601 s after the disable; the last accepted poll was at the token's `exp`);
+- kept a `kubectl exec` and a `kubectl logs -f` opened before the end **receiving new data**: both were still receiving 160 s
   after the certificate's end, when the watch stopped. A new `kubectl exec` with the same kubeconfig was refused (`Unauthorized`).
 
 So the bound on a new request is the lifetime setting, and a connection that was already open is not cut at that time: the

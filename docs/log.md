@@ -19,7 +19,7 @@ Curated history, newest first. Durable decisions live in
 A Keycloak e2e (`go/authn/hack/e2e/keycloak/leaver.sh`, its own job in `keycloak-e2e.yaml`) disables a person who is signed in, with
 `AUTHN_KUBECONFIG_CRT_EXPIRES_IN=10m`, and measures: a new sign-in is refused at once; the kubeconfig and the token issued before
 keep working and are refused at their recorded end (apiserver `401 Unauthorized`, `/exchange` `401 token_invalid`); a `kubectl exec`
-and a `kubectl logs -f` opened before the end were still receiving new data 151 s after it, and a new `kubectl exec` was refused.
+and a `kubectl logs -f` opened before the end were still receiving new data 160 s after it, and a new `kubectl exec` was refused.
 [certificate-renewal](./certificate-renewal.md) states the result. Tests, scripts and docs only: no change to the server or the chart.
 
 ## 2026-12-19 (unreleased) — the break-glass exchange's audit reasons and approver (authn#226)
