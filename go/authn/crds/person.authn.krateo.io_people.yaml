@@ -22,8 +22,10 @@ spec:
       openAPIV3Schema:
         description: |-
           Person is what authn knows about one person's name: held for them, signed
-          in, or blocked. It is a copy, written by authn alone: nothing may be granted
-          from it, and a missing object means "unknown", never "has not signed in".
+          in, or blocked. It is a copy, written by authn alone, so a rule may act on it
+          (prepare something for a new person, say); it is no answer to whether somebody
+          may do something now: the token and the certificate are. A missing object
+          means "unknown", never "has not signed in".
           It carries no credential, no identity provider id, no address and no groups.
 
           The status is an ordinary field and not a subresource: only authn writes the

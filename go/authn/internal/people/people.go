@@ -2,7 +2,9 @@
 // person's name (held for them, signed in, blocked), in a namespace of its own
 // (people.namespace in the chart).
 //
-// It is a copy, written by authn alone, and nothing may be granted from it. A
+// It is a copy, written by authn alone, so a rule may act on it (prepare something
+// for a new person); it is no answer to whether somebody may do something now: the
+// token and the certificate are. A
 // missing object means "unknown", never "has not signed in": nothing is
 // written ahead of the person's next sign-in: the leader reconciles the objects
 // from the session Secrets (Reconcile), so a person who signed in before the
@@ -168,8 +170,9 @@ type Store interface {
 	// with its uid and resourceVersion as preconditions. It reports whether it
 	// deleted; a missing, active or blocked object is left alone.
 	DeleteReserved(ctx context.Context, username string) (bool, error)
-	// ListReserved lists the Reserved objects, page by page.
-	ListReserved(ctx context.Context) ([]Person, error)
+	// List lists every object, page by page: what the reconcile compares in
+	// memory, so it asks the apiserver for one list and not one read each.
+	List(ctx context.Context) ([]Person, error)
 }
 
 // NewStore is the Store of namespace, through client.
@@ -268,17 +271,17 @@ func (s *dynStore) DeleteReserved(ctx context.Context, username string) (bool, e
 	return false, kerr.Wrap("deleting the person", ErrChanged)
 }
 
-func (s *dynStore) ListReserved(ctx context.Context) ([]Person, error) {
+func (s *dynStore) List(ctx context.Context) ([]Person, error) {
 	var out []Person
-	opts := metav1.ListOptions{LabelSelector: StateLabel + "=" + string(Reserved), Limit: 500}
+	opts := metav1.ListOptions{Limit: 500}
 	for {
 		list, err := s.res().List(ctx, opts)
 		if err != nil {
-			return nil, kerr.Wrap("listing the reserved people", err)
+			return nil, kerr.Wrap("listing the people", err)
 		}
 		for i := range list.Items {
 			p, err := fromObject(&list.Items[i])
-			if err != nil || p.State != Reserved {
+			if err != nil {
 				continue
 			}
 			out = append(out, *p)

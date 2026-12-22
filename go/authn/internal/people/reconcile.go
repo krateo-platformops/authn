@@ -32,8 +32,7 @@ type ReconcileOptions struct {
 	Store      Store
 	// IncludeGroups is the Recorder's: with it off a recorded value is removed.
 	IncludeGroups bool
-	// Naming says how a session Secret's username is found when it carries no
-	// username annotation (legacy naming: the name minus its suffix).
+	// Naming is how session Secrets are named.
 	Naming   storage.Naming
 	Interval time.Duration
 	// PageSize is the Secret list's page; 0 is 500.
@@ -45,6 +44,7 @@ type ReconcileOptions struct {
 type ReconcileResult struct {
 	Sessions     int // a person's session Secrets seen
 	Reservations int // reservations seen
+	Unnamed      int // session Secrets whose username can't be told, skipped (never guessed from the Secret's name)
 	Written      int // objects created or corrected
 	Deleted      int // Reserved objects whose reservation is gone
 	Failed       int // writes that failed (logged once)
@@ -63,14 +63,18 @@ func isSessionName(name string) bool {
 		!storage.IsStepUpSecretName(name) && !storage.IsDelegatedSecretName(name)
 }
 
-func usernameOf(sec *corev1.Secret, naming storage.Naming) string {
+// usernameOf is the username a session Secret was issued to: its annotation,
+// else its certificate's CommonName (the identity backfill reads it the same
+// way), else "". Never the Secret's name: that is a lossy rewrite (john.doe's
+// is johndoe-clientconfig).
+func usernameOf(sec *corev1.Secret) string {
 	if u := sec.GetAnnotations()[storage.UsernameAnnotation]; u != "" {
 		return u
 	}
-	if naming.Exact {
-		return ""
+	if crt, err := kube.ParseCertificateBase64(string(sec.Data[storage.ClientCertLabel])); err == nil {
+		return crt.Subject.CommonName
 	}
-	return strings.TrimSuffix(sec.Name, endpoints.ClientConfigSuffix)
+	return ""
 }
 
 // personStrategy: the strategies whose credential is a person's.
@@ -79,31 +83,31 @@ func personStrategy(s storage.Strategy) bool {
 	return ok && principal == "human"
 }
 
-// readSession reads sec as a person's session, or reports that it is not one: a
-// service identity's, authn's own and one that doesn't carry the human marker
-// (an issuance from before the marker) are not.
-func readSession(sec *corev1.Secret, naming storage.Naming) (session, bool) {
+// readSession reads sec as a person's session. isPerson is false for a Secret
+// that is not one (a service identity's, authn's own, one without the human
+// marker); named is false for a person's whose username can't be told.
+func readSession(sec *corev1.Secret) (s session, isPerson, named bool) {
 	ann := sec.GetAnnotations()
 	strategy := storage.Strategy(ann[storage.StrategyAnnotation])
 	if !isSessionName(sec.Name) || !personStrategy(strategy) {
-		return session{}, false
+		return session{}, false, false
 	}
 	groups := storage.SplitGroups(ann[storage.GroupsAnnotation])
 	if !slices.Contains(groups, userinfo.HumanGroup) {
-		return session{}, false
+		return session{}, false, false
 	}
-	username := usernameOf(sec, naming)
+	username := usernameOf(sec)
 	if username == "" {
-		return session{}, false
+		return session{}, true, false
 	}
 	principal, _ := storage.PrincipalFor(strategy, "")
-	s := session{username: username, strategy: string(strategy), principal: principal, groups: groups}
+	s = session{username: username, strategy: string(strategy), principal: principal, groups: groups}
 	if t, err := time.Parse(time.RFC3339, ann[storage.NotAfterAnnotation]); err == nil {
 		s.until = t
 	} else if crt, err := kube.ParseCertificateBase64(string(sec.Data[storage.ClientCertLabel])); err == nil {
 		s.until = crt.NotAfter
 	}
-	return s, true
+	return s, true, true
 }
 
 // sameContent reports whether a and b record the same thing.
@@ -115,8 +119,7 @@ func sameContent(a, b *Person) bool {
 
 // applySession is what a session Secret makes of an object. It never touches
 // a Blocked state or validAfter, never moves credentialUntil back (a Secret
-// older than the object is a stale read), and writes nothing when nothing
-// differs.
+// older than the object is a stale read), and returns nil when nothing differs.
 func applySession(s session, includeGroups bool) func(cur *Person) *Person {
 	return func(cur *Person) *Person {
 		var next Person
@@ -160,15 +163,24 @@ func applyReservation(cur *Person) *Person {
 // Reconcile makes one pass from the truth, which is the session Secrets: for
 // each person's session it creates or corrects the object, for each
 // reservation it creates the missing one, and it deletes a Reserved object
-// whose reservation is gone. It writes only a real difference, never touches a
-// Blocked state or validAfter, and deletes nothing else. It reads the Reserved
-// objects BEFORE the Secrets, so a reservation made meanwhile (its Secret
-// first, its object after) is never taken for a gone one.
+// whose reservation is gone. It lists the objects ONCE, page by page, and
+// compares in memory: only what differs goes through Upsert (which reads it
+// fresh), so a pass over unchanged people reads and writes nothing. It never
+// touches a Blocked state or validAfter, and deletes nothing else.
+//
+// The objects are listed BEFORE the Secrets, so a reservation made meanwhile
+// (its Secret first, its object after) is never taken for a gone one. An
+// object without a Secret is not taken for stale: it stays, unless it is
+// Reserved and its reservation is gone.
 func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error) {
 	var res ReconcileResult
-	reserved, err := o.Store.ListReserved(ctx)
+	all, err := o.Store.List(ctx)
 	if err != nil {
 		return res, err
+	}
+	objects := make(map[string]*Person, len(all))
+	for i := range all {
+		objects[all[i].Username] = &all[i]
 	}
 	page := o.PageSize
 	if page <= 0 {
@@ -176,6 +188,11 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 	}
 	held := map[string]bool{}
 	write := func(username string, apply func(*Person) *Person) {
+		// Only a difference from the listed object is written; Upsert then reads
+		// the object fresh and applies the same rule to it.
+		if apply(objects[username]) == nil {
+			return
+		}
 		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 		defer cancel()
 		wrote := false
@@ -209,14 +226,17 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 			}
 			for i := range list.Items {
 				sec := &list.Items[i]
-				if s, ok := readSession(sec, o.Naming); ok {
+				s, isPerson, named := readSession(sec)
+				switch {
+				case isPerson && named:
 					res.Sessions++
 					held[s.username] = true
 					write(s.username, applySession(s, o.IncludeGroups))
-					continue
-				}
-				if storage.IsReservation(sec) && isSessionName(sec.Name) {
-					if u := usernameOf(sec, o.Naming); u != "" {
+				case isPerson:
+					res.Unnamed++
+				case storage.IsReservation(sec) && isSessionName(sec.Name):
+					// A reservation has no certificate: its username is the annotation's.
+					if u := sec.GetAnnotations()[storage.UsernameAnnotation]; u != "" {
 						res.Reservations++
 						held[u] = true
 						write(u, applyReservation)
@@ -230,11 +250,8 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 		}
 	}
 
-	// A Secret that is a session of any kind also holds the name: a person who
-	// signed in before the marker has no object here, but their reservation
-	// object, if any, is not gone.
-	for _, p := range reserved {
-		if held[p.Username] {
+	for _, p := range all {
+		if p.State != Reserved || held[p.Username] {
 			continue
 		}
 		dctx, cancel := context.WithTimeout(ctx, writeTimeout)
@@ -266,7 +283,7 @@ func RunReconcile(ctx context.Context, o ReconcileOptions) {
 		case err != nil:
 			o.Log.Warn().Err(err).Msg("people reconcile failed; the next pass tries again")
 		case first || res.Written > 0 || res.Deleted > 0 || res.Failed > 0:
-			o.Log.Info().Int("sessions", res.Sessions).Int("reservations", res.Reservations).
+			o.Log.Info().Int("sessions", res.Sessions).Int("reservations", res.Reservations).Int("unnamed", res.Unnamed).
 				Int("written", res.Written).Int("deleted", res.Deleted).Int("failed", res.Failed).
 				Msg("people reconcile done")
 		}

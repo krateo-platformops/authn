@@ -1678,20 +1678,28 @@ one), at most once a minute.
 **A failed write is not forgotten.** Consumers act on a change of the object (they create things for a new person), so:
 - The process retries it after about 5, 15 and 45 seconds, in the background, never in the way of the sign-in. Each
   retry carries the newest state of that person: a later sign-in replaces an older pending one, a pending step-up is
-  kept beside it, a release replaces everything. At most 1024 people wait at once; after the last retry the write is
+  kept beside it, a release replaces everything. **A retry never goes back behind what is stored**: if the person signed
+  in (or stepped up) again at another replica meanwhile, the older `credentialUntil`, strategy and groups are not put
+  back. The first write, inside the sign-in, is written as it is. At most 1024 people wait at once; after the last retry the write is
   dropped with a log line (`person not recorded: the retries failed`).
 - The leader reconciles from the truth at start and about every 5 minutes (`people reconcile done` on the first pass and
   whenever it wrote). It compares the session Secrets with the objects, reading only their annotations (username,
   strategy, groups, `certificate-not-after`, claim) and, for a reservation, its shape. It creates or corrects what is
   missing or wrong, **writes only a real difference, never touches a `Blocked` state or `validAfter`, never moves
   `credentialUntil` back, and deletes nothing except a `Reserved` object whose reservation is gone.** The Secrets are
-  listed page by page. That also gives an object to every person who signed in **before** `people.namespace` was set
+  listed page by page and the objects once per pass, page by page, and compared in memory: only what differs goes
+  through a write, so a pass over unchanged people reads and writes nothing. The reconcile has a client of its own, so
+  it does not use up the rate limit of the sign-ins. A session's username is its annotation, or else its certificate's
+  CommonName; **never the Secret's name** (john.doe's Secret is `johndoe-clientconfig`). A session that names nobody
+  (no annotation, no readable certificate: a stripped one without the annotation) is skipped and counted as `unnamed`
+  in the log line. A reservation is read from its annotation only. An object without a Secret is left as it is, except a
+  `Reserved` one whose reservation is gone. That also gives an object to every person who signed in **before** `people.namespace` was set
   or before the upgrade, within one pass of the leader starting, and it heals a write that was lost with the process.
 
 **Every sign-in changes the object**, because `credentialUntil` is the new credential's end: a consumer that watches
 the objects sees each sign-in.
 
-**Nothing is granted from the object, and a missing object means "unknown", not "has not signed in".** It is
+**A rule may act on the object, but it is no answer to whether somebody may do something now** (the token and the certificate are; only authn writes the object, so it can be trusted for what it says). **A missing object means "unknown", not "has not signed in".** It is
 written after the credential was issued, and until the leader's next pass a person may have none (the first pass runs
 when the leader starts).
 

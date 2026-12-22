@@ -445,7 +445,7 @@
       "type": "object",
       "title": "Person objects",
       "additionalProperties": false,
-      "description": "Where each person's Person object is written: what authn knows about the name (Reserved, Active, Blocked), at every successful sign-in of a person, at step-up, at reserve, and deleted at release when it is Reserved. A copy: nothing may be granted from it, and a missing object means unknown. The chart creates the namespace (kept on uninstall), authn's Role, a Role for readers bound to nobody and a ValidatingAdmissionPolicy (Kubernetes 1.30 or later) that lets only authn's ServiceAccount write. Install the authn-crds chart first. Unset or empty: nothing is written. Rendered as AUTHN_PEOPLE_NAMESPACE.",
+      "description": "Where each person's Person object is written: what authn knows about the name (Reserved, Active, Blocked), at every successful sign-in of a person, at step-up, at reserve, and deleted at release when it is Reserved. A copy written by authn alone: a rule may act on it, but it is no answer to whether somebody may do something now (the token and the certificate are). A missing object means unknown. The chart creates the namespace (kept on uninstall), authn's Role, a Role for readers bound to nobody and a ValidatingAdmissionPolicy (Kubernetes 1.30 or later) that lets only authn's ServiceAccount write. Install the authn-crds chart first. Unset or empty: nothing is written. Rendered as AUTHN_PEOPLE_NAMESPACE.",
       "properties": {
         "namespace": {
           "type": "string",

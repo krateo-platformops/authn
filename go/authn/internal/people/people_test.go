@@ -269,7 +269,7 @@ func (s *fixedStore) Upsert(ctx context.Context, _ string, apply func(*Person) *
 	return nil
 }
 func (s *fixedStore) DeleteReserved(context.Context, string) (bool, error) { return false, s.err }
-func (s *fixedStore) ListReserved(context.Context) ([]Person, error)       { return nil, nil }
+func (s *fixedStore) List(context.Context) ([]Person, error)               { return nil, nil }
 
 // never is an After that does not fire: no retry runs in a test that is not about them.
 func never(time.Duration) <-chan time.Time { return nil }

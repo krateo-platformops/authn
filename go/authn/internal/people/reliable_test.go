@@ -230,7 +230,7 @@ func TestRetryKeepsTheNewestOfEachKind(t *testing.T) {
 // A release that failed is retried, and a sign-in after it is not undone by it.
 func TestFailedReleaseIsRetried(t *testing.T) {
 	real, _ := realStore()
-	require.NoError(t, (&Recorder{Store: real}).do(context.Background(), "r", []event{{kind: "reserve", apply: func(*Person) *Person { return &Person{State: Reserved} }}}))
+	require.NoError(t, (&Recorder{Store: real}).do(context.Background(), "r", []event{{kind: "reserve", apply: func(*Person, bool) *Person { return &Person{State: Reserved} }}}, false))
 	st := &delFlaky{Store: real, fails: 1}
 	clock := &fakeClock{}
 	r := &Recorder{Store: st, After: clock.After, Log: zerolog.Nop()}
@@ -443,25 +443,4 @@ func TestReconcileListsPageByPageAndOnFailureDeletesNothing(t *testing.T) {
 	require.Error(t, err)
 	p, _ := st.Get(context.Background(), "gone")
 	assert.NotNil(t, p)
-}
-
-// Legacy naming: no username annotation, the name is the username.
-func TestReconcileLegacyNamingReadsTheName(t *testing.T) {
-	st, _ := realStore()
-	s := sessionSecret("alice-clientconfig", "alice", "oidc", humanGroups, "2026-12-23T12:00:00Z")
-	delete(s.Annotations, storage.UsernameAnnotation)
-	kc := fake.NewSimpleClientset(s)
-	o := reconcileOpts(st, kc)
-	o.Naming = storage.Naming{}
-	_, err := Reconcile(context.Background(), o)
-	require.NoError(t, err)
-	got, _ := st.Get(context.Background(), "alice")
-	assert.NotNil(t, got)
-
-	o.Naming = storage.Naming{Exact: true}
-	st2, _ := realStore()
-	o.Store = st2
-	res, err := Reconcile(context.Background(), o)
-	require.NoError(t, err)
-	assert.Equal(t, 0, res.Sessions, "with exact naming the annotation is the only source")
 }

@@ -66,9 +66,12 @@ type components struct {
 	Generator kubeconfig.Generator
 	// People writes the Person objects: the generator's sign-ins and step-ups,
 	// and the reserve and release routes. Nil when people.namespace is empty.
-	People   *people.Recorder
-	Renewer  certrenewal.Options
-	Backfill identitybackfill.Options
+	People *people.Recorder
+	// PeopleReconcileStore is the leader's reconcile's own Store, on its own
+	// client; nil when people.namespace is empty.
+	PeopleReconcileStore people.Store
+	Renewer              certrenewal.Options
+	Backfill             identitybackfill.Options
 }
 
 // newComponents builds them, each with c.Naming. main calls only this, so
@@ -91,6 +94,7 @@ func newComponents(c componentConfig) components {
 		}
 	}
 	var recorder *people.Recorder
+	var reconcileStore people.Store
 	if c.PeopleNamespace != "" {
 		if cli, err := dynamic.NewForConfig(c.RestConfig); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
@@ -98,10 +102,18 @@ func newComponents(c componentConfig) components {
 			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups}
 			genOpts = append(genOpts, kubeconfig.People(recorder))
 		}
+		// The leader's reconcile has a client of its own: a pass over many
+		// people must not use up the rate limit the sign-ins write with.
+		if cli, err := dynamic.NewForConfig(rest.CopyConfig(c.RestConfig)); err != nil {
+			c.Log.Warn().Err(kerr.Wrap("building the Person reconcile client", err)).Msg("people are not reconciled")
+		} else {
+			reconcileStore = people.NewStore(cli, c.PeopleNamespace)
+		}
 	}
 	return components{
-		People:    recorder,
-		Generator: kubeconfig.NewGenerator(c.RestConfig, genOpts...),
+		People:               recorder,
+		PeopleReconcileStore: reconcileStore,
+		Generator:            kubeconfig.NewGenerator(c.RestConfig, genOpts...),
 		Renewer: certrenewal.Options{
 			RestConfig: c.RestConfig,
 			Namespace:  c.StorageNamespace,

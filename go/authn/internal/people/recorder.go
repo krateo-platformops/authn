@@ -58,7 +58,7 @@ type event struct {
 	// kind is what the event is: only the newest of each kind matters.
 	kind  string
 	id    uint64 // set when it is recorded: tells one event from another of its kind
-	apply func(cur *Person) *Person
+	apply func(cur *Person, retry bool) *Person
 	// del is a release: delete the object if Reserved.
 	del bool
 }
@@ -98,13 +98,18 @@ func (r *Recorder) warn(what string, err error) {
 // groups it was issued with. A Blocked object keeps its state and its validAfter.
 func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal string, credentialUntil time.Time, groups []string) {
 	issued := IssuedGroups(groups)
-	r.record(ctx, username, event{kind: "sign-in", apply: func(cur *Person) *Person {
+	r.record(ctx, username, event{kind: "sign-in", apply: func(cur *Person, retry bool) *Person {
 		next := Person{}
 		if cur != nil {
 			next = *cur
 		}
 		if next.State != Blocked {
 			next.State = Active
+		}
+		// A retry runs up to a minute after the sign-in: the person may have
+		// signed in again, at another replica, since. It never goes back.
+		if retry && cur != nil && cur.CredentialUntil > Stamp(credentialUntil) {
+			return changedOrNil(cur, &next)
 		}
 		next.Strategy, next.Principal = strategy, principal
 		next.CredentialUntil = Stamp(credentialUntil)
@@ -117,12 +122,15 @@ func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal s
 // has signed in, so a missing object is created as Active. The groups of a
 // step-up are not the session's: they are never recorded.
 func (r *Recorder) SteppedUp(ctx context.Context, username, strategy, principal string, stepUpUntil time.Time) {
-	r.record(ctx, username, event{kind: "step-up", apply: func(cur *Person) *Person {
+	r.record(ctx, username, event{kind: "step-up", apply: func(cur *Person, retry bool) *Person {
 		next := Person{State: Active, Strategy: strategy, Principal: principal}
 		if cur != nil {
 			next = *cur
 			if next.State == Reserved {
 				next.State = Active
+			}
+			if retry && cur.StepUpUntil > Stamp(stepUpUntil) {
+				return changedOrNil(cur, &next)
 			}
 		}
 		next.StepUpUntil = Stamp(stepUpUntil)
@@ -134,7 +142,7 @@ func (r *Recorder) SteppedUp(ctx context.Context, username, strategy, principal 
 // when there is none, and touches one that exists never: a person who has
 // signed in is not a reservation again, and a block stays.
 func (r *Recorder) Reserved(ctx context.Context, username string) {
-	r.record(ctx, username, event{kind: "reserve", apply: func(cur *Person) *Person {
+	r.record(ctx, username, event{kind: "reserve", apply: func(cur *Person, retry bool) *Person {
 		if cur != nil {
 			return nil
 		}
@@ -162,7 +170,7 @@ func (r *Recorder) record(ctx context.Context, username string, e event) {
 	e.id = r.lastID
 	r.mu.Unlock()
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), Deadline)
-	err := r.do(cctx, username, []event{e})
+	err := r.do(cctx, username, []event{e}, false)
 	cancel()
 	if err == nil {
 		r.settle(username, e)
@@ -176,7 +184,7 @@ func (r *Recorder) record(ctx context.Context, username string, e event) {
 }
 
 // do applies events, in order, in one write.
-func (r *Recorder) do(ctx context.Context, username string, events []event) error {
+func (r *Recorder) do(ctx context.Context, username string, events []event, retry bool) error {
 	if len(events) == 1 && events[0].del {
 		_, err := r.Store.DeleteReserved(ctx, username)
 		return err
@@ -192,7 +200,7 @@ func (r *Recorder) do(ctx context.Context, username string, events []event) erro
 			if e.del {
 				continue
 			}
-			if n := e.apply(next); n != nil {
+			if n := e.apply(next, retry); n != nil {
 				next, changed = n, true
 			}
 		}
@@ -204,6 +212,14 @@ func (r *Recorder) do(ctx context.Context, username string, events []event) erro
 		}
 		return next
 	})
+}
+
+// changedOrNil is next, or nil when it records nothing more than cur.
+func changedOrNil(cur, next *Person) *Person {
+	if sameContent(cur, next) {
+		return nil
+	}
+	return next
 }
 
 // settle drops what waits for username that e, written after it, supersedes: an
@@ -284,7 +300,7 @@ func (r *Recorder) retry(username string) {
 		r.mu.Unlock()
 
 		ctx, cancel := context.WithTimeout(context.Background(), Deadline)
-		err := r.do(ctx, username, events)
+		err := r.do(ctx, username, events, true)
 		cancel()
 		if err == nil || errors.Is(err, ErrNameHeld) {
 			r.mu.Lock()

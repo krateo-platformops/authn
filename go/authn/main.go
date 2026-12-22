@@ -514,11 +514,11 @@ func main() {
 		// Make each person's object follow the session Secrets: the ones that
 		// failed to be written, the people who signed in before people.namespace
 		// was set, and a reservation whose object is missing or gone.
-		if comps.People != nil {
+		if comps.People != nil && comps.PeopleReconcileStore != nil {
 			go people.RunReconcile(lctx, people.ReconcileOptions{
 				Client:        leaderClient,
 				Namespaces:    []string{operatorNamespace, *storageNamespace},
-				Store:         comps.People.Store,
+				Store:         comps.PeopleReconcileStore,
 				IncludeGroups: comps.People.IncludeGroups,
 				Naming:        naming,
 				Log:           log,
