@@ -135,7 +135,25 @@ func TestGenerateDelegatedRefusesBeforeMinting(t *testing.T) {
 
 	issued, err := gen.GenerateDelegated(storage.StrategyOIDC, userAs("alice", "kc", "a", "devs", "krateo:loa:2"), "dispatcher", "c", time.Minute)
 	require.Error(t, err)
+	require.ErrorContains(t, err, userinfo.ReservedGroupPrefix, "refused for the level, not for another reason")
 	assert.Equal(t, storage.DelegatedSecretName("alice", "dispatcher", []string{"devs"}), issued.Secret.Name, "the Secret it would have written")
+
+	// The same with everything else right (the delegated marker, once), for every
+	// level: an admission policy that demands a level admits whoever carries its
+	// group, so no delegated credential may ever be issued with one. The delegation
+	// strips it first (withoutReserved). Here both ways an identity can be built:
+	// by userinfo's constructor, which drops the level (a dropped group is
+	// refused), and as the delegation builds it, from the groups as they are
+	// (checkGroups refuses it).
+	for _, level := range []string{"krateo:loa:1", "krateo:loa:2", "krateo:loa:3"} {
+		for name, user := range map[string]userinfo.Info{
+			"constructed": userAs("alice", "kc", "a", "devs", level, userinfo.DelegatedGroup),
+			"as they are": &userinfo.DefaultUser{Name: "alice", Groups: []string{"devs", level, userinfo.DelegatedGroup}},
+		} {
+			_, err := gen.GenerateDelegated(storage.StrategyOIDC, user, "dispatcher", "c", time.Minute)
+			require.ErrorContains(t, err, userinfo.ReservedGroupPrefix, "%s, %s", level, name)
+		}
+	}
 	_, err = gen.GenerateDelegated(storage.StrategyOIDC, userAs("alice", "kc", "a", "devs"), "", "c", time.Minute)
 	require.Error(t, err)
 	assert.Equal(t, status.CauseIssuanceFailed, causeOf(err))
