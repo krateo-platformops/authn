@@ -30,7 +30,8 @@ func TestLoginRefusesAReservedGroupName(t *testing.T) {
 		code     int
 	}{
 		{"exact", `"groups":["krateo:cdc","viewers"]`, []string{"viewers"}, false, http.StatusForbidden},
-		{"exact with a slash", `"groups":["/viewers"]`, []string{"viewers"}, false, http.StatusForbidden},
+		{"exact with a slash, listed with it", `"groups":["/viewers"]`, []string{"/viewers"}, false, http.StatusForbidden},
+		{"a full-path group, a bare entry", `"groups":["/viewers"]`, []string{"viewers"}, false, http.StatusOK},
 		{"prefix", `"groups":["ops:team"]`, []string{"ops:"}, false, http.StatusForbidden},
 		{"another letter case", `"groups":["Viewers"]`, []string{"viewers"}, false, http.StatusOK},
 		{"contains it", `"groups":["xviewers"]`, []string{"viewers"}, false, http.StatusOK},

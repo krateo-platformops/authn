@@ -20,9 +20,11 @@ var groupNameCases = []struct {
 	code     int
 }{
 	{"exact", []any{"devs", "viewers"}, []string{"viewers", "ops:"}, false, http.StatusForbidden},
-	{"exact with a slash", []any{"/viewers"}, []string{"viewers"}, false, http.StatusForbidden},
+	{"exact with a slash, listed with it", []any{"/viewers"}, []string{"/viewers"}, false, http.StatusForbidden},
+	{"a full-path group, a bare entry", []any{"/viewers"}, []string{"viewers"}, false, http.StatusOK},
 	{"prefix", []any{"ops:team"}, []string{"ops:"}, false, http.StatusForbidden},
-	{"prefix with a slash", []any{"/ops:team"}, []string{"ops:"}, false, http.StatusForbidden},
+	{"prefix with a slash, listed with it", []any{"/ops:team"}, []string{"/ops:"}, false, http.StatusForbidden},
+	{"a full-path group, a bare prefix", []any{"/ops:team"}, []string{"ops:"}, false, http.StatusOK},
 	{"another letter case", []any{"Viewers", "OPS:x"}, []string{"viewers", "ops:"}, false, http.StatusOK},
 	{"contains it", []any{"xviewers", "/t/ops:x"}, []string{"viewers", "ops:"}, false, http.StatusOK},
 	{"kubeadm:", []any{"kubeadm:cluster-admins"}, nil, false, http.StatusForbidden},

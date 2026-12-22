@@ -225,7 +225,7 @@ kubectl get clusterrolebindings,rolebindings --all-namespaces -o json \
             | select(startswith("system:") | not) | select(contains("/") | not)] | unique[]'
 ```
 
-Each line is a name some binding grants rights to. Review them: the ones your own identity
+Each line is a name some binding grants rights to. Entries are compared verbatim: a name written here without a `/` reserves only that bare name. Review them: the ones your own identity
 sources legitimately send (a team's `devs`) stay out of the list; the ones that belong to the
 cluster or its tooling (`kubeadm:`-style names, a provider's or distribution's) go in, an exact
 name or, for a family, a prefix ending in `:`. Names under `system:` are refused already. With

@@ -27,8 +27,9 @@ breaks an installation that maps people to one on purpose (upgrade note in
 [configuration](./configuration.md#upgrade-note-kubeadm-groups-from-an-identity-source-authn258)).
 `groups.requireFullPath` (off by default) makes every group an identity source sends start with `/`, and an
 LDAPConfig's `spec.groupPrefix` (`/ldap/`) gives LDAP groups the path they lack, before any check. One place decides
-(`GroupNames.check`, beside the `system:` and `krateo:` checks); one leading slash is trimmed and the comparison is
-exact. A cause of its own, `GroupNameNotAllowed`, because `ReservedGroupNotAllowed` means a delegation policy's
+(`GroupNames.check`, beside the `system:` and `krateo:` checks); `groups.reserved` entries are compared verbatim with the group (no slash trimmed: Kubernetes
+compares names exactly, so `/viewers` never matches a binding for `viewers`), the built-in `kubeadm:` trims one
+slash as `system:` does, and the comparison is exact. A cause of its own, `GroupNameNotAllowed`, because `ReservedGroupNotAllowed` means a delegation policy's
 prefix and the answer to an administrator differs: look at `groups`, not at `delegation`. The answer and the logs
 name no group (the person's data); the audit record's groups already list them. An invalid entry stops authn at
 start, naming its position only.

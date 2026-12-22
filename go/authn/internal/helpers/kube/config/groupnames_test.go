@@ -51,10 +51,10 @@ func TestReservedListIsRefusedInEveryMethod(t *testing.T) {
 			refuse bool
 		}{
 			{"exact", []string{"devs", "viewers"}, true},
-			{"exact with a slash", []string{"/viewers"}, true},
+			{"a full-path group, a bare entry", []string{"/viewers"}, false},
 			{"prefix", []string{"ops:team"}, true},
 			{"the prefix itself", []string{"ops:"}, true},
-			{"prefix with a slash", []string{"/ops:team"}, true},
+			{"a full-path prefix match, a bare prefix", []string{"/ops:team"}, false},
 			{"another letter case", []string{"Viewers", "OPS:team"}, false},
 			{"contains it", []string{"x-viewers", "viewers-x", "xops:team", "/team/ops:x", "/team/viewers"}, false},
 			{"two slashes", []string{"//viewers"}, false},
@@ -99,7 +99,7 @@ func TestReservedListOnStepUpAndDelegation(t *testing.T) {
 		require.NoError(t, err)
 	})
 	t.Run("exchange of an identity provider's token", func(t *testing.T) {
-		_, err := kubeconfig.VouchForExchange(t.Context(), nil, storage.Naming{}, n, zerolog.Nop(), storage.StrategyOIDC, person("alice", "/viewers"))
+		_, err := kubeconfig.VouchForExchange(t.Context(), nil, storage.Naming{}, n, zerolog.Nop(), storage.StrategyOIDC, person("alice", "viewers"))
 		requireGroupName(t, err)
 	})
 	t.Run("the scoped identity keeps working", func(t *testing.T) {
@@ -124,7 +124,7 @@ func TestKubeadmIsBuiltInForIdentitySources(t *testing.T) {
 				switch strategy {
 				case storage.StrategyBasic, storage.StrategyServiceAccount:
 					require.NoError(t, err, "administrator-provisioned")
-					listed := realgen.NewWith(t, names(t, false, "kubeadm:"))
+					listed := realgen.NewWith(t, names(t, false, "kubeadm:", "/kubeadm:"))
 					_, err = listed.Generate(strategy, person("alice", group))
 					requireGroupName(t, err)
 				default:
@@ -150,7 +150,8 @@ func TestSelfGroupIsBuiltInForIdentitySources(t *testing.T) {
 		for _, strategy := range everyStrategy {
 			gen := realgen.NewWith(t, names(t, false))
 			_, err := gen.Generate(strategy, person("alice", "devs", group))
-			if strategy == storage.StrategyBasic || strategy == storage.StrategyServiceAccount {
+			// "/authn" is compared verbatim: the chart binds "authn", which it never matches.
+			if group != kubeconfig.SelfGroup || strategy == storage.StrategyBasic || strategy == storage.StrategyServiceAccount {
 				require.NoError(t, err, string(strategy)+group)
 				continue
 			}
@@ -216,6 +217,29 @@ func TestBuiltInRefusalsComeFirst(t *testing.T) {
 	assert.Equal(t, kubeconfig.RefusalSystemGroup, kubeconfig.RefusalOf(err))
 	_, err = gen.Generate(storage.StrategyOIDC, person("alice", "krateo:services"))
 	assert.Equal(t, kubeconfig.RefusalPlatformGroup, kubeconfig.RefusalOf(err))
+}
+
+// The list's entries are compared verbatim with the groups, no slash trimmed on
+// either side: a binding for "viewers" is never matched by "/viewers".
+func TestReservedEntriesAreVerbatim(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	n := names(t, false, "/viewers", "/ops:")
+	for _, strategy := range everyStrategy {
+		for group, refused := range map[string]bool{
+			"/viewers": true, "/ops:x": true, "/ops:": true,
+			"viewers": false, "ops:x": false, "//viewers": false, "/team/viewers": false, "/Viewers": false,
+		} {
+			_, err := realgen.NewWith(t, n).Generate(strategy, person("alice", group))
+			if refused {
+				requireGroupName(t, err)
+			} else {
+				require.NoError(t, err, string(strategy)+group)
+			}
+		}
+	}
+	// The built-in kubeadm: prefix keeps the one trimmed slash, as system: and krateo: do.
+	_, err := realgen.NewWith(t, n).Generate(storage.StrategyOIDC, person("alice", "/kubeadm:x"))
+	requireGroupName(t, err)
 }
 
 func TestReservedEntriesAreValidated(t *testing.T) {

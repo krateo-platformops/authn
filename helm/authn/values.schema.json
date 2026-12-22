@@ -374,7 +374,7 @@
               ]
             }
           },
-          "description": "Names no identity may carry, on every sign-in method and on POST /delegate: an entry ending in \":\" is a prefix, any other is an exact name. One leading \"/\" is ignored when comparing (\"ops:\" also reserves \"/ops:x\"); the comparison is case-sensitive. An identity carrying one is refused 403 GroupNameNotAllowed. An entry may not be empty, have whitespace at its start or end, hold a control character, or be only \":\" or \"/\"; authn refuses to start with one too. Empty by default."
+          "description": "Names no identity may carry, on every sign-in method and on POST /delegate: an entry ending in \":\" is a prefix, any other is an exact name. Entries are compared verbatim with the group, no slash trimmed on either side (Kubernetes compares names exactly: a binding for \"viewers\" never matches the full-path group \"/viewers\"); the comparison is case-sensitive. An identity carrying one is refused 403 GroupNameNotAllowed. An entry may not be empty, have whitespace at its start or end, hold a control character, or be only \":\" or \"/\"; authn refuses to start with one too. Empty by default."
         },
         "requireFullPath": {
           "type": "boolean",

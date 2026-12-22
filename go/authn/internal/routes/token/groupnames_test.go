@@ -24,7 +24,8 @@ func TestTokenRefusesAReservedGroupName(t *testing.T) {
 		code     int
 	}{
 		{"exact", []string{"ci", "viewers"}, []string{"viewers"}, false, http.StatusForbidden},
-		{"exact with a slash", []string{"/viewers"}, []string{"viewers"}, false, http.StatusForbidden},
+		{"exact with a slash, listed with it", []string{"/viewers"}, []string{"/viewers"}, false, http.StatusForbidden},
+		{"a full-path group, a bare entry", []string{"/viewers"}, []string{"viewers"}, false, http.StatusOK},
 		{"prefix", []string{"ops:team"}, []string{"ops:"}, false, http.StatusForbidden},
 		{"another letter case", []string{"Viewers"}, []string{"viewers"}, false, http.StatusOK},
 		{"contains it", []string{"xviewers"}, []string{"viewers"}, false, http.StatusOK},

@@ -1248,15 +1248,19 @@ applies the rules of the strategy that signed the person in:
 | basic, ServiceAccount mapping, OAuth client | refused | allowed | allowed | allowed |
 | ldap, oauth, oidc (and a RESTAction's groups) | refused | refused (`PlatformGroupNotAllowed`) | refused (also the name `authn`) | allowed |
 
-- **Example.** With `groups.reserved: ["viewers", "ops:"]`: `viewers` and `/viewers` are refused
-  (exact name); `ops:` , `ops:team` and `/ops:team` are refused (prefix); `Viewers`, `xviewers`,
-  `/team/viewers`, `/team/ops:x` and `operations` pass. The built-in names behave the same without
-  a list: `kubeadm:cluster-admins`, `/kubeadm:x` and `authn` are refused from an identity source,
-  while `authn-ops` and `/team/authn` pass.
-- **Comparison.** One leading `/` is trimmed from the group first (`/ops:x` is `ops:x`), as for
-  `system:` and `krateo:`; the comparison is exact and **case-sensitive** (`Viewers` is not
-  `viewers`), and a name that merely contains an entry (`xviewers`, `/team/ops:x`) passes. A
-  nested path such as `/team/viewers` is a name no binding for `viewers` matches, and passes.
+- **Example.** With `groups.reserved: ["viewers", "ops:"]`: `viewers` is refused (exact name);
+  `ops:` and `ops:team` are refused (prefix); `/viewers`, `/ops:team`, `Viewers`, `xviewers`,
+  `/team/viewers`, `/team/ops:x` and `operations` pass (to refuse the full-path forms too, list
+  `/viewers` and `/ops:`). The built-in names behave the same without
+  a list: `kubeadm:cluster-admins`, `/kubeadm:x` (one slash trimmed, as for `system:` and `krateo:`) and `authn` (verbatim) are refused from an
+  identity source, while `authn-ops`, `/authn` and `/team/authn` pass.
+- **Comparison.** `groups.reserved` entries are compared **verbatim** with the group: no slash is
+  trimmed on either side, because Kubernetes compares names exactly and a full-path group `/viewers`
+  never matches a binding for `viewers`; refusing it would lock people out for a harmless name. An
+  operator who wants `/ops:x` refused lists `/ops:`. The comparison is **case-sensitive** (`Viewers`
+  is not `viewers`), and a name that merely contains an entry (`xviewers`, `/team/ops:x`) passes.
+  The built-in `kubeadm:` prefix is matched with one leading slash trimmed, as `system:` and
+  `krateo:` are; the built-in name `authn` is verbatim (`/authn` passes: the chart binds `authn`).
 - **Markers are exempt.** `krateo:loa:2` and `krateo:principal:human` (`userinfo.IsReserved`) are
   authn's own, added after the identity source spoke: no entry and no switch counts them.
 - **`/delegate`.** An exchange of authn's own token is checked when the delegated credential is

@@ -103,8 +103,13 @@ func TestGroupPrefixReachesTheCredentialTheTokenAndTheRecord(t *testing.T) {
 	// Without the prefix the same directory is refused: the names are reserved.
 	bare := loginAs(t, "corp", 200, 200, &fakeLDAP{entries: 1, groups: ldapGroups("viewers")}, &fakeGenerator{real: realgen.NewWith(t, names)}, false, "alice", "")
 	assert.Equal(t, http.StatusForbidden, bare.code)
-	// The prefix is the LDAPConfig's: one a path reserves is refused.
-	listed, err := kubeconfig.NewGroupNames([]string{"ldap/ops:"}, false)
+	// Entries are verbatim: "ldap/ops:" never matches the prefixed name, and the
+	// entry that spells the path reserves it.
+	bareEntry, err := kubeconfig.NewGroupNames([]string{"ldap/ops:", "ops:"}, false)
+	require.NoError(t, err)
+	pass := loginAs(t, "corp", 200, 200, &fakeLDAP{entries: 1, groups: ldapGroups("ops:team")}, &fakeGenerator{real: realgen.NewWith(t, bareEntry)}, false, "alice", withPrefix("/ldap/"))
+	assert.Equal(t, http.StatusOK, pass.code, "a prefixed name can't match a bare entry")
+	listed, err := kubeconfig.NewGroupNames([]string{"/ldap/ops:"}, false)
 	require.NoError(t, err)
 	hit := loginAs(t, "corp", 200, 200, &fakeLDAP{entries: 1, groups: ldapGroups("ops:team")}, &fakeGenerator{real: realgen.NewWith(t, listed)}, false, "alice", withPrefix("/ldap/"))
 	assert.Equal(t, http.StatusForbidden, hit.code, "a listed prefixed name is still refused")

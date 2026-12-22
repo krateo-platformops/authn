@@ -428,8 +428,10 @@ delegation:
 #   reserved:        names no identity may carry, on every sign-in method (basic, ldap, oauth, oidc,
 #                    ServiceAccount mappings, OAuth clients, step-up) and on POST /delegate (authn's own
 #                    token and an identity provider's). An entry ending in ":" is a prefix, any other
-#                    is an exact name. One leading "/" is ignored on both sides (a full-path group
-#                    "/ops:x" matches "ops:"); the comparison is case-sensitive, as Kubernetes' is.
+#                    is an exact name. Entries are compared VERBATIM with the group, no slash trimmed
+#                    on either side (Kubernetes compares names exactly: the full-path group "/viewers"
+#                    never matches a binding for "viewers"): "ops:" reserves "ops:x" and not "/ops:x",
+#                    which the entry "/ops:" reserves. The comparison is case-sensitive too.
 #                    An identity carrying one is refused 403 GroupNameNotAllowed; the answer and the
 #                    logs name no group, the audit record lists the groups. An entry that is empty,
 #                    has whitespace at its start or end, has a control character, or is only ":" or

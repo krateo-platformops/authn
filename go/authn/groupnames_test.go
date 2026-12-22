@@ -50,7 +50,7 @@ func TestNewComponentsCarryTheGroupNames(t *testing.T) {
 		KubernetesURL: "https://k8s.example", ClusterName: "krateo", CertDuration: time.Hour,
 		SelfUsername: "authn", StorageNamespace: "krateo-system", GroupNames: names,
 	})
-	for _, g := range []string{"viewers", "/viewers", "ops:team", "bare"} {
+	for _, g := range []string{"viewers", "ops:team", "bare"} {
 		u := userinfo.NewDefaultUser("alice", "1", []string{g}, nil)
 		u.Subject = userinfo.Subject{Issuer: "kc", ID: "x"}
 		_, err := c.Generator.Generate(storage.StrategyOIDC, u)
