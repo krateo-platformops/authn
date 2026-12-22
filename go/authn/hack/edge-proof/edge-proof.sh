@@ -84,9 +84,9 @@ metadata:
     app.kubernetes.io/instance: authn
 spec:
   containers:
-    - {name: http, image: $IMAGE, args: [netexec, --http-port=8082], ports: [{name: http, containerPort: 8082}]}
-    - {name: internal, image: $IMAGE, args: [netexec, --http-port=8090], ports: [{name: internal, containerPort: 8090}]}
-    - {name: edge, image: $IMAGE, args: [netexec, --http-port=8092], ports: [{name: edge, containerPort: 8092}]}
+    - {name: http, image: $IMAGE, args: [netexec, --http-port=8082, --udp-port=-1], ports: [{name: http, containerPort: 8082}]}
+    - {name: internal, image: $IMAGE, args: [netexec, --http-port=8090, --udp-port=-1], ports: [{name: internal, containerPort: 8090}]}
+    - {name: edge, image: $IMAGE, args: [netexec, --http-port=8092, --udp-port=-1], ports: [{name: edge, containerPort: 8092}]}
 YAML
 }
 
