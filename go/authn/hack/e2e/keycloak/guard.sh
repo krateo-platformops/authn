@@ -194,7 +194,7 @@ if [[ "$(exact_state)" == true ]]; then
       "http://127.0.0.1:$IPORT/usernames/$1" \
       -d "$(jq -nc --arg u "$2" --arg i "$ISS" --arg s "$3" --arg st "${5:-oidc}" '{username:$u,claimant:{strategy:$st,issuer:$i,subject:$s}}')")
   }
-  changed() { jq -r '(.changed // .released)' "$1"; }
+  changed() { jq -r 'if has("changed") then .changed else .released end' "$1"; }
   kubectl delete ns "$RNS" --ignore-not-found --wait=true >/dev/null
   kubectl -n "$AUTHN_NAMESPACE" delete serviceaccounts.serviceaccount.authn.krateo.io guard-reserver --ignore-not-found >/dev/null 2>&1
   kubectl delete secret "$R-clientconfig" "$R2-clientconfig" "$R3-clientconfig" -n "$AUTHN_NAMESPACE" --ignore-not-found >/dev/null 2>&1
