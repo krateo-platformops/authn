@@ -14,6 +14,28 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-22 (unreleased) — a name held for one identity before its first sign-in (authn#261)
+
+An operator who binds rights to a person who has never signed in had to write the person's session Secret by
+hand, and a claim spaced differently from authn's refused the right person. Now `POST /usernames/reserve` and
+`POST /usernames/release`, on the internal listener beside `/usernames/check`, do it, for a service whose
+`ServiceAccount` mapping sets the new `spec.usernameReserve.allowed` (default absent: no). Reserve runs the one
+name guard (reserved, not issuable, provisioned, held by another claim, a legacy Secret of somebody else, and a
+name already bound by a RoleBinding or ClusterRoleBinding; no override for the last) and creates the shell,
+create only: Opaque, no data, no labels, the username and claim annotations and `authn.krateo.io/reserved-at`,
+which the first sign-in's write removes. The same identity again is `changed: false`; two callers racing are
+decided by the Secret that appears first. Release deletes the shell only for the claimant it carries and only
+while it was never used (the answers are a contract with the caller: docs/api.md), with the Secret's uid and resourceVersion as preconditions, and never a session.
+A claim is now compared as the three strings it holds (`storage.SameClaim`: a JSON array of exactly three
+strings, spacing and escaping free, order and anything else strict) by the guard, `Put`, `/usernames/check`
+and `/delegate`; authn still writes its own compact form. A reservation is no sign-in: the identity backfill
+skips it, the strip, the sweep and the renewal never scan it, and an exchange of the person's token is
+`SubjectNotSignedIn` until they sign in. Audit: `authn.username.reserve` (create) and
+`authn.username.release` (delete), with the nearest existing denial reasons (the library lacks
+`username_reserve_not_allowed` and a release reason, listed in [behavior](./behavior.md#audit-records)). RBAC needed
+no change (authn's Role already has `delete` on Secrets in its namespace). The CRD gains one optional field
+(`spec.usernameReserve`, `allowed` required inside it), in both CRD copies.
+
 ## 2026-12-22 (unreleased) — refused sign-ins leave a record (authn#254)
 
 A sign-in authn refuses now leaves an audit record, also when nobody is identified: no such account, a wrong password

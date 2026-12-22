@@ -106,7 +106,7 @@ func CheckUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 		switch {
 		case expected == "":
 			return UnavailableClaimed, "", nil
-		case have == expected:
+		case storage.SameClaim(have, expected):
 			return UnavailableClaimed, ClaimedByYou, nil
 		default:
 			return UnavailableClaimed, ClaimedByAnother, nil

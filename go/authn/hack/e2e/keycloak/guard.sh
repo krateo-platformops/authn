@@ -12,10 +12,12 @@
 #   g3  the Keycloak user deleted and re-created (new sub, same name) -> 403, claim unchanged
 #   g4  a user in Keycloak group system:nodes -> 403 SystemGroupNotAllowed, no Secret
 #   g5  a reserved name (kube-guard-e2e) -> 403 UsernameUnavailable, no Secret
-#   r0-r7 a name reserved for one identity before its first sign-in (authn#261): rights are bound
-#       to the name first, the person's Secret is created by hand with only the username and the
-#       claim, and the first sign-in is admitted; a second identity with the name is refused. With
-#       exact naming on (it is turned on for these scenarios, see EXACT_TOGGLE)
+#   r0-r9 a name reserved for one identity before its first sign-in (authn#261), through the real
+#       POST /usernames/reserve of a mapped ServiceAccount: the account, the reservation, the
+#       rights (a RoleBinding), the first sign-in admitted; another identity refused; a bound name
+#       can't be reserved, and an administrator's hand-made Secret with a spaced claim admits the
+#       right person; a reservation is released before its use and never after. With exact
+#       naming on (it is turned on for these scenarios, see EXACT_TOGGLE)
 #   log each of g1, g3 and g5 adds a "username refused" log line with its reason (bound,
 #       claimed, reserved), and no such line contains a test username (authn#139: no
 #       log line carries an identity)
@@ -23,8 +25,9 @@
 # Env: as stepup.sh (AUTHN_URL, TEST_PASSWORD, TOTP_SEED, KC_CURL_ARGS, OIDC_NAME),
 # plus realm.sh's admin env (KC_URL, KC_ADMIN_USER, KC_ADMIN_PASSWORD, REALM), and
 # kubectl access to AUTHN_NAMESPACE (Secrets, pod logs) and to create and delete
-# one ClusterRoleBinding (guard-e2e-bound), plus the namespace guard-reserve-e2e, its Role and
-# RoleBindings. The r scenarios need exactUsernames.enabled=true: unless authn already runs with it,
+# one ClusterRoleBinding (guard-e2e-bound), plus the namespace guard-reserve-e2e, its Role,
+# RoleBindings and ServiceAccount, a ServiceAccount mapping (guard-reserver) for it and a port-forward
+# to authn's internal listener (the Service authn-internal). The r scenarios need exactUsernames.enabled=true: unless authn already runs with it,
 # EXACT_TOGGLE (a command taking "true" or "false", cluster.sh writes it) turns it on for them and
 # back off after; without either, they fail.
 set -uo pipefail
@@ -152,6 +155,7 @@ fi
 if [[ "$(exact_state)" == true ]]; then
   R=reserve-me
   R2=reserve-spaced
+  R3=reserve-release
   RNS=guard-reserve-e2e
   as_secret() { # as_secret <user> <kubectl args>: kubectl as that person, with the certificate authn issued
     local d=$W/as-$1; mkdir -p "$d"; local u=$1; shift
@@ -164,35 +168,87 @@ if [[ "$(exact_state)" == true ]]; then
   can_read() { as_secret "$1" auth can-i get configmaps -n "$2" 2>/dev/null; }
   eventually_can() { local got=""; for _ in $(seq 1 30); do got=$(can_read "$1" "$2"); [[ "$got" == "$3" ]] && return 0; sleep 1; done; echo "  $1 in $2: $got, want $3"; return 1; }
   rv() { kubectl -n "$AUTHN_NAMESPACE" get secret "$1-clientconfig" -o jsonpath='{.metadata.resourceVersion}'; }
-  # reserve <user> <claim>: the Secret an administrator creates before the first sign-in.
-  reserve() {
+  # by_hand <user> <claim>: the Secret an administrator creates before the first sign-in, by hand.
+  by_hand() {
     jq -nc --arg n "$1-clientconfig" --arg u "$1" --arg c "$2" \
       '{apiVersion:"v1",kind:"Secret",type:"Opaque",metadata:{name:$n,annotations:{"authn.krateo.io/username":$u,"authn.krateo.io/claim":$c}}}' \
       | kubectl -n "$AUTHN_NAMESPACE" create -f - >/dev/null
   }
+  # The caller: a ServiceAccount that opted in (spec.usernameReserve), reaching authn's internal
+  # listener through a port-forward, with a token for audience authn.
+  IPID=""
+  trap '[[ -n "$IPID" ]] && kill "$IPID" 2>/dev/null' EXIT
+  ipf() {
+    local log=$W/pf-internal.log; : > "$log"
+    kubectl -n "$AUTHN_NAMESPACE" port-forward svc/authn-internal :8090 >"$log" 2>&1 &
+    IPID=$!
+    for _ in $(seq 1 40); do IPORT=$(sed -nE 's/.*127\.0\.0\.1:([0-9]+).*/\1/p' "$log" | head -1); [[ -n "$IPORT" ]] && return 0; sleep 0.5; done
+    cat "$log"; return 1
+  }
+  # internal <reserve|release> <user> <sub> [<response file>] [<strategy>]: POST as the mapped
+  # ServiceAccount; sets C to the HTTP code and leaves the answer in the file.
+  internal() {
+    local out=${4:-$W/internal.json} tok
+    tok=$(kubectl -n "$RNS" create token reserver --audience authn --duration 10m) || { C=no-token; return; }
+    C=$(curl -s -o "$out" -w '%{http_code}' -X POST -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' \
+      "http://127.0.0.1:$IPORT/usernames/$1" \
+      -d "$(jq -nc --arg u "$2" --arg i "$ISS" --arg s "$3" --arg st "${5:-oidc}" '{username:$u,claimant:{strategy:$st,issuer:$i,subject:$s}}')")
+  }
+  changed() { jq -r 'if has("changed") then .changed else .released end' "$1"; }
   kubectl delete ns "$RNS" --ignore-not-found --wait=true >/dev/null
-  kubectl delete secret "$R-clientconfig" "$R2-clientconfig" -n "$AUTHN_NAMESPACE" --ignore-not-found >/dev/null 2>&1
+  kubectl -n "$AUTHN_NAMESPACE" delete serviceaccounts.serviceaccount.authn.krateo.io guard-reserver --ignore-not-found >/dev/null 2>&1
+  kubectl delete secret "$R-clientconfig" "$R2-clientconfig" "$R3-clientconfig" -n "$AUTHN_NAMESPACE" --ignore-not-found >/dev/null 2>&1
 
-  step "r1. rights first: a RoleBinding names $R, who has never signed in"
+  step "r1. the account, and the caller: $R and $R3 exist at the provider, nothing else; $R2 is already bound"
   kubectl create ns "$RNS" >/dev/null && kubectl -n "$RNS" create role cm-reader --verb=get --resource=configmaps >/dev/null \
-    && kubectl -n "$RNS" create rolebinding reserve --role=cm-reader --user="$R" >/dev/null && pass "r1: RoleBinding for User $R in $RNS" || fail "r1: setup"
-  new_user "$R"
+    && kubectl -n "$RNS" create serviceaccount reserver >/dev/null \
+    && kubectl -n "$RNS" create rolebinding reserve2 --role=cm-reader --user="$R2" >/dev/null && pass "r1: namespace $RNS, a ServiceAccount, a RoleBinding for User $R2" || fail "r1: setup"
+  kubectl apply -f - >/dev/null <<EOF && pass "r1: the ServiceAccount's mapping opts in to usernameReserve" || fail "r1: the mapping"
+apiVersion: serviceaccount.authn.krateo.io/v1alpha1
+kind: ServiceAccount
+metadata: {name: guard-reserver, namespace: $AUTHN_NAMESPACE}
+spec:
+  serviceAccountRef: {namespace: $RNS, name: reserver}
+  usernameReserve: {allowed: true}
+EOF
+  ipf && pass "r1: port-forward to authn's internal listener on $IPORT" || fail "r1: no port-forward to authn-internal"
+  new_user "$R"; new_user "$R2"; new_user "$R3"
   has_secret "$R" && fail "r1: $R already has a Secret" || pass "r1: no $R-clientconfig yet"
 
-  step "r2. control: the first sign-in of a bound, unclaimed name is refused"
+  step "r2. controls: $R2 is bound and unreserved: its first sign-in is refused, and it can't be reserved"
+  SUB2=$(kc_user_id "$R2")
   N_BOUND=$(refused_n "$R_BOUND")
-  signin "$R" "$W/r-r2.json"
+  signin "$R2" "$W/r-r2.json"
   [[ "$C" == 403 && "$(reason "$W/r-r2.json")" == UsernameUnavailable ]] && pass "r2: 403 UsernameUnavailable" || fail "r2: $C $(cat "$W/r-r2.json")"
   refused_since "$R_BOUND" "$N_BOUND" && pass "r2: authn logged 'username refused': $R_BOUND" || fail "r2: no new 'username refused' line with reason '$R_BOUND'"
-  has_secret "$R" && fail "r2: a Secret was written" || pass "r2: no $R-clientconfig afterwards"
+  has_secret "$R2" && fail "r2: a Secret was written" || pass "r2: no $R2-clientconfig afterwards"
+  internal reserve "$R2" "$SUB2" "$W/r-r2b.json"
+  [[ "$C" == 409 && "$(reason "$W/r-r2b.json")" == NameBound ]] && pass "r2: reserving the bound name: 409 NameBound" || fail "r2: reserve $C $(cat "$W/r-r2b.json")"
+  has_secret "$R2" && fail "r2: the refused reservation wrote a Secret" || pass "r2: and wrote nothing"
 
-  step "r3. the administrator creates $R-clientconfig: create, not apply; no data, no labels; username and claim only"
+  step "r3. the reservation, through POST /usernames/reserve: the shell, once"
   SUB=$(kc_user_id "$R")
   CLAIM=$(jq -nc --arg i "$ISS" --arg s "$SUB" '["oidc",$i,$s]')
   echo "claim: $CLAIM"
-  reserve "$R" "$CLAIM" && pass "r3: kubectl create secret/$R-clientconfig" || fail "r3: create the Secret"
-  [[ "$(kubectl -n "$AUTHN_NAMESPACE" get secret "$R-clientconfig" -o json | jq -c '[.type, (.data // {} | length), (.metadata.labels // {} | length)]')" == '["Opaque",0,0]' ]] \
+  internal reserve "$R" "$SUB" "$W/r-r3.json"
+  [[ "$C" == 200 && "$(changed "$W/r-r3.json")" == true ]] && pass "r3: 200 changed true" || fail "r3: $C $(cat "$W/r-r3.json")"
+  S=$(kubectl -n "$AUTHN_NAMESPACE" get secret "$R-clientconfig" -o json)
+  [[ "$(jq -c '[.type, (.data // {} | length), (.metadata.labels // {} | length)]' <<<"$S")" == '["Opaque",0,0]' ]] \
     && pass "r3: type Opaque, no data, no labels" || fail "r3: the Secret is not empty"
+  [[ "$(jq -c '.metadata.annotations | keys' <<<"$S")" == '["authn.krateo.io/claim","authn.krateo.io/reserved-at","authn.krateo.io/username"]' ]] \
+    && pass "r3: annotations username, claim, reserved-at" || fail "r3: annotations $(jq -c .metadata.annotations <<<"$S")"
+  [[ "$(jq -r '.metadata.annotations["authn.krateo.io/claim"]' <<<"$S")" == "$CLAIM" ]] && pass "r3: the claim is authn's own form" || fail "r3: claim '$(claim "$R")'"
+  jq -r '.metadata.annotations["authn.krateo.io/reserved-at"]' <<<"$S" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' && pass "r3: reserved-at is RFC 3339 UTC" || fail "r3: reserved-at"
+  RV=$(rv "$R")
+  internal reserve "$R" "$SUB" "$W/r-r3b.json"
+  [[ "$C" == 200 && "$(changed "$W/r-r3b.json")" == false && "$(rv "$R")" == "$RV" ]] && pass "r3: the same identity again: 200 changed false, nothing written" || fail "r3: again $C $(cat "$W/r-r3b.json")"
+  internal reserve "$R" "$SUB-other" "$W/r-r3c.json"
+  [[ "$C" == 409 && "$(reason "$W/r-r3c.json")" == NameClaimed && "$(rv "$R")" == "$RV" ]] && pass "r3: another identity: 409 NameClaimed" || fail "r3: another $C $(cat "$W/r-r3c.json")"
+
+  step "r3b. the rights, after the reservation: a RoleBinding names $R"
+  kubectl -n "$RNS" create rolebinding reserve --role=cm-reader --user="$R" >/dev/null && pass "r3b: RoleBinding for User $R in $RNS" || fail "r3b: RoleBinding"
+  internal reserve "$R" "$SUB" "$W/r-r3d.json"
+  [[ "$C" == 200 && "$(changed "$W/r-r3d.json")" == false ]] && pass "r3b: reserving again, now bound: still 200 changed false (the name is theirs)" || fail "r3b: $C $(cat "$W/r-r3d.json")"
 
   step "r4. the same person signs in: admitted, and the Secret now holds the credential"
   signin "$R" "$W/r-r4.json"
@@ -205,13 +261,16 @@ if [[ "$(exact_state)" == true ]]; then
   [[ "$(jq -r '.metadata.annotations["authn.krateo.io/username"]' <<<"$S")" == "$R" ]] && pass "r4: username annotation $R" || fail "r4: username annotation"
   [[ "$(jq -r '.metadata.annotations["authn.krateo.io/strategy"]' <<<"$S")" == oidc ]] && pass "r4: strategy annotation oidc" || fail "r4: strategy annotation"
   [[ -n "$(jq -r '.metadata.annotations["authn.krateo.io/groups"] // empty' <<<"$S")" ]] && pass "r4: groups annotation present" || fail "r4: no groups annotation"
-  [[ "$(jq -r '.metadata.annotations["authn.krateo.io/claim"]' <<<"$S")" == "$CLAIM" ]] && pass "r4: claim unchanged" || fail "r4: claim now '$(claim "$R")'"
+  [[ "$(jq -r '.metadata.annotations["authn.krateo.io/claim"]' <<<"$S")" == "$CLAIM" ]] && pass "r4: the claim is kept" || fail "r4: claim now '$(claim "$R")'"
+  [[ "$(jq -r '.metadata.annotations["authn.krateo.io/reserved-at"] // "gone"' <<<"$S")" == gone ]] && pass "r4: the reserved-at marker is gone" || fail "r4: reserved-at still there"
   eventually_can "$R" "$RNS" yes && pass "r4: the kubeconfig reads configmaps in $RNS, as the RoleBinding allows" || fail "r4: $R can't read configmaps in $RNS"
   [[ "$(can_read "$R" default)" == no ]] && pass "r4: and not in default" || fail "r4: $R can read configmaps in default"
 
-  step "r5. a second sign-in"
+  step "r5. a second sign-in; and the reservation of a name in use is a no-op"
   signin "$R" "$W/r-r5.json"
   [[ "$C" == 200 ]] && pass "r5: 200" || fail "r5: $C $(cat "$W/r-r5.json")"
+  internal reserve "$R" "$SUB" "$W/r-r5b.json"
+  [[ "$C" == 200 && "$(changed "$W/r-r5b.json")" == false ]] && pass "r5: reserve for its own identity: 200 changed false" || fail "r5: $C $(cat "$W/r-r5b.json")"
 
   step "r6. another identity with the same username: the Keycloak user deleted and re-created (new sub)"
   RV=$(rv "$R")
@@ -224,21 +283,40 @@ if [[ "$(exact_state)" == true ]]; then
   [[ "$(rv "$R")" == "$RV" ]] && pass "r6: the Secret's resourceVersion is unchanged ($RV)" || fail "r6: resourceVersion $RV -> $(rv "$R")"
   [[ "$(claim "$R")" == "$CLAIM" ]] && pass "r6: claim unchanged" || fail "r6: claim now '$(claim "$R")'"
 
-  step "r7. negative control: a claim with a space after a comma refuses the right person"
-  kubectl -n "$RNS" create rolebinding reserve2 --role=cm-reader --user="$R2" >/dev/null || fail "r7: RoleBinding for $R2"
-  new_user "$R2"
-  SPACED=$(jq -nc --arg i "$ISS" --arg s "$(kc_user_id "$R2")" '["oidc",$i,$s]' | sed 's/,/, /g')
+  step "r7. a hand-made Secret whose claim has spaces after the commas admits the right person"
+  SPACED=$(jq -nc --arg i "$ISS" --arg s "$SUB2" '["oidc",$i,$s]' | sed 's/,/, /g')
   echo "claim: $SPACED"
-  reserve "$R2" "$SPACED" && pass "r7: created $R2-clientconfig with a spaced claim" || fail "r7: create the Secret"
-  RV2=$(rv "$R2")
+  by_hand "$R2" "$SPACED" && pass "r7: created $R2-clientconfig with a spaced claim, for the bound name" || fail "r7: create the Secret"
   signin "$R2" "$W/r-r7.json"
-  [[ "$C" == 403 && "$(reason "$W/r-r7.json")" == UsernameUnavailable ]] && pass "r7: the right person is refused: 403 UsernameUnavailable" || fail "r7: $C $(cat "$W/r-r7.json")"
-  [[ "$(rv "$R2")" == "$RV2" && "$(claim "$R2")" == "$SPACED" ]] && pass "r7: the Secret is untouched" || fail "r7: the Secret changed"
+  [[ "$C" == 200 ]] && pass "r7: the right person is admitted: 200" || fail "r7: $C $(cat "$W/r-r7.json")"
+  [[ "$(claim "$R2")" == "$(jq -nc --arg i "$ISS" --arg s "$SUB2" '["oidc",$i,$s]')" ]] && pass "r7: the claim is now in authn's own form" || fail "r7: claim '$(claim "$R2")'"
+  eventually_can "$R2" "$RNS" yes && pass "r7: and $R2 reads configmaps in $RNS" || fail "r7: $R2 can't read configmaps in $RNS"
 
+  step "r8. release: before the first sign-in the shell goes, after it the session stays"
+  SUB3=$(kc_user_id "$R3")
+  internal reserve "$R3" "$SUB3" "$W/r-r8a.json"
+  [[ "$C" == 200 && "$(changed "$W/r-r8a.json")" == true ]] && pass "r8: $R3 reserved" || fail "r8: reserve $C $(cat "$W/r-r8a.json")"
+  internal release "$R3" "$SUB3-other" "$W/r-r8b.json"
+  [[ "$C" == 200 && "$(changed "$W/r-r8b.json")" == false ]] && has_secret "$R3" && pass "r8: another claimant releases nothing: 200 released false, the shell stays" || fail "r8: other $C $(cat "$W/r-r8b.json")"
+  internal release "$R3" "$SUB3" "$W/r-r8c.json"
+  [[ "$C" == 200 && "$(changed "$W/r-r8c.json")" == true ]] && ! has_secret "$R3" && pass "r8: released before use: 200 changed true, the Secret is gone" || fail "r8: release $C $(cat "$W/r-r8c.json")"
+  internal release "$R3" "$SUB3" "$W/r-r8d.json"
+  [[ "$C" == 200 && "$(changed "$W/r-r8d.json")" == false ]] && pass "r8: nothing there: 200 changed false" || fail "r8: again $C $(cat "$W/r-r8d.json")"
+  internal release "$R2" "$SUB2" "$W/r-r8e.json"
+  [[ "$C" == 409 && "$(reason "$W/r-r8e.json")" == NameInUse ]] && has_secret "$R2" && pass "r8: after use: 409 NameInUse, the session stays" || fail "r8: used $C $(cat "$W/r-r8e.json")"
+  eventually_can "$R2" "$RNS" yes && pass "r8: and the person's credential still works" || fail "r8: $R2 lost access"
+
+  step "r8b. a caller without the opt-in can't reserve"
+  kubectl -n "$AUTHN_NAMESPACE" patch serviceaccounts.serviceaccount.authn.krateo.io guard-reserver --type=merge -p '{"spec":{"usernameReserve":{"allowed":false}}}' >/dev/null
+  internal reserve "$R3" "$SUB3" "$W/r-r8f.json"
+  [[ "$C" == 403 && "$(reason "$W/r-r8f.json")" == UsernameReserveNotAllowed ]] && ! has_secret "$R3" && pass "r8b: 403 UsernameReserveNotAllowed, nothing written" || fail "r8b: $C $(cat "$W/r-r8f.json")"
+
+  [[ -n "$IPID" ]] && kill "$IPID" 2>/dev/null; IPID=""
   kubectl delete ns "$RNS" --wait=false >/dev/null 2>&1
-  kubectl -n "$AUTHN_NAMESPACE" delete secret "$R-clientconfig" "$R2-clientconfig" --ignore-not-found >/dev/null 2>&1
+  kubectl -n "$AUTHN_NAMESPACE" delete serviceaccounts.serviceaccount.authn.krateo.io guard-reserver --ignore-not-found >/dev/null 2>&1
+  kubectl -n "$AUTHN_NAMESPACE" delete secret "$R-clientconfig" "$R2-clientconfig" "$R3-clientconfig" --ignore-not-found >/dev/null 2>&1
   if [[ "$EXACT_WAS" != true && -n "${EXACT_TOGGLE:-}" ]]; then
-    "$EXACT_TOGGLE" "${EXACT_WAS:-false}" >"$W/exact-off.log" 2>&1 && wait_authn && pass "r8: exact naming back to ${EXACT_WAS:-false}" || { tail -5 "$W/exact-off.log"; fail "r8: exact naming not restored"; }
+    "$EXACT_TOGGLE" "${EXACT_WAS:-false}" >"$W/exact-off.log" 2>&1 && wait_authn && pass "r9: exact naming back to ${EXACT_WAS:-false}" || { tail -5 "$W/exact-off.log"; fail "r9: exact naming not restored"; }
   fi
 fi
 

@@ -184,7 +184,7 @@ func (s secrets) BoundAsUser(context.Context, string) (bool, error)      { retur
 func claimed(claim string) *corev1.Secret {
 	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "alice-clientconfig"}}
 	if claim != "" {
-		sec.Annotations = map[string]string{storage.ClaimAnnotation: claim}
+		sec.Annotations = map[string]string{storage.ClaimAnnotation: claim, storage.StrategyAnnotation: "oidc"}
 	}
 	return sec
 }

@@ -842,8 +842,15 @@ With it on (`storage.Naming`, `config/storage/naming.go`; the naming helpers are
 - **Nobody has signed in yet and rights are already bound.** An administrator prepared a person
   (the account at the identity provider, a namespace, a RoleBinding naming them) and the first
   sign-in is refused `403 UsernameUnavailable` (`name_bound`): a name that already holds rights is
-  not given to an identity authn has never seen. To say in advance whose name it is, create the
-  Secret yourself, once, **before** the first sign-in (flag on):
+  not given to an identity authn has never seen. To say in advance whose name it is,
+  [**reserve it**](#reserving-a-username-for-an-identity): `POST /usernames/reserve` (a service that
+  opted in with `spec.usernameReserve.allowed`) writes the Secret below for you, checks the same
+  rules a first sign-in does, and `POST /usernames/release` takes it back while nobody has signed in.
+  The operator's order is: the account, the reservation, the rights (the binding), the first sign-in.
+  The reservation can also be made by hand, once, **before** the first sign-in (flag on). A reservation
+  is told by its shape (a claim, no credential, no strategy), not by its `reserved-at` annotation, so a
+  hand-made one behaves exactly like one from the endpoint: no exchange rests on it until the person
+  signs in, the identity backfill leaves it alone, and `POST /usernames/release` deletes it:
 
   ```sh
   kubectl create -n <authn namespace> -f - <<'EOF'
@@ -859,23 +866,25 @@ With it on (`storage.Naming`, `config/storage/naming.go`; the naming helpers are
   ```
 
   The first sign-in of that person is admitted (their claim matches), and authn fills the Secret in
-  (certificate, key, the principal and username labels, the groups and strategy annotations; the
-  claim is unchanged). A second identity with the same username, such as the account deleted and
+  (certificate, key, the principal and username labels, the groups and strategy annotations, the
+  claim in authn's own form). A second identity with the same username, such as the account deleted and
   created again at the provider, has another subject: it is refused `403 UsernameUnavailable`
   (`name_claimed`) and the Secret is not touched. Proven end to end against a real Keycloak
-  (`hack/e2e/keycloak/guard.sh`, scenarios r1-r7). The warnings:
+  (`hack/e2e/keycloak/guard.sh`, scenarios r0-r8). The warnings:
   - **`create`, not `apply`.** `apply` leaves a `last-applied-configuration` annotation holding the
     whole manifest on a Secret authn then updates; `create` also fails if the Secret already exists,
     which is what you want: never overwrite another identity's.
-  - **No labels, no data.** Only the two annotations. A label such as `authn.krateo.io/principal`
+  - **No labels, no data.** Only the annotations. A label such as `authn.krateo.io/principal`
     written by hand is authn's to write; the credential comes at the first sign-in.
-  - **Before the first sign-in.** Once the person has signed in (or been refused for another
-    reason), the Secret exists; this case is for a name with no Secret at all.
+  - **Before the first sign-in.** Once the person has signed in, the Secret exists (a refused
+    sign-in creates none); this case is for a name with no Secret at all.
   - **The id comes from the identity provider** (for Keycloak the user's id, which it issues as
-    `sub`), never from the person, and the claim is the exact string from the previous bullet:
-    compact JSON, the issuer exactly as the ID token's `iss`. With a space after a comma
-    (`["oidc", "<iss>", "<sub>"]`) the right person is refused `UsernameUnavailable`, which the
-    end-to-end test shows on purpose.
+    `sub`), never from the person. authn compares the claim as the three strings it holds: a JSON
+    array of exactly three strings (strategy, issuer exactly as the ID token's `iss`, id). Spacing
+    and escaping don't matter (`["oidc", "<iss>", "<sub>"]` is the same identity), the order does,
+    and anything else (four elements, a number, text that isn't JSON) is never the same as any
+    identity: the person is refused `UsernameUnavailable`. authn writes its own compact form back
+    at the first sign-in.
 - **authn's own Secret.** plumbing's `signup` writes it under `endpoints.SecretName`, the
   legacy derivation, so with the flag on authn **refuses to start** unless `AUTHN_USERNAME`
   names its Secret exactly and the two names agree (lowercase `[-a-z0-9]`, at most 63
@@ -1010,6 +1019,8 @@ or a log line.
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
 | `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent |
 | `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
+| `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with none) |
+| `/usernames/release` | `authn.username.release` | the same Secret | `delete` (same) |
 | step-up sweep (background) | `authn.stepup.expired` | the expired step-up Secret | `delete` |
 | sweep (background) | `authn.delegate.expired` | the expired delegated Secret | `delete` |
 | credential strip (background, `expiredCredentials.strip`) | `authn.credential.stripped` | a person's `<username>-clientconfig` Secret whose expired credential it removed | `update` (a refusal, a conflict or a failure is a `failure` with the apiserver's status) |
@@ -1204,6 +1215,17 @@ its short form), which authn records only when a trusted edge proxy established 
 
   A caller refused or failed at its mapping lookup is recorded as on ServiceAccount login
   (above), under `authn.username.check`. A caller refused before verification gets no record.
+- **`/usernames/reserve` and `/usernames/release`** (authn#261). The actor is the caller's mapping,
+  as on `/usernames/check`; the target is the name's Secret, named as there (only when its name derives
+  from the username unchanged). `success` when the request completed, a no-op included (no status code,
+  no uid); `denied` with the schema's reason: the name guard's (`name_reserved`, `name_not_issued`,
+  `name_claimed`, `name_held_legacy`, `name_provisioned`, `name_bound`), `name_claimed` for a release
+  the name refuses (another's claim, a session, a lost race), `username_check_not_allowed` for a mapping
+  without `spec.usernameReserve.allowed` and `invalid_request` for a body authn can't read; `failure`
+  when the apiserver failed, with its status when it answered. **The library (v0.24.0) lacks**
+  `username_reserve_not_allowed` and a reason for "a reservation that can't be released", and has no key
+  for the identity a name was reserved for (the claimant is in the Secret only); the records use the nearest
+  existing reasons until it has them. `krateo.action` is not a closed set, so the two actions need nothing.
 - **Background.** The sweep's deletes and the writes of authn's own certificate (its first
   issue and every renewal) are `controller` rows from a second scope
   (`github.com/krateo-platformops/authn/audit/controller`), with authn's own
@@ -1309,6 +1331,54 @@ two files set, or with a pair that doesn't load, so it never serves the internal
 the TLS it was configured for, and the pod waits for the Secret before it starts. Callers trust
 the issuer's CA through a trust-manager `Bundle` (a ConfigMap of the public CA certificate in
 their namespace), never by reading `<release>-internal-tls`, which holds the private key.
+
+
+### Reserving a username for an identity
+
+`POST /usernames/reserve` and `POST /usernames/release`, on the internal listener only beside
+`/usernames/check`, let an access-request controller say whose a name is **before** that person
+has ever signed in, so the rights it binds to the name (a RoleBinding naming them) can't be taken
+by anyone else. A service may call them only if its `ServiceAccount` mapping sets
+`spec.usernameReserve.allowed: true` (absent means no, and the check's opt-in is not this one);
+it authenticates exactly as on `/usernames/check`.
+
+Both take `{"username": "<name>", "claimant": {"strategy": "oidc", "issuer": "<iss>", "subject": "<id>"}}`;
+the strategies are `oidc`, `ldap` and `oauth`, the identity sources whose names come from outside.
+
+- **Reserve** applies the rules of a first sign-in of an identity source, from the one name guard
+  (`nameGuard.admit`, never a copy of it): a reserved name, a name exact naming can't issue, a
+  provisioned name, a name another claim holds, a legacy Secret of somebody else, and **a name a
+  RoleBinding or ClusterRoleBinding already names**, each a `409` with a cause of its own (`NameReserved`,
+  `NameProvisioned`, `NameClaimed`, `NameHeldLegacy`, `NameBound`; `422 NameInvalid` for a name that is not issuable). There is no
+  override for the last one: giving away a name that is already bound stays a deliberate manual act (the
+  case above). When the name is free it writes the session Secret's shell, **create only**: the name per
+  the naming, type `Opaque`, no data, no labels, the annotations `authn.krateo.io/username`,
+  `authn.krateo.io/claim` (authn's own compact form) and `authn.krateo.io/reserved-at` (RFC 3339, UTC),
+  and answers `200 {"reserved": true, "changed": true}`. The **same identity again** writes nothing and answers
+  `"changed": false`, also after the account signed in or a binding was added (the name is already theirs) and when two callers
+  race (the Secret that appears first is read again and decided). A name held by someone else, or by a
+  pre-claims Secret, is never adopted by a reservation.
+- **First sign-in.** The reservation's claim is the identity's, so the first sign-in is admitted even
+  with a binding on the name; its write replaces the Secret's annotations, so `reserved-at` is gone and
+  the claim is authn's form. Another identity is refused `name_claimed`, as before.
+- **Release** deletes the shell only if it carries **this** claimant's claim **and** was never used
+  (`reserved-at` present, no certificate or other data, no stripped marker, no strategy), with the
+  Secret's uid and resourceVersion as preconditions: a sign-in that wrote it in between wins. The
+  answer is `200 {"released": true}`; nothing there, or a claim of another account or none, is `200
+  {"released": false}` (nothing is touched or revealed); the identity's own session is `409
+  NameInUse`; a race lost is `503`. A person's session Secret is never
+  deleted by it.
+- **What else touches the shell.** It has no strategy and no credential, so: the identity backfill counts
+  it (`reserved`) and stamps nothing; the credential strip never scans it (no strategy, so no stripped
+  marker); the step-up sweep reads step-up and delegated names only; certificate renewal reads authn's own
+  Secret only; a person's login times are a ConfigMap the first sign-in writes. `/usernames/check` answers
+  `name_claimed` (`claimedBy: you` for the claimant, however the claim is spaced); `/delegate` of that
+  person's token and an exchange rest on a credential, so a reservation is `SubjectNotSignedIn` until the
+  person signs in.
+
+Every decision about an authenticated caller is one audit record (`authn.username.reserve`, verb `create`;
+`authn.username.release`, verb `delete`; actor the caller's mapping, target the name's Secret with its uid
+and resourceVersion when one was written or deleted). No log line names the caller, the name or the claimant.
 
 ### Platform names and groups
 The `krateo:` prefix is the platform's. A username starting with it is reserved

@@ -285,7 +285,7 @@ func (g *nameGuard) decideHeld(held []*corev1.Secret, strategy storage.Strategy,
 	claimed := false
 	for _, sec := range held {
 		if have := sec.GetAnnotations()[storage.ClaimAnnotation]; have != "" {
-			if have != claim {
+			if !storage.SameClaim(have, claim) {
 				return "", refuse(RefusalClaimed, "is claimed by another identity")
 			}
 			claimed = true

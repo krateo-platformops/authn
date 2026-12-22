@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/krateo-platformops/audit"
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
@@ -110,6 +111,11 @@ type Options struct {
 	// Audit records every decision about a caller the TokenReview verified
 	// (AUDIT-4, authn.username.check). Nil records nothing.
 	Audit *auditlog.Recorder
+	// Store creates and deletes reservations (POST /usernames/reserve and
+	// /usernames/release); nil uses the cluster's.
+	Store kubeconfig.ReservationStore
+	// Now is the clock a reservation is stamped with; nil is time.Now.
+	Now func() time.Time
 }
 
 // Route returns POST /usernames/check.
@@ -134,21 +140,10 @@ func (r *route) Handler() http.HandlerFunc {
 			encode.Failure(wri, status.FromError(err))
 		}
 
-		token, ok := serviceaccount.BearerToken(req)
+		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.Audience, func(v serviceaccount.Verified) {
+			serviceaccount.RecordUnmapped(r.opts.Audit, req, auditlog.ActionUsernameCheck, v)
+		}, "username check")
 		if !ok {
-			wri.Header().Set("WWW-Authenticate", `Bearer realm="krateo"`)
-			err := errors.New("the caller's ServiceAccount token must be sent as Authorization: Bearer")
-			encode.Failure(wri, status.New(http.StatusUnauthorized, err).
-				WithCause(serviceaccount.CauseMissingBearer, err.Error()))
-			return
-		}
-
-		caller, verified, err := serviceaccount.Authenticate(req.Context(), r.rc, r.opts.Audience, token)
-		if err != nil {
-			// A caller the TokenReview verified is recorded however it was
-			// refused or failed at its mapping (authn#132).
-			serviceaccount.RecordUnmapped(r.opts.Audit, req, auditlog.ActionUsernameCheck, verified)
-			fail(err, "username check caller not authenticated")
 			return
 		}
 		principal := serviceaccount.Principal(caller)

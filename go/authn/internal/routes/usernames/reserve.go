@@ -1,0 +1,250 @@
+package usernames
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/krateo-platformops/audit"
+	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
+	"github.com/krateo-platformops/authn/internal/auditlog"
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
+	"github.com/krateo-platformops/authn/internal/routes"
+	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
+	"github.com/krateo-platformops/authn/internal/status"
+	"github.com/rs/zerolog"
+	"k8s.io/client-go/rest"
+)
+
+// The paths of the reservation routes, on the internal listener.
+const (
+	ReservePath = "/usernames/reserve"
+	ReleasePath = "/usernames/release"
+)
+
+// Causes of a reserve or a release (the contract with the caller). A refusal of
+// the name is a 409 with the cause of its own, a name that can't be one a 422,
+// a caller that isn't opted in a 403.
+const (
+	CauseUsernameReserveNotAllowed status.CauseType = "UsernameReserveNotAllowed" // 403
+	CauseUsernameReserveFailed     status.CauseType = "UsernameReserveFailed"     // 503
+	CauseNameInvalid               status.CauseType = "NameInvalid"               // 422: not a name authn issues
+	CauseNameReserved              status.CauseType = "NameReserved"              // 409: a reserved name
+	CauseNameClaimed               status.CauseType = "NameClaimed"               // 409: another identity's claim
+	CauseNameHeldLegacy            status.CauseType = "NameHeldLegacy"            // 409: a pre-claims Secret
+	CauseNameProvisioned           status.CauseType = "NameProvisioned"           // 409: an administrator's identity
+	CauseNameBound                 status.CauseType = "NameBound"                 // 409: a binding already names it
+	CauseNameInUse                 status.CauseType = "NameInUse"                 // 409: release, the account has signed in
+)
+
+// ReserveResponse is the 200 answer of a reserve.
+type ReserveResponse struct {
+	Reserved bool `json:"reserved"`
+	// Changed is whether a reservation was written: false when the same
+	// account already held the name, signed in or not.
+	Changed bool `json:"changed"`
+}
+
+// ReleaseResponse is the 200 answer of a release: false when there was
+// nothing of this account's to release, which says nothing about whose the
+// name is.
+type ReleaseResponse struct {
+	Released bool `json:"released"`
+}
+
+// refusalCauses are the causes of the name guard's refusals.
+var refusalCauses = map[kubeconfig.Refusal]status.CauseType{
+	kubeconfig.RefusalReserved:    CauseNameReserved,
+	kubeconfig.RefusalClaimed:     CauseNameClaimed,
+	kubeconfig.RefusalHeldLegacy:  CauseNameHeldLegacy,
+	kubeconfig.RefusalProvisioned: CauseNameProvisioned,
+	kubeconfig.RefusalBound:       CauseNameBound,
+}
+
+// who is the claimant of a reserve or a release: all three of its fields, and
+// a strategy an identity source signs in with.
+func (c *Claimant) who() (kubeconfig.Claimant, error) {
+	if c.Strategy == "" || c.Issuer == "" || c.Subject == "" {
+		return kubeconfig.Claimant{}, errors.New(`the "claimant" must carry "strategy", "issuer" and "subject"`)
+	}
+	if !kubeconfig.Reservable(storage.Strategy(c.Strategy)) {
+		return kubeconfig.Claimant{}, errors.New(`the "claimant"'s "strategy" must be one of oidc, ldap, oauth`)
+	}
+	return kubeconfig.Claimant{Strategy: storage.Strategy(c.Strategy), Issuer: c.Issuer, Subject: c.Subject}, nil
+}
+
+// ReserveRoute returns POST /usernames/reserve.
+func ReserveRoute(rc *rest.Config, opts Options) routes.Route {
+	return &reservation{rc: rc, opts: opts, action: auditlog.ActionUsernameReserve, path: ReservePath, name: "usernames.reserve"}
+}
+
+// ReleaseRoute returns POST /usernames/release.
+func ReleaseRoute(rc *rest.Config, opts Options) routes.Route {
+	return &reservation{rc: rc, opts: opts, action: auditlog.ActionUsernameRelease, path: ReleasePath, name: "usernames.release"}
+}
+
+type reservation struct {
+	rc     *rest.Config
+	opts   Options
+	action string
+	path   string
+	name   string
+}
+
+func (r *reservation) Name() string    { return r.name }
+func (r *reservation) Pattern() string { return r.path }
+func (r *reservation) Method() string  { return http.MethodPost }
+
+func (r *reservation) release() bool { return r.action == auditlog.ActionUsernameRelease }
+
+// allowedToReserve reports whether the caller's mapping opted in to reserving.
+func allowedToReserve(m *sav1alpha1.ServiceAccount) bool {
+	return m != nil && m.Spec.UsernameReserve != nil && m.Spec.UsernameReserve.Allowed
+}
+
+func (r *reservation) Handler() http.HandlerFunc {
+	return func(wri http.ResponseWriter, req *http.Request) {
+		log := zerolog.Ctx(req.Context())
+		what := "username reservation"
+		if r.release() {
+			what = "username release"
+		}
+		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.Audience, func(v serviceaccount.Verified) {
+			if v.User == "" {
+				return
+			}
+			outcome := audit.OutcomeFailure
+			if v.Denial != auditlog.NoMappingDenial {
+				outcome = audit.OutcomeDenied
+			}
+			r.opts.Audit.ReservationUnmapped(req, r.action, v.User, outcome, v.Denial, v.LookupStatus)
+		}, what)
+		if !ok {
+			return
+		}
+		principal := serviceaccount.Principal(caller)
+		record := func(username, outcome string, res kubeconfig.Reservation, why auditlog.ReservationDenial) {
+			r.opts.Audit.UsernameReservation(req, r.action, caller, principal, username, outcome, res, why)
+		}
+		if !allowedToReserve(caller) {
+			username, _, _ := readReservation(req)
+			record(username, audit.OutcomeDenied, kubeconfig.Reservation{}, auditlog.ReservationNotAllowed)
+			failRequest(wri, req, status.Refused(CauseUsernameReserveNotAllowed,
+				errors.New("the caller's ServiceAccount mapping doesn't set spec.usernameReserve.allowed")), what+" refused")
+			return
+		}
+		username, who, err := readReservation(req)
+		if err != nil {
+			record("", audit.OutcomeDenied, kubeconfig.Reservation{}, auditlog.ReservationInvalidRequest)
+			failRequest(wri, req, err, what+" request refused")
+			return
+		}
+
+		lookup, store := r.opts.Lookup, r.opts.Store
+		if lookup == nil {
+			if lookup, err = kubeconfig.NewNameLookup(r.rc); err != nil {
+				record(username, audit.OutcomeFailure, kubeconfig.Reservation{}, "")
+				failRequest(wri, req, reserveFailed(kerr.Wrap("building the name lookup", err)), what+" failed")
+				return
+			}
+		}
+		if store == nil {
+			if store, err = kubeconfig.NewReservationStore(r.rc); err != nil {
+				record(username, audit.OutcomeFailure, kubeconfig.Reservation{}, "")
+				failRequest(wri, req, reserveFailed(kerr.Wrap("building the reservation store", err)), what+" failed")
+				return
+			}
+		}
+		now := time.Now
+		if r.opts.Now != nil {
+			now = r.opts.Now
+		}
+
+		var res kubeconfig.Reservation
+		if r.release() {
+			res, err = kubeconfig.ReleaseUsername(req.Context(), lookup, store, r.opts.Naming, username, who)
+		} else {
+			res, err = kubeconfig.ReserveUsername(req.Context(), lookup, store, r.opts.Naming, *log, username, who, now())
+		}
+		if err != nil {
+			if cause, code, refused := refusalCause(err); refused {
+				record(username, audit.OutcomeDenied, res, auditlog.ReservationDenialOf(err))
+				// No identity in the log line: the audit record carries it.
+				failRequest(wri, req, status.CauseError{Code: code, Cause: cause, Err: errors.New("the username can't be " + r.verb() + ": " + string(cause))}, what+" refused")
+				return
+			}
+			if res.StatusCode == 0 {
+				res.StatusCode = answeredCode(err)
+			}
+			record(username, audit.OutcomeFailure, res, "")
+			failRequest(wri, req, reserveFailed(kerr.Wrap("the "+what, err)), what+" failed")
+			return
+		}
+		record(username, audit.OutcomeSuccess, res, "")
+		log.Info().Bool("changed", res.Changed).Msg(what + " done")
+		wri.Header().Set("Content-Type", "application/json")
+		wri.Header().Set("Cache-Control", "no-store")
+		if r.release() {
+			_ = json.NewEncoder(wri).Encode(ReleaseResponse{Released: res.Changed})
+		} else {
+			_ = json.NewEncoder(wri).Encode(ReserveResponse{Reserved: true, Changed: res.Changed})
+		}
+	}
+}
+
+func (r *reservation) verb() string {
+	if r.release() {
+		return "released"
+	}
+	return "reserved"
+}
+
+// refusalCause is the 409 cause of a refusal of the name, whether the name
+// guard's (a Refusal) or a release's own.
+func refusalCause(err error) (status.CauseType, int, bool) {
+	if errors.Is(err, kubeconfig.ErrInUse) {
+		return CauseNameInUse, http.StatusConflict, true
+	}
+	switch kubeconfig.RefusalOf(err) {
+	case kubeconfig.RefusalNotIssued, kubeconfig.RefusalNameMissing:
+		return CauseNameInvalid, http.StatusUnprocessableEntity, true
+	}
+	if c, ok := refusalCauses[kubeconfig.RefusalOf(err)]; ok {
+		return c, http.StatusConflict, true
+	}
+	return "", 0, false
+}
+
+// reserveFailed is a reserve or a release authn could not complete (503): the
+// caller retries.
+func reserveFailed(err error) status.CauseError {
+	return status.CauseError{Code: http.StatusServiceUnavailable, Cause: CauseUsernameReserveFailed, Err: err}
+}
+
+// readReservation reads the body: a username and a claimant, both required.
+func readReservation(req *http.Request) (string, kubeconfig.Claimant, error) {
+	body, err := io.ReadAll(io.LimitReader(req.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		return "", kubeconfig.Claimant{}, status.BadRequest(CauseInvalidRequestBody, errors.New("the body must be a JSON object of at most 4 KiB"))
+	}
+	var r Request
+	if err := json.Unmarshal(body, &r); err != nil {
+		return "", kubeconfig.Claimant{}, status.BadRequest(CauseInvalidRequestBody, fmt.Errorf("the body is not JSON: %w", err))
+	}
+	if r.Username == nil {
+		return "", kubeconfig.Claimant{}, status.BadRequest(CauseMissingUsername, errors.New(`the body must carry "username"`))
+	}
+	if r.Claimant == nil {
+		return *r.Username, kubeconfig.Claimant{}, status.BadRequest(CauseInvalidRequestBody, errors.New(`the body must carry "claimant"`))
+	}
+	who, err := r.Claimant.who()
+	if err != nil {
+		return *r.Username, kubeconfig.Claimant{}, status.BadRequest(CauseInvalidRequestBody, err)
+	}
+	return *r.Username, who, nil
+}
