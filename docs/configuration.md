@@ -134,6 +134,20 @@ A basic `User`, a ServiceAccount mapping or an OAuth client may still carry a `k
 `groups.reserved` lists `kubeadm:`. The new chart keys (`groups.reserved`, `groups.requireFullPath`) default to
 no list and off, and the ConfigMap gains two keys, so upgrading rolls the pod once.
 
+### Rules the chart's schema states, and the CRD generated from it
+
+Where authn is installed as a composition, its `values.schema.json` becomes a CRD, and a CRD generated from
+a schema drops `if`/`then`: a value that breaks such a rule is accepted by the API and refused only when the
+chart renders. The schema therefore writes its conditional rules as `anyOf`, which the CRD keeps:
+
+- `edge.clientAddress.enabled: true` needs `edge.networkPolicy.from` with at least one peer, or
+  `edge.networkPolicy.managedExternally: true`;
+- `serviceAccount.create: false` needs a non-empty `serviceAccount.name`.
+
+The schema has no other `if`/`then`. The template's own `fail` checks stay as the second guard where the
+schema is skipped. An `anyOf` failure names the object (`edge`, `serviceAccount`), not the missing field, in
+helm's message; the template's message says what to set.
+
 ## Turning on the second factor (authn#255)
 
 `secondFactor.requiredGroups` (default empty, rendered as `AUTHN_SECOND_FACTOR_REQUIRED_GROUPS` only when set, so the default rolls nothing) lists the

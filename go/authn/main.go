@@ -331,6 +331,9 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("the second factor rule")
 	}
+	// One line, numbers and a switch only, never a name: an operator sees that
+	// the settings arrived (authn#267).
+	logGroupRules(log, groupNames, os.Getenv(envReservedGroups), os.Getenv(envSecondFactorGroups))
 	if groupNames.SecondFactorGroups() {
 		warnIfNoSecondFactorProof(context.Background(), cfg, log)
 	}
@@ -749,4 +752,27 @@ func enabledEndpoint(on bool, signal telemetry.Signal) string {
 		return ""
 	}
 	return telemetry.EndpointHostPort(signal)
+
+// jsonListLen is the number of entries of a JSON array of strings, 0 for ""
+// or anything that isn't one (loadGroupNames and loadSecondFactorGroups have
+// already refused such a value by the time this is called). It is the whole of
+// what the start-up line says about a list: the entries are names and stay out
+// of the log.
+func jsonListLen(raw string) int {
+	var list []string
+	if strings.TrimSpace(raw) == "" || json.Unmarshal([]byte(raw), &list) != nil {
+		return 0
+	}
+	return len(list)
+}
+
+// logGroupRules writes the start-up line about the group name rules: how many
+// groups.reserved entries, whether requireFullPath is on, how many
+// secondFactor.requiredGroups entries. Numbers and a switch, never a name.
+func logGroupRules(log zerolog.Logger, names kubeconfig.GroupNames, reserved, secondFactor string) {
+	log.Info().
+		Int("reservedGroups", jsonListLen(reserved)).
+		Bool("requireFullPath", names.RequireFullPath()).
+		Int("secondFactorRequiredGroups", jsonListLen(secondFactor)).
+		Msg("group name rules")
 }

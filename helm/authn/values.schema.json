@@ -83,27 +83,26 @@
           "type": "string"
         }
       },
-      "if": {
-        "properties": {
-          "create": {
-            "const": false
+      "description": "The ServiceAccount authn runs as, which its RBAC is bound to. With create false, name is required (authn#164): the chart never binds authn's RBAC to the namespace's default ServiceAccount.",
+      "anyOf": [
+        {
+          "properties": {
+            "create": {
+              "const": true
+            }
           }
         },
-        "required": [
-          "create"
-        ]
-      },
-      "then": {
-        "required": [
-          "name"
-        ],
-        "properties": {
-          "name": {
-            "minLength": 1
+        {
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "minLength": 1
+            }
           }
         }
-      },
-      "description": "The ServiceAccount authn runs as, which its RBAC is bound to. With create false, name is required (authn#164): the chart never binds authn's RBAC to the namespace's default ServiceAccount."
+      ]
     },
     "podAnnotations": {
       "type": "object",
@@ -284,48 +283,47 @@
           }
         }
       },
-      "if": {
-        "required": [
-          "clientAddress",
-          "networkPolicy"
-        ],
-        "properties": {
-          "clientAddress": {
-            "required": [
-              "enabled"
-            ],
-            "properties": {
-              "enabled": {
-                "const": true
+      "anyOf": [
+        {
+          "properties": {
+            "clientAddress": {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
               }
             }
-          },
-          "networkPolicy": {
-            "required": [
-              "managedExternally"
-            ],
-            "properties": {
-              "managedExternally": {
-                "const": false
+          }
+        },
+        {
+          "properties": {
+            "networkPolicy": {
+              "properties": {
+                "managedExternally": {
+                  "const": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "required": [
+            "networkPolicy"
+          ],
+          "properties": {
+            "networkPolicy": {
+              "required": [
+                "from"
+              ],
+              "properties": {
+                "from": {
+                  "minItems": 1
+                }
               }
             }
           }
         }
-      },
-      "then": {
-        "properties": {
-          "networkPolicy": {
-            "required": [
-              "from"
-            ],
-            "properties": {
-              "from": {
-                "minItems": 1
-              }
-            }
-          }
-        }
-      }
+      ]
     },
     "exactUsernames": {
       "type": "object",

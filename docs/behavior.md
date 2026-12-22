@@ -1511,6 +1511,10 @@ applies the rules of the strategy that signed the person in:
   pointless (already refused or exempt) but harmless.
 - **Full paths without a path.** LDAP groups carry none: set `spec.groupPrefix` (`/ldap/`) on the
   LDAPConfig before turning `requireFullPath` on, or its sign-ins are all refused.
+- **One line at start says the settings arrived.** authn writes `group name rules` with the number of
+  `groups.reserved` entries (`reservedGroups`), whether `requireFullPath` is on, and the number of
+  `secondFactor.requiredGroups` entries (`secondFactorRequiredGroups`): numbers and a switch, never a
+  name. All zero and off is the default; if you set a list and read 0, the setting did not reach the pod.
 
 ### The human marker
 `krateo:principal:human` (`userinfo.HumanGroup`) tells admission policies that a credential
