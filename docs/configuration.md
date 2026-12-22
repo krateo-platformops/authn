@@ -122,13 +122,15 @@ out-of-cluster runs, …) — flags win over env ([architecture](./architecture.
 
 ## Upgrade note: `kubeadm:` groups from an identity source (authn#258)
 
-Groups under `kubeadm:` (`kubeadm:cluster-admins`, `kubeadm:nodes`) belong to Kubernetes' own tooling. From this
-version an identity source (ldap, oauth, oidc, and a RESTAction's groups) that sends one is refused,
+Groups under `kubeadm:` (`kubeadm:cluster-admins`, `kubeadm:nodes`) belong to Kubernetes' own tooling, and the exact
+group name `authn` is the group of authn's own identity, which the chart binds to authn's rights
+(`clusterrolebinding.yaml`). From this version an identity source (ldap, oauth, oidc, and a RESTAction's groups) that sends one is refused,
 `403 GroupNameNotAllowed`, as it is for `system:` and `krateo:`. **An installation that maps people to a
 `kubeadm:` group on purpose stops signing them in**: before upgrading, look for those names in the directory
 or the IdP's claims and in the bindings (the one-liner in [rbac](./rbac.md#finding-the-names-to-reserve) lists
-every group a binding names), and move the people to a group of your own, bound to the same role. A basic
-`User`, a ServiceAccount mapping or an OAuth client may still carry a `kubeadm:` group unless
+every group a binding names), and move the people to a group of your own, bound to the same role. The same holds
+for a directory or IdP group that is literally named `authn`: it never was meant to carry authn's rights; rename it.
+A basic `User`, a ServiceAccount mapping or an OAuth client may still carry a `kubeadm:` group unless
 `groups.reserved` lists `kubeadm:`. The new chart keys (`groups.reserved`, `groups.requireFullPath`) default to
 no list and off, and the ConfigMap gains two keys, so upgrading rolls the pod once.
 

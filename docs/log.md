@@ -21,7 +21,8 @@ an identity source that sends a name the cluster binds for itself would give its
 coincidence. `groups.reserved` (a list; an entry ending in `:` is a prefix, any other an exact name; empty by
 default, the names come from whoever runs the cluster) refuses an identity carrying one, in every sign-in method,
 on step-up and on `/delegate`, `403 GroupNameNotAllowed`, with a `denied` record (reason `platform_group` until audit
-has `reserved_group`). `kubeadm:` is now reserved built in for identity sources, beside `system:` and `krateo:`; this
+has `reserved_group`). `kubeadm:` and the exact name `authn` (the group of authn's own identity, bound by the chart) are now reserved built in
+for identity sources, beside `system:` and `krateo:`; this
 breaks an installation that maps people to one on purpose (upgrade note in
 [configuration](./configuration.md#upgrade-note-kubeadm-groups-from-an-identity-source-authn258)).
 `groups.requireFullPath` (off by default) makes every group an identity source sends start with `/`, and an

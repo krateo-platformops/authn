@@ -1237,7 +1237,7 @@ every issuance and by the `/delegate` exchange before anything is minted):
 | Rule | Applies to | Refused |
 |---|---|---|
 | `groups.reserved`: an exact name, or a prefix ending in `:` | every sign-in method and `/delegate` | `403 GroupNameNotAllowed` |
-| `kubeadm:` groups, built in | identity sources (ldap, oauth, oidc); a basic User, a ServiceAccount mapping or an OAuth client may still carry one unless `groups.reserved` lists it | `403 GroupNameNotAllowed` |
+| `kubeadm:` groups and the exact name `authn`, built in | identity sources (ldap, oauth, oidc); a basic User, a ServiceAccount mapping or an OAuth client may still carry one unless `groups.reserved` lists it. `authn` is the group of authn's own identity, which the chart binds to authn's rights: an LDAP group of that name would give its members them | `403 GroupNameNotAllowed` |
 | `groups.requireFullPath`: a group must start with `/` | identity sources, after a RESTAction has added its groups | `403 GroupNameNotAllowed` |
 
 Which method can carry what, when nothing is listed and the switch is off (default); `/delegate`
@@ -1246,8 +1246,13 @@ applies the rules of the strategy that signed the person in:
 | Method | `system:` | other `krateo:` | `kubeadm:` | any other name |
 |---|---|---|---|---|
 | basic, ServiceAccount mapping, OAuth client | refused | allowed | allowed | allowed |
-| ldap, oauth, oidc (and a RESTAction's groups) | refused | refused (`PlatformGroupNotAllowed`) | refused | allowed |
+| ldap, oauth, oidc (and a RESTAction's groups) | refused | refused (`PlatformGroupNotAllowed`) | refused (also the name `authn`) | allowed |
 
+- **Example.** With `groups.reserved: ["viewers", "ops:"]`: `viewers` and `/viewers` are refused
+  (exact name); `ops:` , `ops:team` and `/ops:team` are refused (prefix); `Viewers`, `xviewers`,
+  `/team/viewers`, `/team/ops:x` and `operations` pass. The built-in names behave the same without
+  a list: `kubeadm:cluster-admins`, `/kubeadm:x` and `authn` are refused from an identity source,
+  while `authn-ops` and `/team/authn` pass.
 - **Comparison.** One leading `/` is trimmed from the group first (`/ops:x` is `ops:x`), as for
   `system:` and `krateo:`; the comparison is exact and **case-sensitive** (`Viewers` is not
   `viewers`), and a name that merely contains an entry (`xviewers`, `/team/ops:x`) passes. A

@@ -147,7 +147,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 
 	accessToken, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
 		Username:   o.SelfUsername,
-		Groups:     []string{"authn"},
+		Groups:     []string{kubeconfig.SelfGroup},
 		KeyID:      o.KeyID,
 		PrivateKey: o.PrivateKey,
 		Duration:   time.Hour * 8760, // 1 year,

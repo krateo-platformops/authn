@@ -142,6 +142,27 @@ func TestKubeadmIsBuiltInForIdentitySources(t *testing.T) {
 	})
 }
 
+// authn's own group is built in for identity sources, with or without a slash;
+// an administrator-provisioned identity keeps it, and a look-alike passes.
+func TestSelfGroupIsBuiltInForIdentitySources(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	for _, group := range []string{kubeconfig.SelfGroup, "/" + kubeconfig.SelfGroup} {
+		for _, strategy := range everyStrategy {
+			gen := realgen.NewWith(t, names(t, false))
+			_, err := gen.Generate(strategy, person("alice", "devs", group))
+			if strategy == storage.StrategyBasic || strategy == storage.StrategyServiceAccount {
+				require.NoError(t, err, string(strategy)+group)
+				continue
+			}
+			requireGroupName(t, err)
+			assert.Zero(t, gen.CSRs())
+			assert.Empty(t, gen.Stored())
+		}
+	}
+	_, err := realgen.NewWith(t, names(t, false)).Generate(storage.StrategyOIDC, person("alice", "Authn", "authn-ops", "/team/authn"))
+	require.NoError(t, err)
+}
+
 // With requireFullPath, a group an identity source sends needs its leading
 // slash; authn's own markers and administrator-provisioned identities don't.
 func TestRequireFullPath(t *testing.T) {

@@ -422,8 +422,8 @@ delegation:
 # Group names an identity may carry. A group name goes into the client certificate and the token as it
 # is, and a cluster grants whatever its RoleBindings and ClusterRoleBindings name: a person must never
 # receive a name the cluster binds for itself by coincidence. authn already refuses system: groups on
-# every path, and krateo: groups from an identity source (LDAP, OAuth, OIDC); and `kubeadm:` groups
-# from an identity source (an administrator-provisioned identity, a basic User or a ServiceAccount
+# every path, and krateo: groups from an identity source (LDAP, OAuth, OIDC); and `kubeadm:` groups and
+# the exact name `authn` (the group of authn's own identity, which this chart binds) from an identity source (an administrator-provisioned identity, a basic User or a ServiceAccount
 # mapping, may still carry one unless it is listed here).
 #   reserved:        names no identity may carry, on every sign-in method (basic, ldap, oauth, oidc,
 #                    ServiceAccount mappings, OAuth clients, step-up) and on POST /delegate (authn's own

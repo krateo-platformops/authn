@@ -17,6 +17,13 @@ import (
 // serviceaccount) may, unless GroupNames.Reserved lists it.
 const kubeadmGroupPrefix = "kubeadm:"
 
+// SelfGroup is the group of authn's own identity (its renewed certificate, the
+// ClusterRoleBinding the chart creates for it). Whoever holds it has authn's
+// rights on the cluster, so an identity source may never assert it: an LDAP
+// group of that name would give its members those rights. The chart binds the
+// same name (TestChartBindsAuthnsOwnGroup pins it).
+const SelfGroup = "authn"
+
 // GroupNames is the operator's rule about which group names an identity may
 // carry (the chart's groups.reserved and groups.requireFullPath). A group name
 // goes into the certificate and the token as it is, and the cluster grants
@@ -93,7 +100,8 @@ func refuseGroupName(why string) error {
 // need the operator's list (the built-in ones are checkSystemGroups and
 // checkPlatformGroups):
 //   - a group in the list, from any sign-in method;
-//   - a `kubeadm:` group, from an identity source;
+//   - a `kubeadm:` group or authn's own group (SelfGroup), from an identity
+//     source;
 //   - with requireFullPath, a group from an identity source without a leading
 //     "/".
 //
@@ -112,6 +120,9 @@ func (n GroupNames) check(strategy storage.Strategy, user userinfo.Info) error {
 		}
 		if !external {
 			continue
+		}
+		if name == SelfGroup {
+			return refuseGroupName("a group is authn's own, which an identity source can't assert")
 		}
 		if strings.HasPrefix(name, kubeadmGroupPrefix) {
 			return refuseGroupName("a group carries the " + kubeadmGroupPrefix + " prefix, which an identity source can't assert: it is Kubernetes' own")

@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,4 +82,25 @@ func TestChartGroupsRefuseTheEnvKeys(t *testing.T) {
 		require.Error(t, err, k)
 		assert.Contains(t, out, "a ConfigMap can't hold the key twice")
 	}
+}
+
+// The group the chart binds to authn's own rights is the one an identity source
+// may never assert (kubeconfig.SelfGroup).
+func TestChartBindsAuthnsOwnGroup(t *testing.T) {
+	out, err := renderChart(t)
+	require.NoError(t, err, out)
+	var bound []string
+	for _, d := range docs(t, out) {
+		if k, _, _ := meta(d); k != "ClusterRoleBinding" {
+			continue
+		}
+		subjects, _ := d["subjects"].([]any)
+		for _, s := range subjects {
+			m, _ := s.(map[string]any)
+			if m["kind"] == "Group" {
+				bound = append(bound, m["name"].(string))
+			}
+		}
+	}
+	assert.Equal(t, []string{kubeconfig.SelfGroup}, bound)
 }

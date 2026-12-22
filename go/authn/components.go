@@ -87,7 +87,7 @@ func newComponents(c componentConfig) components {
 			CAData:     string(c.RestConfig.CAData),
 			ServerURL:  c.KubernetesURL,
 			Username:   c.SelfUsername,
-			Groups:     []string{"authn"},
+			Groups:     []string{kubeconfig.SelfGroup},
 			Duration:   c.ServiceCertDuration,
 			Threshold:  c.RenewalThreshold,
 			Log:        c.Log,
