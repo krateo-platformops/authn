@@ -1,7 +1,7 @@
 # The Keycloak e2e (go/authn/hack/e2e/keycloak) on kind: authn built from the pull request, a real
 # Keycloak, and the step-up, name-guard and full-path-groups scripts. The slow step-up scenarios that wait
 # for real expiries (d, e, f, g: about 20 minutes together) are skipped; run the script by hand for them. The job `leaver` measures how
-# long access lasts after a person is disabled (leaver.sh, about 25 minutes).
+# long access lasts after a person is disabled (leaver.sh, about 16 minutes).
 #
 # It runs only when the scripts or this workflow change, or by hand, so it is not a required check.
 name: keycloak-e2e
@@ -36,7 +36,7 @@ jobs:
 
   # How long access lasts after a person is disabled in Keycloak (authn#250): authn at a 10-minute lifetime, a real Keycloak, the
   # leaver's token and kubeconfig polled until they are refused, and a kubectl exec and a kubectl logs -f watched past the certificate's
-  # end. About 10 minutes of waiting plus about 3 minutes of watching after it, plus setup. A job of its own, so keycloak (kind) is no slower.
+  # end. About 10 minutes of waiting plus about 2.5 minutes of watching after it, plus about 3.5 minutes of setup (16 minutes in all). A job of its own, so keycloak (kind) is no slower.
   # The results are in the log and in the run's summary. kind is pinned by version and checksum, as in release-pullrequest.yaml.
   leaver:
     name: leaver access (kind)

@@ -219,7 +219,7 @@ notAfter from the certificate: signers backdate notBefore (GKE's by 2m), so it i
 
 ## The leaver access e2e
 
-`leaver.sh` runs in CI (the job `leaver access (kind)` of `keycloak-e2e.yaml`, about 25 minutes), not on a developer's machine. It creates its own
+`leaver.sh` runs in CI (the job `leaver access (kind)` of `keycloak-e2e.yaml`, about 16 minutes), not on a developer's machine. It creates its own
 kind cluster (`leaver-e2e*`, deleted at the end) with `AUTHN_KUBECONFIG_CRT_EXPIRES_IN=10m` (the shortest the CSR API issues) and one
 `audienceExchange` audience, whose `POST /exchange` is the probe for the token. It never touches the default kubectl context.
 

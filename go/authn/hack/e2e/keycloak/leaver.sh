@@ -24,7 +24,7 @@
 #
 # It ends with a table of the measured times, also written to $GITHUB_STEP_SUMMARY when set.
 #
-# It runs in CI (the job `leaver` of .github/workflows/keycloak-e2e.yaml, about 25 minutes), not on a developer's machine: it creates its
+# It runs in CI (the job `leaver` of .github/workflows/keycloak-e2e.yaml, about 16 minutes), not on a developer's machine: it creates its
 # own kind cluster (leaver-e2e*, deleted at the end) and never touches the default kubectl context. Needs a GNU userland (date, grep).
 #
 #   go/authn/hack/e2e/keycloak/leaver.sh
@@ -282,7 +282,8 @@ while :; do
     fresh=0; [[ -n "$last" ]] && (( last >= t - 4 )) && fresh=1
     [[ $alive == dead && $(eval echo "\$DEAD_$s") == 0 ]] && printf -v "DEAD_$s" '%s' "$t"
     (( t < NA - 3 )) && { (( fresh )) && [[ $alive == alive ]] && printf -v "PRE_$s" %s ok || printf -v "PRE_$s" %s "$alive,fresh=$fresh"; }
-    line+="  $s=$alive(last data ${last:+$(( t - last ))s ago}${last:-none})"
+    ago=none; [[ -n "$last" ]] && ago="$(( t - last ))s ago"
+    line+="  $s=$alive(last data $ago)"
   done
   echo "$line"
   (( t > END + OBSERVE )) && break
@@ -317,7 +318,7 @@ step "7. the open streams, $(rel "$T_LAST" "$NA") after the certificate's end, a
 declare -A VERDICT
 for s in exec logs; do
   pid=EXEC_PID; [[ $s == logs ]] && pid=LOGS_PID
-  pre=$(eval echo "\$PRE_$s"); dead=$(eval echo "\$DEAD_$s"); last=$(lastts "$W/$s.out"); first=$(grep -E '^[0-9]{10}$' "$W/$s.out" | head -1)
+  pre=$(eval echo "\$PRE_$s"); dead=$(eval echo "\$DEAD_$s"); last=$(lastts "$W/$s.out"); first=$(grep -m1 -E '^[0-9]{10}$' "$W/$s.out")
   if [[ "$pre" != ok ]]; then fail "7: $s: the measurement is impossible: before the certificate's end the stream was '${pre:-never sampled}'"; VERDICT[$s]="not measurable"; continue; fi
   if (( dead == 0 )) && kill -0 "${!pid}" 2>/dev/null && (( last >= T_LAST - 4 )); then
     echo "MEASURED $s: still receiving $(( last - NA )) s after the certificate's end (new timestamps up to $(utc "$last"); watched until $(utc "$T_LAST"), $(( T_LAST - NA )) s after the end; opened at $(utc "$first"))"
