@@ -1044,8 +1044,60 @@ its short form), which authn records only when a trusted edge proxy established 
   `/usernames/check`, and the unmapped-caller refusal) take it from the one place `auditlog.request` copies the
   request's facts.
 
+- **Refused sign-ins (authn#254).** A sign-in authn refuses leaves a `denied` record, also when nobody is identified
+  yet, so repeated wrong passwords are visible. The record names no object, only the endpoint's path (like
+  `token.exchange`), and carries `source_ips` and, on the edge listener, `client_address`, from the same one place
+  as every other record.
+
+  | Path | `krateo.action` | `denial_reason` | Names |
+  |---|---|---|---|
+  | basic: no such `User` (or a name no `User` can have) | `authn.login.basic` | `unknown_account` | nothing |
+  | basic: wrong password | `authn.login.basic` | `bad_credentials` | `affected_user.name` and `.uid`: the `User` as stored |
+  | basic: the right password of a disabled `User` | `authn.login.basic` | `account_disabled` | the caller (`user.name`, `human`), `authentication.methods` `[password]` |
+  | LDAP: no entry | `authn.login.ldap` | `unknown_account` | nothing |
+  | LDAP: more than one entry | `authn.login.ldap` | `ambiguous_account` | nothing |
+  | LDAP: the user's bind is refused | `authn.login.ldap` | `bad_credentials` | `affected_user.name`: the username this entry's sign-in would give (never the DN, no uid) |
+  | OIDC, OAuth, OIDC step-up: the provider refuses the code or the PKCE verifier | `authn.login.oidc`, `authn.login.oauth`, `authn.stepup.oidc` | `code_rejected` | nothing |
+  | OIDC, OIDC step-up: the ID token is invalid, expired, or of another issuer or audience | `authn.login.oidc`, `authn.stepup.oidc` | `id_token_rejected` | nothing |
+  | `/exchange`, `/pam/exchange`: the token does not verify, or has expired | `token.exchange`, `grant.exchange` | `subject_token_invalid`, `subject_token_expired` | nothing |
+  | an admission policy refuses the write of the credential Secret, and declared a code | the login's or step-up's action | `policy_refused` | the caller, and `krateo.audit.policy_code` |
+
+  Where the caller is unknown the record has no `user.name` and no actor class; on the two exchanges the audit
+  schema (v0.26.0-rc.1) lists those reasons as a known caller, so the record carries the gap markers for both.
+  What was typed is never written: not the username, not a hash or a length of it, not the password, the code, the
+  verifier or the token; the query of a basic login is not kept at all. The answer is the same as before, byte for
+  byte, whether or not a record is written and whether the account exists: the record is written after the answer,
+  on a context that survives the caller's disconnect. An admission policy's refusal is a refusal only when the
+  policy declared a valid code (`[krateo:<code>]` in its message); the policy's text never reaches the record, and
+  without a declared code the record stays a `failure` with the apiserver's status, since a missing permission of
+  authn's own looks the same. The delegated credential's action (`authn.delegate.credential`) is not one the audit
+  schema lets carry `policy_refused`, so a policy's refusal there stays a `failure`.
+
+  **Not recorded here:** a malformed request (`400`: no name, code, verifier or header; a missing bearer), a `404`
+  for an unknown config, authn's or a provider's own failures (`5xx`), and a ServiceAccount token that fails its
+  TokenReview.
+
+  **The flood limit.** One process counts the refusals of a caller nobody identified in groups of action, reason and
+  account: all unknown callers of one action and reason share one group, a wrong password adds the account.
+  The first **5** of a group in a window of **one minute** (it starts at the group's first attempt) are written one by
+  one; the rest are counted, and when the window ends one **summary** record is written: `krateo.audit.repeated.count`
+  (the attempts without a record of their own), `.first_time_unix_nano`, `.last_time_unix_nano`, with the action, the
+  reason and the account, and none of a request's facts (no address, agent, path or session). A group is dropped when
+  its window ends, so memory holds one group per account attacked in the last minute; at **4096** groups an attempt
+  against a further account joins the group of its action and reason with no account (its record and its summary name
+  none), so nothing is lost and memory stays bounded. Pending summaries are written on a graceful shutdown, before the
+  audit pipeline is flushed; a crash loses the count not yet written. The count is per process: a reader adds the
+  summaries of every replica to the single records. **A summary makes a flood visible, it doesn't stop one.** A
+  successful sign-in always has its own record and never enters the limit; neither does `account_disabled` or
+  `policy_refused`, whose caller is known.
+
+  **Equal work for known and unknown users (LDAP).** A known user costs a second bind with the typed password; an
+  unknown user now makes one too, as an entry that cannot exist under `baseDN` (a random RDN, never derived from the
+  request), and ignores the result, so both paths make the same LDAP operations in the same order. An empty password
+  is refused by the library before any network call, alike in both cases.
+
 - **Login, step-up.** A record is written right after the credential is issued, whatever
-  the outcome:
+  the outcome (a policy's refusal with a declared code is `policy_refused`, above):
   - `success`, with the apiserver's status for the request that stored the Secret (201 or
     200) and the stored uid;
   - `denied` when authn refused the verified identity: no username, the name guard, a
@@ -1065,7 +1117,7 @@ its short form), which authn records only when a trusted edge proxy established 
     a request was sent, name the Secret actually written to. `krateo.audit.denial_reason` says why, from a
     closed set: `name_missing`, `name_reserved`, `name_not_issued` (exact names only, with
     no Secret named), `name_claimed`, `name_held_legacy`,
-    `name_provisioned`, `name_bound`, `system_group`, `platform_group`,
+    `name_provisioned`, `name_bound`, `system_group`, `platform_group`, `reserved_group`,
     `group_not_allowed`, `stepup_not_enabled`, `insufficient_assurance`,
     `stale_authentication`. The HTTP answer stays opaque;
   - `failure` when the issuance failed after verification, a misconfigured
@@ -1307,7 +1359,7 @@ applies the rules of the strategy that signed the person in:
   never by the list.
 - **The answer** is `403 GroupNameNotAllowed`: it names no group and neither do the ordinary logs
   (the group is the person's data); the audit record's `user.roles` already lists them. The audit
-  record is `denied`, denial reason `platform_group` until audit has `reserved_group`.
+  record is `denied`, denial reason `reserved_group`.
   `ReservedGroupNotAllowed` keeps its narrower meaning (a delegation policy's prefix, or the
   built-in `krateo:pam:`): this cause is the installation's own rule about the cluster's names,
   and an administrator reading it looks at `groups`, not at `delegation`.

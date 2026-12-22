@@ -287,6 +287,16 @@ counts the dropped records, but it is exported to the same endpoint, so on that 
 count is lost too. Check that the agent DaemonSet is ready on every node that runs authn
 (on a test installation and a demo installation, `otel-collector-daemonset` is ready on all nodes as of 2026-11-11).
 
+## A refusal's record can't tell you who typed the name
+A `bad_credentials` record names the account **as stored** (the `User` object, the LDAP entry's username), never the
+name the caller typed, and an `unknown_account` record names nothing: people type passwords into the name field, so
+authn writes neither the name nor a hash or a length of it. A person who mistyped their own name leaves an
+`unknown_account` that no search by username will find; look for it by time and `source_ips`. Past five attempts of
+a group in a minute the records stop and one summary follows (`krateo.audit.repeated.*`): count the summaries too,
+and add the replicas'. The summary stands for attempts that made no record of their own, it carries no address, and
+it does not stop a flood. A malformed request, an unknown config and authn's or a provider's failure are no refused
+sign-in and leave none of these records.
+
 ## A record without `client_address` does not say who the client was
 `krateo.request.client_address` is written only when the request arrived on the edge port, with
 `edge.clientAddress.enabled`, and carried exactly one bare IP address in the configured header. Everything else
