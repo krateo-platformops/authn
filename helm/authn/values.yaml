@@ -470,9 +470,10 @@ groups:
 # basic, LDAP, OAuth and on an OIDCConfig without spec.secondFactor. A ServiceAccount mapping is a
 # machine identity and is not checked. POST /delegate with an identity provider's access token is
 # checked too; authn's own session token is not (the check happened when it was issued).
-# Order on an installation (docs/configuration.md): authn with the field, the provider's flow and
-# the OIDCConfigs' spec.secondFactor, a portal that knows SecondFactorRequired, a real
-# administrator's sign-in whose audit record shows the method, then this list. Sessions begun
+# Order on an installation (docs/configuration.md): authn with the field; the provider sends the values
+# (checked with a real step-up); a portal that knows SecondFactorRequired at sign-in and at step-up; the
+# OIDCConfigs' spec.secondFactor, from which on EVERY step-up through them needs a proving value; a real
+# administrator's sign-in whose audit record shows the method; then this list. Sessions begun
 # before it is set live to their end (docs/certificate-renewal.md): it is fully effective one
 # credential lifetime later. Set this value, never env.AUTHN_SECOND_FACTOR_REQUIRED_GROUPS: the
 # chart refuses it. Unset, the chart renders nothing, so upgrading does not roll the pod.
