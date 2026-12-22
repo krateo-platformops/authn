@@ -144,6 +144,30 @@ background loop to cover.
   deprovisioned upstream. authn cannot check that, because it learns who someone is at
   login and holds no session state.
 
+## After a person is disabled in the identity provider
+
+Disabling someone in the identity provider, and ending their sessions there, stops their **next sign-in** at once: Keycloak
+refuses it on its own page, with the old cookies and with a new browser, and authn issues nothing. What they already hold
+**keeps working until it ends**: the kubeconfig's certificate and the JWT, which end together at the certificate's `NotAfter`
+(the JWT is clamped to it, above). `AUTHN_KUBECONFIG_CRT_EXPIRES_IN` decides that time, counted from the person's last
+sign-in, not from the moment they were disabled; the shortest the Kubernetes CSR API issues is 10 minutes. authn does not
+check the identity provider again in between: it learns who someone is at login and keeps no session to revoke
+(see the section above).
+
+Measured by [`leaver.sh`](../go/authn/hack/e2e/keycloak/README.md#the-leaver-access-e2e) on kind with the setting at `10m`
+(authn#250, run on the pull request; Keycloak 26.4): a person who signed in 10 seconds before they were disabled
+- was still answered after the disable: the token `403 stepup_missing` (a valid session token), the kubeconfig `200`;
+- was refused when the lifetime ended, not before and not later than the poll that followed: the kubeconfig `401 Unauthorized`
+  from the apiserver at the certificate's `NotAfter` (591 s after the disable), the token `401 token_invalid` within the next 10 s
+  (601 s after the disable; the last accepted poll was at the token's `exp`);
+- kept a `kubectl exec` and a `kubectl logs -f` opened before the end **receiving new data**: both were still receiving 160 s
+  after the certificate's end, when the watch stopped. A new `kubectl exec` with the same kubeconfig was refused (`Unauthorized`).
+
+So the bound on a new request is the lifetime setting, and a connection that was already open is not cut at that time: the
+measurement shows it still receiving at least 150 s past it, and does not show when it ends. A promise about a leaver's
+access therefore holds for new requests, and not for connections opened before the end. It is one measurement on kind, with
+the apiserver of its default configuration; measure again on a distribution where the answer matters.
+
 ## Verifying it
 
 Certificate handling differs per distribution, so it has to be measured, not reasoned

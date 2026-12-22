@@ -1,6 +1,7 @@
 # The Keycloak e2e (go/authn/hack/e2e/keycloak) on kind: authn built from the pull request, a real
 # Keycloak, and the step-up, name-guard and full-path-groups scripts. The slow step-up scenarios that wait
-# for real expiries (d, e, f, g: about 20 minutes together) are skipped; run the script by hand for them.
+# for real expiries (d, e, f, g: about 20 minutes together) are skipped; run the script by hand for them. The job `leaver` measures how
+# long access lasts after a person is disabled (leaver.sh, about 16 minutes).
 #
 # It runs only when the scripts or this workflow change, or by hand, so it is not a required check.
 name: keycloak-e2e
@@ -32,3 +33,31 @@ jobs:
         env:
           SKIP: 'd e f g'
         run: go/authn/hack/e2e/keycloak/kind.sh
+
+  # How long access lasts after a person is disabled in Keycloak (authn#250): authn at a 10-minute lifetime, a real Keycloak, the
+  # leaver's token and kubeconfig polled until they are refused, and a kubectl exec and a kubectl logs -f watched past the certificate's
+  # end. About 10 minutes of waiting plus about 2.5 minutes of watching after it, plus about 3.5 minutes of setup (16 minutes in all). A job of its own, so keycloak (kind) is no slower.
+  # The results are in the log and in the run's summary. kind is pinned by version and checksum, as in release-pullrequest.yaml.
+  leaver:
+    name: leaver access (kind)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install kind
+        env:
+          KIND_VERSION: v0.33.0
+          KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          kind version
+
+      - name: leaver.sh
+        run: go/authn/hack/e2e/keycloak/leaver.sh
