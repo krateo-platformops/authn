@@ -100,6 +100,19 @@ spec:
                 - icon
                 - textColor
                 type: object
+              groupPrefix:
+                description: |-
+                  GroupPrefix is put in front of every group name the group search
+                  returns, before any check and before the name reaches the certificate,
+                  the token and the audit record: "/ldap/" turns the group "ops" into
+                  "/ldap/ops". A cluster binds the prefixed name, which no group of
+                  another source, and no name a cluster binds for itself, can equal. It
+                  must start and end with "/", and holds one or more path segments of
+                  letters, digits, ".", "_", ":" and "-". Omitted, groups keep the name
+                  the search returned.
+                maxLength: 63
+                pattern: ^/([A-Za-z0-9._:-]+/)+$
+                type: string
               groupSearch:
                 description: |-
                   GroupSearch configures how a user's groups are found after their bind

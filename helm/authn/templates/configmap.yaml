@@ -72,6 +72,14 @@ data:
   {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
   AUTHN_DELEGATION_POLICIES_FILE: /etc/authn/delegation/policies.json
   {{- end }}
+  # The group names no identity may carry, and full-path groups only: see values.yaml, groups.
+  {{- range $k := list "AUTHN_RESERVED_GROUPS" "AUTHN_REQUIRE_FULL_PATH" }}
+  {{- if hasKey ($.Values.env | default dict) $k }}
+  {{- fail (printf "env.%s is set: set groups.reserved and groups.requireFullPath instead, which render it (a ConfigMap can't hold the key twice)" $k) }}
+  {{- end }}
+  {{- end }}
+  AUTHN_RESERVED_GROUPS: {{ ((.Values.groups).reserved | default list) | toJson | quote }}
+  AUTHN_REQUIRE_FULL_PATH: {{ (.Values.groups).requireFullPath | default false | quote }}
   # The break-glass exchange of POST /pam/exchange: see values.yaml, pam.
   {{- range $k := list "AUTHN_PAM_CREDENTIALS_NAMESPACE" "AUTHN_PAM_CERT_SUBJECT_PREFIX" "AUTHN_PAM_CERT_GROUP_PREFIX" "AUTHN_PAM_STEPUP_MAX_AGE" "AUTHN_PAM_TOKEN_TTL" }}
   {{- if hasKey ($.Values.env | default dict) $k }}

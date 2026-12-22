@@ -238,7 +238,7 @@ func (r *route) verifyIdPSubject(ctx context.Context, log zerolog.Logger, actor 
 		return kubeconfig.Refused(kubeconfig.RefusalGroupNotAllowed, status.Refused(CauseGroupNotAllowed,
 			errors.New("the person is in none of the groups the OIDCConfig admits")))
 	})
-	claim, err = kubeconfig.VouchForExchange(ctx, lookup, r.opts.Naming, log, storage.StrategyOIDC, user, admit)
+	claim, err = kubeconfig.VouchForExchange(ctx, lookup, r.opts.Naming, r.opts.GroupNames, log, storage.StrategyOIDC, user, admit)
 	if err != nil {
 		if why := kubeconfig.RefusalOf(err); why != "" {
 			return jwtutil.UserInfo{}, time.Time{}, "", &person, auditlog.DelegationRefusal(why), err

@@ -216,6 +216,10 @@ see the full path. Three consequences:
   that names a group, in the same change.
 - Kubernetes RBAC compares group names exactly too: a binding to `/admins` grants the identity
   whose certificate has `O=/admins`, and a binding to `admins` does not.
+- `groups.reserved` entries and the `kubeadm:` guard match the group with the same one slash trimmed, and
+  case-sensitively: `/ops:x` is refused by `ops:`, and `Ops:x` is not (Kubernetes' group names are
+  case-sensitive too). An LDAP directory's group `ops` becomes `/ldap/ops` with `spec.groupPrefix: /ldap/`, a
+  name no binding of the bare `ops` matches.
 - The reserved-prefix guards (`krateo:pam:`, every `delegation.reservedPrefixes` entry, the
   `krateo:` platform-group guard for identity sources, and the `system:` guard) match the group with
   **one leading slash trimmed**: `/krateo:pam:x` is refused `403 ReservedGroupNotAllowed`,

@@ -7,6 +7,8 @@ package realgen
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"sync"
 	"testing"
 	"time"
@@ -15,7 +17,10 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/configtest"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/rs/zerolog"
+	certv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // Gen is the real generator and what it did.
@@ -23,11 +28,21 @@ type Gen struct {
 	kubeconfig.Generator
 	store *memStore
 	csrs  *[]string
+	orgs  [][]string // guarded by store.mu
 }
 
 // CSRs are the certificate signing requests the generator sent: one per
 // credential minted. A refused identity sends none.
 func (g *Gen) CSRs() int { return len(*g.csrs) }
+
+// CSRGroups are the groups (the subject's O) of every certificate signing
+// request the generator sent, in order.
+func (g *Gen) CSRGroups(t testing.TB) [][]string {
+	t.Helper()
+	g.store.mu.Lock()
+	defer g.store.mu.Unlock()
+	return append([][]string(nil), g.orgs...)
+}
 
 // Stored are the Secrets the generator wrote, by name.
 func (g *Gen) Stored() []string {
@@ -39,14 +54,38 @@ func (g *Gen) Stored() []string {
 // New is the generator with prefixes reserved (kubeconfig.ReservedGroupPrefixes).
 func New(t testing.TB, prefixes ...string) *Gen {
 	t.Helper()
+	return NewWith(t, kubeconfig.GroupNames{}, prefixes...)
+}
+
+// NewWith is New with the operator's rule about group names (groups.reserved,
+// groups.requireFullPath).
+func NewWith(t testing.TB, names kubeconfig.GroupNames, prefixes ...string) *Gen {
+	t.Helper()
 	signer, created := configtest.FakeSigner(t)
 	store := &memStore{}
+	g := &Gen{store: store, csrs: created}
+	signer.PrependReactor("create", "certificatesigningrequests", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		csr := a.(k8stesting.CreateAction).GetObject().(*certv1.CertificateSigningRequest)
+		block, _ := pem.Decode(csr.Spec.Request)
+		if block == nil {
+			return false, nil, nil
+		}
+		req, err := x509.ParseCertificateRequest(block.Bytes)
+		if err != nil {
+			return false, nil, nil
+		}
+		store.mu.Lock()
+		g.orgs = append(g.orgs, req.Subject.Organization)
+		store.mu.Unlock()
+		return false, nil, nil
+	})
 	gen := kubeconfig.NewGenerator(nil,
 		kubeconfig.CAData("ca"), kubeconfig.KubernetesURL("https://k8s.example"),
 		kubeconfig.Log(zerolog.Nop()), kubeconfig.Lookup(openLookup{}),
 		kubeconfig.Storage(store), kubeconfig.CSRClient(signer),
-		kubeconfig.ReservedGroupPrefixes(prefixes...), kubeconfig.CertDuration(time.Hour))
-	return &Gen{Generator: gen, store: store, csrs: created}
+		kubeconfig.ReservedGroupPrefixes(prefixes...), kubeconfig.WithGroupNames(names), kubeconfig.CertDuration(time.Hour))
+	g.Generator = gen
+	return g
 }
 
 type memStore struct {

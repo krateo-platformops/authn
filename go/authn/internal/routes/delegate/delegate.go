@@ -125,6 +125,9 @@ type Options struct {
 	// (authn#167). Without one, every exchange fails: a delegated token is
 	// never issued without its credential.
 	Generator kubeconfig.Generator
+	// GroupNames is the installation's rule about group names, which a person's
+	// exchange of an identity provider's token is checked against.
+	GroupNames kubeconfig.GroupNames
 	// Policies are the namespace-scoped delegation policies (policy.go); none
 	// (the default) leaves POST /delegate as it was. A request that names a
 	// policy is answered from them (scoped.go).

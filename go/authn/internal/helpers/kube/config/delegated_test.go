@@ -212,7 +212,7 @@ func TestAnExchangeAdmitsAnExpiredSessionCertificate(t *testing.T) {
 	assert.Equal(t, storage.StrategyOIDC, strategy)
 	assert.Equal(t, claims(storage.StrategyOIDC, "a"), claim)
 
-	got, err := VouchForExchange(t.Context(), lookup, exact, zerolog.Nop(), storage.StrategyOIDC, userAs("alice", "kc", "a"))
+	got, err := VouchForExchange(t.Context(), lookup, exact, GroupNames{}, zerolog.Nop(), storage.StrategyOIDC, userAs("alice", "kc", "a"))
 	require.NoError(t, err)
 	assert.Equal(t, claims(storage.StrategyOIDC, "a"), got)
 }

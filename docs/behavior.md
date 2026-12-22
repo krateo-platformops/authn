@@ -576,6 +576,17 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   `.Username`; default `(|(member={{.DN}})(uniqueMember={{.DN}}))`), `nameAttribute`
   (default `cn`). An invalid `filter` fails every login with `500`
   `LDAPConfigInvalid`.
+- `spec.groupPrefix` (optional; authn#258) — put in front of every group name the group
+  search returns, **before any check**, so the certificate's `O`, the token's `groups`, the
+  audit record and every refusal see the prefixed name: `/ldap/` turns `ops` into
+  `/ldap/ops`. It must start and end with `/` and hold one or more segments of letters,
+  digits, `.`, `_`, `:` and `-` (CRD pattern `^/([A-Za-z0-9._:-]+/)+$`, at most 63
+  characters); one that doesn't fails every login `500 LDAPConfigInvalid`, as an apiserver
+  that predates the pattern would let it through. A prefixed name can't equal a name the
+  cluster binds for itself (those have no `/`), nor a reserved exact name
+  (`groups.reserved`), so an LDAP directory can't hand a person one by coincidence. The
+  RoleBindings that named the bare LDAP groups must be rewritten to the prefixed ones in the
+  same change. Omitted: groups keep the name the search returned.
 - `spec.graphics` (optional).
 - `spec.listed` (optional boolean, default `true`; #186) — whether `GET /strategies`
   advertises the config. `false` leaves it out, step-up extensions included, so the
@@ -1214,6 +1225,52 @@ anything is minted, and a `denied` audit record. Those groups (`krateo:services`
 `krateo:cdc:*`) carry platform rights, and only identities an administrator
 provisions (basic Users, ServiceAccount mappings) may carry them. authn's own
 step-up group, `krateo:loa:2`, and the human marker below are authn's and don't count.
+
+### Group names the installation reserves
+A group name goes into the certificate's `O=` and the token as it is, and a cluster grants
+whatever its bindings name. Some clusters bind names of their own (`kubeadm:cluster-admins`, a
+distribution's or provider's groups), so an identity source that sends one, or that someone who
+manages groups there names by chance, would give its people those rights. Three rules, decided
+in one place (`GroupNames.check`, beside `checkSystemGroups` and `checkPlatformGroups`, run by
+every issuance and by the `/delegate` exchange before anything is minted):
+
+| Rule | Applies to | Refused |
+|---|---|---|
+| `groups.reserved`: an exact name, or a prefix ending in `:` | every sign-in method and `/delegate` | `403 GroupNameNotAllowed` |
+| `kubeadm:` groups, built in | identity sources (ldap, oauth, oidc); a basic User, a ServiceAccount mapping or an OAuth client may still carry one unless `groups.reserved` lists it | `403 GroupNameNotAllowed` |
+| `groups.requireFullPath`: a group must start with `/` | identity sources, after a RESTAction has added its groups | `403 GroupNameNotAllowed` |
+
+Which method can carry what, when nothing is listed and the switch is off (default); `/delegate`
+applies the rules of the strategy that signed the person in:
+
+| Method | `system:` | other `krateo:` | `kubeadm:` | any other name |
+|---|---|---|---|---|
+| basic, ServiceAccount mapping, OAuth client | refused | allowed | allowed | allowed |
+| ldap, oauth, oidc (and a RESTAction's groups) | refused | refused (`PlatformGroupNotAllowed`) | refused | allowed |
+
+- **Comparison.** One leading `/` is trimmed from the group first (`/ops:x` is `ops:x`), as for
+  `system:` and `krateo:`; the comparison is exact and **case-sensitive** (`Viewers` is not
+  `viewers`), and a name that merely contains an entry (`xviewers`, `/team/ops:x`) passes. A
+  nested path such as `/team/viewers` is a name no binding for `viewers` matches, and passes.
+- **Markers are exempt.** `krateo:loa:2` and `krateo:principal:human` (`userinfo.IsReserved`) are
+  authn's own, added after the identity source spoke: no entry and no switch counts them.
+- **`/delegate`.** An exchange of authn's own token is checked when the delegated credential is
+  issued (`GenerateDelegated`), an identity provider's token before any credential is asked for
+  (`VouchForExchange`), both with the rule of the sign-in strategy that recorded the person. A
+  namespace-scoped delegation's own group (`delegation.policies`) is vetted by its prefix and
+  never by the list.
+- **The answer** is `403 GroupNameNotAllowed`: it names no group and neither do the ordinary logs
+  (the group is the person's data); the audit record's `user.roles` already lists them. The audit
+  record is `denied`, denial reason `platform_group` until audit has `reserved_group`.
+  `ReservedGroupNotAllowed` keeps its narrower meaning (a delegation policy's prefix, or the
+  built-in `krateo:pam:`): this cause is the installation's own rule about the cluster's names,
+  and an administrator reading it looks at `groups`, not at `delegation`.
+- **Start.** `AUTHN_RESERVED_GROUPS` must be a JSON array of strings; an invalid entry (empty,
+  whitespace at an end, a control character, only `:` or `/`) stops authn, naming its position.
+  Entries under `system:`, `krateo:loa:`, `krateo:pam:` and `krateo:principal:human` are
+  pointless (already refused or exempt) but harmless.
+- **Full paths without a path.** LDAP groups carry none: set `spec.groupPrefix` (`/ldap/`) on the
+  LDAPConfig before turning `requireFullPath` on, or its sign-ins are all refused.
 
 ### The human marker
 `krateo:principal:human` (`userinfo.HumanGroup`) tells admission policies that a credential

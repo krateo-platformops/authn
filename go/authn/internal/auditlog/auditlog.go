@@ -296,6 +296,10 @@ var denialReasons = map[config.Refusal]string{
 	config.RefusalSystemGroup:     audit.DenialReasonSystemGroup,
 	config.RefusalGroupNotAllowed: audit.DenialReasonGroupNotAllowed,
 	config.RefusalPlatformGroup:   audit.DenialReasonPlatformGroup,
+	// The audit library (v0.24.0) has no reason of its own for a group name the
+	// installation reserves yet: platform_group is the nearest. Move to
+	// reserved_group when the library has it.
+	config.RefusalReservedGroup: audit.DenialReasonPlatformGroup,
 	// A step-up the verified ID token doesn't prove (authn#132, audit v0.8.0).
 	config.RefusalStepUpNotEnabled:      audit.DenialReasonStepupNotEnabled,
 	config.RefusalInsufficientAssurance: audit.DenialReasonInsufficientAssurance,

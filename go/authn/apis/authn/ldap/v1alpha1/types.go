@@ -47,6 +47,19 @@ type LDAPConfigSpec struct {
 	//+optional
 	GroupSearch *LDAPGroupSearch `json:"groupSearch,omitempty"`
 
+	// GroupPrefix is put in front of every group name the group search
+	// returns, before any check and before the name reaches the certificate,
+	// the token and the audit record: "/ldap/" turns the group "ops" into
+	// "/ldap/ops". A cluster binds the prefixed name, which no group of
+	// another source, and no name a cluster binds for itself, can equal. It
+	// must start and end with "/", and holds one or more path segments of
+	// letters, digits, ".", "_", ":" and "-". Omitted, groups keep the name
+	// the search returned.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^/([A-Za-z0-9._:-]+/)+$`
+	//+optional
+	GroupPrefix string `json:"groupPrefix,omitempty"`
+
 	//+optional
 	Graphics *core.Graphics `json:"graphics,omitempty"`
 }

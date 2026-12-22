@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -143,6 +144,8 @@ func main() {
 		"how old the step-up's auth_time may be for the break-glass exchange")
 	pamTokenTTL := flag.Duration("pam-token-ttl", env.Duration("AUTHN_PAM_TOKEN_TTL", pam.DefaultTokenTTL),
 		"longest life of a break-glass token (never past its grant)")
+	requireFullPath := flag.Bool("require-full-path", env.Bool("AUTHN_REQUIRE_FULL_PATH", false),
+		"refuse an identity source's group that doesn't start with \"/\" (groups.requireFullPath)")
 	publicURL := flag.String("public-url", env.String("AUTHN_PUBLIC_URL", ""),
 		"the public URL authn is served at: the issuer and endpoints of GET /.well-known/oauth-authorization-server are absolute under it, and a client assertion must be addressed to <url>/token; https only; required when clients are declared")
 
@@ -309,6 +312,11 @@ func main() {
 		log.Info().Int("policies", n).Msg("namespace-scoped delegation policies loaded; their group prefixes are reserved")
 	}
 
+	groupNames, err := loadGroupNames(os.Getenv(envReservedGroups), *requireFullPath)
+	if err != nil {
+		log.Fatal().Err(err).Msg("the group name rules")
+	}
+
 	// One flag feeds the certificate request and the token lifetime (loginlifetime.go).
 	lifetime := newLoginLifetime(*certExpiresIn)
 
@@ -332,6 +340,7 @@ func main() {
 		StorageNamespace:    *storageNamespace,
 		LoginTimesNamespace: *loginTimesNamespace,
 		ReservedPrefixes:    delegationPolicies.Prefixes(),
+		GroupNames:          groupNames,
 		ServiceCertDuration: *serviceCertExpiresIn,
 		RenewalThreshold:    *certRenewalThreshold,
 	})
@@ -341,6 +350,7 @@ func main() {
 		BasicUnlisted:          !*basicListed,
 		OAuthClients:           oauthClients.Clients,
 		DelegationPolicies:     delegationPolicies,
+		GroupNames:             groupNames,
 		PublicURL:              *publicURL,
 		RestConfig:             cfg,
 		Generator:              gen,
@@ -647,4 +657,22 @@ func checkMappingsAgainstPolicies(mappings []sav1alpha1.ServiceAccount, prefixes
 		}
 	}
 	return errs
+}
+
+// envReservedGroups holds groups.reserved: a JSON array of strings (the chart
+// renders it), so no group name has to be escaped against a separator.
+const envReservedGroups = "AUTHN_RESERVED_GROUPS"
+
+// loadGroupNames builds the group name rule from the reserved list (a JSON
+// array of strings, "" for none) and the full-path switch. A list that isn't
+// one, or an entry that is invalid, is an error that names the entry's
+// position and never its text: authn refuses to start.
+func loadGroupNames(reserved string, requireFullPath bool) (kubeconfig.GroupNames, error) {
+	var list []string
+	if strings.TrimSpace(reserved) != "" {
+		if err := json.Unmarshal([]byte(reserved), &list); err != nil {
+			return kubeconfig.GroupNames{}, fmt.Errorf("%s must be a JSON array of strings: %w", envReservedGroups, err)
+		}
+	}
+	return kubeconfig.NewGroupNames(list, requireFullPath)
 }

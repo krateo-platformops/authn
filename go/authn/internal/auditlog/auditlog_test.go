@@ -311,6 +311,12 @@ func TestEveryRefusalHasADenialReason(t *testing.T) {
 			v, has := attr(t, audittest.Attributes(got), audit.KeyDenialReason)
 			require.True(t, has, "every refusal carries its reason")
 			assert.Equal(t, want, v.AsString())
+			if why == config.RefusalReservedGroup {
+				// audit v0.24.0 has no reserved_group reason yet: the record says
+				// platform_group until it does (then delete this branch).
+				assert.Equal(t, audit.DenialReasonPlatformGroup, v.AsString())
+				return
+			}
 			assert.Equal(t, string(why), v.AsString(), "authn's refusal names are the schema's")
 		})
 	}

@@ -35,6 +35,10 @@ type componentConfig struct {
 	// (kubeconfig.ReservedGroupPrefixes). None by default.
 	ReservedPrefixes []string
 
+	// GroupNames is the operator's rule about group names
+	// (kubeconfig.WithGroupNames): reserved names, and full paths.
+	GroupNames kubeconfig.GroupNames
+
 	// LoginTimesNamespace is where each person's sign-in times are recorded
 	// (internal/logintimes); empty records none.
 	LoginTimesNamespace string
@@ -66,6 +70,7 @@ func newComponents(c componentConfig) components {
 		kubeconfig.ClusterName(c.ClusterName),
 		kubeconfig.Log(c.Log),
 		kubeconfig.ReservedGroupPrefixes(c.ReservedPrefixes...),
+		kubeconfig.WithGroupNames(c.GroupNames),
 	}
 	if c.LoginTimesNamespace != "" {
 		if cli, err := kubernetes.NewForConfig(c.RestConfig); err != nil {
