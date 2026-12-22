@@ -54,6 +54,11 @@ func TestChartConditionalRulesAreAnyOf(t *testing.T) {
 			_, errTemplate := renderChartWith(t, append([]string{"--skip-schema-validation"}, flags...), sets...)
 			assert.Equal(t, tc.refused, errTemplate != nil, "the template alone")
 			assert.Equal(t, tc.refused, errSchema != nil, "with the schema: %s", withSchema)
+			if tc.refused {
+				// The schema itself says no, not only the template behind it: a schema
+				// that let it through would still be caught by the template's fail.
+				assert.Contains(t, withSchema, "schema", "helm's schema error: %s", withSchema)
+			}
 		})
 	}
 }
