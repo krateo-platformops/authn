@@ -839,6 +839,43 @@ With it on (`storage.Naming`, `config/storage/naming.go`; the naming helpers are
       table). Go escapes `<`, `>` and `&` as `\u003c`, `\u003e` and
       `\u0026`, so an issuer or id containing one must carry the escape; a hand-typed claim
       with a space, or with a literal `&`, never matches.
+- **Nobody has signed in yet and rights are already bound.** An administrator prepared a person
+  (the account at the identity provider, a namespace, a RoleBinding naming them) and the first
+  sign-in is refused `403 UsernameUnavailable` (`name_bound`): a name that already holds rights is
+  not given to an identity authn has never seen. To say in advance whose name it is, create the
+  Secret yourself, once, **before** the first sign-in (flag on):
+
+  ```sh
+  kubectl create -n <authn namespace> -f - <<'EOF'
+  apiVersion: v1
+  kind: Secret
+  type: Opaque
+  metadata:
+    name: <username>-clientconfig
+    annotations:
+      authn.krateo.io/username: <username>
+      authn.krateo.io/claim: '["oidc","https://keycloak.example/realms/krateo","<subject>"]'
+  EOF
+  ```
+
+  The first sign-in of that person is admitted (their claim matches), and authn fills the Secret in
+  (certificate, key, the principal and username labels, the groups and strategy annotations; the
+  claim is unchanged). A second identity with the same username, such as the account deleted and
+  created again at the provider, has another subject: it is refused `403 UsernameUnavailable`
+  (`name_claimed`) and the Secret is not touched. Proven end to end against a real Keycloak
+  (`hack/e2e/keycloak/guard.sh`, scenarios r1-r7). The warnings:
+  - **`create`, not `apply`.** `apply` leaves a `last-applied-configuration` annotation holding the
+    whole manifest on a Secret authn then updates; `create` also fails if the Secret already exists,
+    which is what you want: never overwrite another identity's.
+  - **No labels, no data.** Only the two annotations. A label such as `authn.krateo.io/principal`
+    written by hand is authn's to write; the credential comes at the first sign-in.
+  - **Before the first sign-in.** Once the person has signed in (or been refused for another
+    reason), the Secret exists; this case is for a name with no Secret at all.
+  - **The id comes from the identity provider** (for Keycloak the user's id, which it issues as
+    `sub`), never from the person, and the claim is the exact string from the previous bullet:
+    compact JSON, the issuer exactly as the ID token's `iss`. With a space after a comma
+    (`["oidc", "<iss>", "<sub>"]`) the right person is refused `UsernameUnavailable`, which the
+    end-to-end test shows on purpose.
 - **authn's own Secret.** plumbing's `signup` writes it under `endpoints.SecretName`, the
   legacy derivation, so with the flag on authn **refuses to start** unless `AUTHN_USERNAME`
   names its Secret exactly and the two names agree (lowercase `[-a-z0-9]`, at most 63
