@@ -16,6 +16,7 @@ request gets a fresh verifier and its S256 `code_challenge`, and the verifier go
 | `pam-plugin.sh` | The `kubectl-krateo-pam` credential plugin (`go/kubectl-krateo-pam`) end to end on kind: a real Keycloak, `/oidc/stepup`, `/pam/exchange` and the PAM gateway hop (authn#231). See [the section below](#the-kubectl-krateo-pam-e2e). It starts `kind.sh` itself (cluster `pam-plugin-e2e`). `pam-browser.sh` (the plugin's `--browser-command`) and `pam-session-shell.sh` (its `--shell`) are its helpers. | git, docker, kind, kubectl, helm, go, gh in kit mode only, plus the above |
 | `fullpath.sh` | Full-path groups (authn#208): a second client whose groups mapper has `full.path` on, and checks that `/admins` and `/team/dev` reach the JWT and the certificate verbatim, that RBAC and `allowedGroups` tell `/admins` from `admins` (both ways), and that a group `krateo:pam:x` is refused (`ReservedGroupNotAllowed`) with full path off and as `/krateo:pam:x` with it on. `cluster.sh` runs it last. It creates and deletes the namespaces `fp-*`. | kubectl, plus the above |
 | `guard.sh` | The name guard against the same Keycloak and apiserver: a name a ClusterRoleBinding names as a User, the same name re-created in Keycloak with a new `sub`, a `system:` group, a reserved name. `cluster.sh` runs it after `stepup.sh`. It creates and deletes the ClusterRoleBinding `guard-e2e-bound`. | kubectl, plus the above |
+| `leaver.sh` | How long access lasts after a person is disabled in Keycloak (authn#250), measured: authn at a 10-minute lifetime, a leaver's token and kubeconfig polled until refused, a `kubectl exec` and a `kubectl logs -f` watched past the certificate's end. See [the section below](#the-leaver-access-e2e). It starts `kind.sh` itself (cluster `leaver-e2e`). | git, docker, kind, kubectl, helm, plus the above |
 
 The TOTP codes are computed with `openssl dgst -mac HMAC`, so python isn't needed.
 
@@ -216,6 +217,27 @@ read the code from the `Location` header.
 d and e drop `max_age` from `stepUpAuthCodeURL` on purpose, to show what it prevents. f reads
 notAfter from the certificate: signers backdate notBefore (GKE's by 2m), so it is not notBefore+ttl.
 
+## The leaver access e2e
+
+`leaver.sh` runs in CI (the job `leaver access (kind)` of `keycloak-e2e.yaml`, about 25 minutes), not on a developer's machine. It creates its own
+kind cluster (`leaver-e2e*`, deleted at the end) with `AUTHN_KUBECONFIG_CRT_EXPIRES_IN=10m` (the shortest the CSR API issues) and one
+`audienceExchange` audience, whose `POST /exchange` is the probe for the token. It never touches the default kubectl context.
+
+It signs in a leaver and a control person through Keycloak, checks that the kubeconfig and the token work, opens a `kubectl exec` and a
+`kubectl logs -f` that print a timestamp each second, then disables the leaver in Keycloak and ends their sessions. A new sign-in is refused
+on Keycloak's page, with the old cookies and with new ones, and the control person can still sign in. Then it polls every 10 seconds:
+
+| | works | refused |
+|---|---|---|
+| the kubeconfig (a request to the apiserver by curl) | `200` | `401 Unauthorized` |
+| the token (`POST /exchange`, a session token without step-up) | `403 stepup_missing` | `401 token_invalid` |
+
+Each is asserted first refused no later than its own end (the token's `exp`, the certificate's `notAfter`, both recorded at the sign-in) plus
+`TOL` (20s, two poll intervals), not refused before it, and still accepted shortly before it. For 150 seconds past the certificate's end the
+two open streams are watched. That is **measured and reported, not asserted** (`MEASURED exec: ...`, `MEASURED logs: ...`); the run fails only
+when the measurement is impossible (a stream never started, or was dead before the end). A new `kubectl exec` at that point is asserted
+refused. The table of measured times is in the log and in the run's summary.
+
 ## The Keycloak configuration
 
 - **Realm → General → ACR to LoA Mapping** (`acr.loa.map`): `silver` → 1, `gold` → 2. Keycloak
@@ -252,4 +274,4 @@ notAfter from the certificate: signers backdate notBefore (GKE's by 2m), so it i
 ## CI
 
 `.github/workflows/keycloak-e2e.yaml` runs `kind.sh` with `SKIP="d e f g"` (the scenarios that wait for
-real expiries) on a pull request that changes these scripts, and on demand. It is not a required check.
+real expiries) on a pull request that changes these scripts, and on demand; a second job runs `leaver.sh`. They run in parallel. Neither is a required check.
