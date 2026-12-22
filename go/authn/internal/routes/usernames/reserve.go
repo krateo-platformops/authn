@@ -186,6 +186,16 @@ func (r *reservation) Handler() http.HandlerFunc {
 			return
 		}
 		record(username, who, audit.OutcomeSuccess, res, "")
+		if r.opts.People != nil {
+			// After the answer is decided: the object is a copy, and a failure
+			// of its write is logged by the recorder and fails nothing.
+			switch {
+			case r.release() && res.Changed:
+				r.opts.People.Released(req.Context(), username)
+			case !r.release() && res.Held:
+				r.opts.People.Reserved(req.Context(), username)
+			}
+		}
 		log.Info().Bool("changed", res.Changed).Msg(what + " done")
 		wri.Header().Set("Content-Type", "application/json")
 		wri.Header().Set("Cache-Control", "no-store")

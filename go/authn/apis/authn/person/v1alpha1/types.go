@@ -1,0 +1,87 @@
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// State is what authn knows about a person's name.
+type State string
+
+const (
+	// StateReserved: the name is held for an identity, and nobody has signed in.
+	StateReserved State = "Reserved"
+	// StateActive: the person has signed in at least once.
+	StateActive State = "Active"
+	// StateBlocked: no new sign-in is accepted until it is lifted.
+	StateBlocked State = "Blocked"
+)
+
+// PersonSpec names the person.
+type PersonSpec struct {
+	// Username is the person's exact username, the one their credential is
+	// issued to. It never changes: the object's name is derived from it.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="username is immutable"
+	Username string `json:"username"`
+}
+
+// PersonStatus is what authn last recorded. It is written together with the
+// labels in one update, and only by authn.
+type PersonStatus struct {
+	// State is Reserved (the name is held, nobody has signed in), Active (has
+	// signed in at least once) or Blocked.
+	// +kubebuilder:validation:Enum=Reserved;Active;Blocked
+	State State `json:"state"`
+
+	// Strategy is the sign-in method of the last sign-in (oidc, ldap, oauth,
+	// basic).
+	//+optional
+	Strategy string `json:"strategy,omitempty"`
+
+	// Principal is the kind of identity of the last sign-in (human).
+	//+optional
+	Principal string `json:"principal,omitempty"`
+
+	// CredentialUntil is when the last issued session credential ends.
+	//+optional
+	CredentialUntil *metav1.Time `json:"credentialUntil,omitempty"`
+
+	// StepUpUntil is when the last issued step-up credential ends.
+	//+optional
+	StepUpUntil *metav1.Time `json:"stepUpUntil,omitempty"`
+
+	// ValidAfter is the moment before which a credential or token issued to
+	// this person no longer counts.
+	//+optional
+	ValidAfter *metav1.Time `json:"validAfter,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Namespaced,categories={krateo,authn}
+
+// Person is what authn knows about one person's name: held for them, signed
+// in, or blocked. It is a copy, written by authn alone: nothing may be granted
+// from it, and a missing object means "unknown", never "has not signed in".
+// It carries no credential, no identity provider id, no address and no groups.
+//
+// The status is an ordinary field and not a subresource: only authn writes the
+// object, and writing the labels and the status in one update leaves no object
+// with a state label and no state.
+type Person struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec PersonSpec `json:"spec"`
+	//+optional
+	Status PersonStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// PersonList contains a list of Person.
+type PersonList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Person `json:"items"`
+}

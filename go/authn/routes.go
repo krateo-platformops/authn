@@ -12,6 +12,7 @@ import (
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/restaction"
+	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/routes/auth/basic"
 	"github.com/krateo-platformops/authn/internal/routes/auth/ldap"
@@ -55,6 +56,9 @@ type routeOptions struct {
 	// Naming is how session Secrets are named (AUTHN_EXACT_USERNAMES,
 	// authn#140); the zero value is the legacy naming.
 	Naming storage.Naming
+	// People writes the Person objects of reserved and released names (the
+	// reserve and release routes); nil writes none.
+	People *people.Recorder
 	// GroupNames is the installation's rule about group names
 	// (groups.reserved, groups.requireFullPath), which POST /delegate checks an
 	// identity provider's token against; the generator holds the same rule for
@@ -310,9 +314,9 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// the reservation released while nobody has signed in under it, for
 		// a service that opted in (spec.usernameReserve).
 		usernames.ReserveRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People}),
 		usernames.ReleaseRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People}),
 	}
 	// The exchange for a service that signs a client assertion
 	// (spec.clientAssertion): a gateway's built-in token exchange. A

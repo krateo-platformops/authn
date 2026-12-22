@@ -1,0 +1,104 @@
+{{- /*
+Where each person's Person object is written (people.namespace; see values.yaml). Rendered only when it is set. The
+namespace holds nothing else. authn's Role below covers exactly the people objects and nothing else, a Role for readers
+is shipped bound to nobody, and an admission policy says that only authn's ServiceAccount writes them. Namespaced only,
+besides the policy and its binding.
+*/}}
+{{- $ns := (.Values.people).namespace }}
+{{- if $ns }}
+{{- if semverCompare "<1.30.0-0" .Capabilities.KubeVersion.GitVersion }}
+{{- fail "people.namespace needs Kubernetes 1.30 or later: the Person objects are protected by a ValidatingAdmissionPolicy, which is generally available from 1.30" }}
+{{- end }}
+{{- $authn := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "authn.serviceAccountName" .) }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+  annotations:
+    # The objects outlive an upgrade or an uninstall of the release.
+    helm.sh/resource-policy: keep
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "authn.fullname" . }}-people
+  namespace: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+rules:
+# authn reads and writes the people objects. delete is for a released reservation only: the admission policy below
+# refuses authn's own delete of any object whose state is not Reserved.
+- apiGroups: ["person.authn.krateo.io"]
+  resources: ["people"]
+  verbs: ["get", "list", "watch", "create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "authn.fullname" . }}-people
+  namespace: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "authn.fullname" . }}-people
+subjects:
+- kind: ServiceAccount
+  name: {{ include "authn.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}
+---
+# What a reader of the people objects is given: bind it to who needs it. Bound to nobody here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "authn.fullname" . }}-people-reader
+  namespace: {{ $ns }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+rules:
+- apiGroups: ["person.authn.krateo.io"]
+  resources: ["people"]
+  verbs: ["get", "list", "watch"]
+---
+# Only authn's ServiceAccount creates or updates a person object; a delete by authn's own ServiceAccount is allowed only
+# for a Reserved one (a released reservation). A delete by anyone else is left to RBAC, which gives it to nobody here: the
+# process that removes a person gets it from its own role.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "authn.fullname" . }}-people-writers
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["person.authn.krateo.io"]
+      apiVersions: ["v1alpha1"]
+      operations: ["CREATE", "UPDATE", "DELETE"]
+      resources: ["people"]
+  validations:
+  - expression: >-
+      request.operation == 'DELETE'
+      ? (request.userInfo.username != {{ $authn | quote }}
+      || (has(oldObject.status) && has(oldObject.status.state) && oldObject.status.state == 'Reserved'))
+      : request.userInfo.username == {{ $authn | quote }}
+    message: "Person objects are written by authn only, and authn deletes only a Reserved one."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "authn.fullname" . }}-people-writers
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "authn.fullname" . }}-people-writers
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+{{- end }}

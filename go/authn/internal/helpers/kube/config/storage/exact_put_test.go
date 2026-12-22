@@ -151,7 +151,7 @@ func TestPutWithLegacyNamingIsUnchanged(t *testing.T) {
 		for k := range sec.Annotations {
 			keys = append(keys, k)
 		}
-		assert.ElementsMatch(t, []string{NotBeforeAnnotation, NotAfterAnnotation, StrategyAnnotation, GroupsAnnotation, ClaimAnnotation}, keys)
+		assert.ElementsMatch(t, []string{NotBeforeAnnotation, NotAfterAnnotation, StrategyAnnotation, GroupsAnnotation, ClaimAnnotation, IssuedAtAnnotation}, keys)
 	}
 }
 

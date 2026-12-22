@@ -10,7 +10,9 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
 	"github.com/krateo-platformops/authn/internal/identitybackfill"
 	"github.com/krateo-platformops/authn/internal/logintimes"
+	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/rs/zerolog"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -43,6 +45,10 @@ type componentConfig struct {
 	// (internal/logintimes); empty records none.
 	LoginTimesNamespace string
 
+	// PeopleNamespace is where each person's Person object is written
+	// (internal/people); empty writes none.
+	PeopleNamespace string
+
 	// authn's own identity's, for the renewer and the backfill.
 	SelfUsername        string
 	StorageNamespace    string
@@ -56,8 +62,11 @@ type componentConfig struct {
 // runs).
 type components struct {
 	Generator kubeconfig.Generator
-	Renewer   certrenewal.Options
-	Backfill  identitybackfill.Options
+	// People writes the Person objects: the generator's sign-ins and step-ups,
+	// and the reserve and release routes. Nil when people.namespace is empty.
+	People   *people.Recorder
+	Renewer  certrenewal.Options
+	Backfill identitybackfill.Options
 }
 
 // newComponents builds them, each with c.Naming. main calls only this, so
@@ -79,7 +88,17 @@ func newComponents(c componentConfig) components {
 			genOpts = append(genOpts, kubeconfig.LoginTimes(&logintimes.Recorder{Client: cli, Namespace: c.LoginTimesNamespace, Log: c.Log}))
 		}
 	}
+	var recorder *people.Recorder
+	if c.PeopleNamespace != "" {
+		if cli, err := dynamic.NewForConfig(c.RestConfig); err != nil {
+			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
+		} else {
+			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log}
+			genOpts = append(genOpts, kubeconfig.People(recorder))
+		}
+	}
 	return components{
+		People:    recorder,
 		Generator: kubeconfig.NewGenerator(c.RestConfig, genOpts...),
 		Renewer: certrenewal.Options{
 			RestConfig: c.RestConfig,

@@ -1634,6 +1634,54 @@ retried against the new version, up to 5 attempts.
 
 A failed write is logged (`sign-in times not recorded`, naming no one) and **never fails the sign-in**.
 
+### The Person object
+
+With `people.namespace` set (`AUTHN_PEOPLE_NAMESPACE`; off by default), authn keeps one `Person`
+(`person.authn.krateo.io/v1alpha1`, namespaced) per username in that namespace. It is what authn knows about the
+name, in one place that a reader can list: `kubectl get people -n <namespace> -l authn.krateo.io/state=Blocked`.
+
+- Name: `person-<h>`, `<h>` being the first 16 lowercase hex characters of the SHA-256 of the exact username.
+- Labels: `authn.krateo.io/username-label` (the username, when it is a valid label value) and
+  `authn.krateo.io/state`.
+- `spec.username`: required, 1 to 1024 characters, **immutable**.
+- `status.state`: `Reserved` (the name is held for an identity that has not signed in), `Active` (the person has
+  signed in) or `Blocked` (written by a later step, never by a sign-in). `status.strategy`, `status.principal`,
+  `status.credentialUntil` (when the credential of the last sign-in ends), `status.stepUpUntil` (when the last
+  step-up's credential ends), `status.validAfter` (reserved for the removal process).
+- No groups, no last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no
+  credential, no address, no identity provider id.
+- There is **no status subresource**: the label and the status are written in one update, so a reader never sees a
+  label that says one thing and a status another.
+
+What writes it, all as authn's own ServiceAccount:
+
+| Event | Effect |
+|---|---|
+| A successful sign-in of a person (basic, oidc, ldap, oauth) | `Active`, with `strategy`, `principal`, `credentialUntil`. Created if missing; a `Reserved` object becomes `Active`. |
+| A successful step-up | `stepUpUntil`; created `Active` if missing; `Reserved` becomes `Active`. |
+| `POST /usernames/reserve` | `Reserved`, only if there is no object. A repeat of the same reserve creates it if a write failed earlier. A person who has signed in is never turned back into a reservation. |
+| `POST /usernames/release` that deleted the reservation | the object is **deleted**, with the uid and resourceVersion it read as preconditions, and only when it is `Reserved`. A person who signs in between the read and the delete wins. |
+
+A sign-in never overwrites a `Blocked` state or `validAfter`. A service identity's credential, a delegated token and a
+refused or failed issuance write nothing.
+
+**A failed write never fails or delays a sign-in beyond two seconds.** The write runs inside the sign-in, with a total
+deadline of two seconds and up to 5 attempts on a conflict. A failure is logged (`person not recorded`, naming no
+one), at most once a minute.
+
+**Nothing is granted from the object, and a missing object means "unknown", not "has not signed in".** Nothing is
+backfilled: a person who signed in before `people.namespace` was set has no object until their next sign-in.
+
+The chart (see [configuration](./configuration.md)) renders a ValidatingAdmissionPolicy that lets only authn's
+ServiceAccount create or update a Person, and delete one only when it is `Reserved`. A delete by anybody else is left
+to RBAC (the removal process, the namespace controller and the garbage collector need it); a process that removes a
+person needs the `delete` verb on `people` in that namespace from its own Role.
+
+Every credential Secret authn writes for a session, a step-up or a delegated token carries the annotation
+`authn.krateo.io/issued-at`: when the stored credential was issued, RFC 3339 UTC in whole seconds. A delegated
+credential that authn keeps (the stored one is still usable) keeps its own `issued-at`. It is not authorization
+content and is not one of the audit's content keys.
+
 **Leaving.** The RoleBinding is a grant and the ConfigMap is personal data, so the three objects are tied together:
 
 - All three carry the label `identity.krateo.io/user=<usernames.Bounded(username, 56)>` (plumbing's frozen scheme, the

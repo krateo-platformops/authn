@@ -1,0 +1,310 @@
+// Package people reads and writes the Person object: what authn knows about one
+// person's name (held for them, signed in, blocked), in a namespace of its own
+// (people.namespace in the chart).
+//
+// It is a copy, written by authn alone, and nothing may be granted from it. A
+// missing object means "unknown", never "has not signed in": nothing is
+// backfilled, and an object appears at the person's next sign-in. It holds no
+// credential, no identity provider id, no address and no groups.
+//
+// The object's name is "person-" and the first 16 hex characters of the SHA-256
+// of the exact username (the derivation the sign-in times use, which a
+// RESTAction can compute with a sha256 builtin). spec.username holds the
+// username and never changes; a name that is already held by another
+// username (a hash collision) is never written.
+//
+// The status is an ordinary field and not a subresource: only authn writes the
+// object, and the labels and the status go in one update, so no object ever has
+// a state label and no state.
+//
+// No error here names an object or a person (kerr.Wrap).
+package people
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+)
+
+// The Person kind.
+const (
+	Group    = "person.authn.krateo.io"
+	Version  = "v1alpha1"
+	Resource = "people"
+	Kind     = "Person"
+
+	// NamePrefix starts every object's name.
+	NamePrefix = "person-"
+
+	// StateLabel is the label a reader selects by state with (the blocked ones,
+	// above all). UsernameLabel is the one on every credential Secret:
+	// storage.UsernameLabelLabel.
+	StateLabel    = "authn.krateo.io/state"
+	UsernameLabel = storage.UsernameLabelLabel
+
+	// MaxConflicts bounds the retries of a write that lost a race with another
+	// one for the same person. It counts attempts; it is not a time.
+	MaxConflicts = 5
+
+	managedBy = "authn"
+)
+
+// GVR is the resource the object is read and written through.
+var GVR = schema.GroupVersionResource{Group: Group, Version: Version, Resource: Resource}
+
+// State is what authn knows about a name.
+type State string
+
+const (
+	// Reserved: the name is held for an identity and nobody has signed in.
+	Reserved State = "Reserved"
+	// Active: the person has signed in at least once.
+	Active State = "Active"
+	// Blocked: no new sign-in is accepted until it is lifted. Step 1 never sets
+	// it, and never overwrites it.
+	Blocked State = "Blocked"
+)
+
+// Errors a caller may tell apart; none names a person.
+var (
+	// ErrNameHeld: the object under the derived name belongs to another
+	// username. Nothing is written.
+	ErrNameHeld = errors.New("the object under this name holds another username")
+	// ErrChanged: the object kept changing under the write.
+	ErrChanged = errors.New("the object kept changing")
+)
+
+// Person is the object's content, as the status keeps it. The times are RFC 3339
+// text (Stamp), as stored.
+type Person struct {
+	Username string
+	State    State
+	// Strategy and Principal are those of the last sign-in.
+	Strategy, Principal string
+	// CredentialUntil and StepUpUntil are when the last issued credentials end.
+	CredentialUntil, StepUpUntil string
+	// ValidAfter is kept as found: step 1 never sets it.
+	ValidAfter string
+
+	// UID and ResourceVersion are those of the object read; empty for a new one.
+	UID, ResourceVersion string
+}
+
+// Stamp is t as the object keeps a time: RFC 3339, UTC, whole seconds. The zero
+// time is "".
+func Stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Truncate(time.Second).Format(time.RFC3339)
+}
+
+// Name is the name of username's object.
+func Name(username string) string {
+	sum := sha256.Sum256([]byte(username))
+	return NamePrefix + hex.EncodeToString(sum[:])[:16]
+}
+
+// Store reads and writes the objects of one namespace.
+type Store interface {
+	// Get returns username's object, nil and no error when there is none.
+	Get(ctx context.Context, username string) (*Person, error)
+	// Upsert reads username's object (cur is nil when there is none), asks
+	// apply for the next content, and writes it: a create or an update, both
+	// carrying the labels and the status together. apply returning nil writes
+	// nothing. A write that lost a race is repeated from a fresh read, up to
+	// MaxConflicts times.
+	Upsert(ctx context.Context, username string, apply func(cur *Person) *Person) error
+	// DeleteReserved deletes username's object only when its state is Reserved,
+	// with its uid and resourceVersion as preconditions. It reports whether it
+	// deleted; a missing, active or blocked object is left alone.
+	DeleteReserved(ctx context.Context, username string) (bool, error)
+}
+
+// NewStore is the Store of namespace, through client.
+func NewStore(client dynamic.Interface, namespace string) Store {
+	return &dynStore{client: client, ns: namespace}
+}
+
+type dynStore struct {
+	client dynamic.Interface
+	ns     string
+}
+
+func (s *dynStore) res() dynamic.ResourceInterface { return s.client.Resource(GVR).Namespace(s.ns) }
+
+func (s *dynStore) Get(ctx context.Context, username string) (*Person, error) {
+	u, err := s.res().Get(ctx, Name(username), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, kerr.Wrap("reading the person", err)
+	}
+	return fromObject(u)
+}
+
+func (s *dynStore) Upsert(ctx context.Context, username string, apply func(cur *Person) *Person) error {
+	name := Name(username)
+	var err error
+	for attempt := 0; attempt < MaxConflicts; attempt++ {
+		var existing *unstructured.Unstructured
+		existing, err = s.res().Get(ctx, name, metav1.GetOptions{})
+		var cur *Person
+		switch {
+		case apierrors.IsNotFound(err):
+			existing = nil
+		case err != nil:
+			return kerr.Wrap("reading the person", err)
+		default:
+			if cur, err = fromObject(existing); err != nil {
+				return err
+			}
+			if cur.Username != username {
+				return kerr.Described("writing the person: the name is held by another username", ErrNameHeld)
+			}
+		}
+		next := apply(cur)
+		if next == nil {
+			return nil
+		}
+		next.Username = username
+		if existing == nil {
+			_, err = s.res().Create(ctx, toObject(s.ns, name, next, nil), metav1.CreateOptions{})
+			if apierrors.IsAlreadyExists(err) {
+				continue // another write created it first: read it again
+			}
+			return kerr.Wrap("writing the person", err)
+		}
+		_, err = s.res().Update(ctx, toObject(s.ns, name, next, existing), metav1.UpdateOptions{})
+		if apierrors.IsConflict(err) {
+			continue
+		}
+		return kerr.Wrap("writing the person", err)
+	}
+	return kerr.Wrap("writing the person", fmt.Errorf("%w: %v", ErrChanged, err))
+}
+
+func (s *dynStore) DeleteReserved(ctx context.Context, username string) (bool, error) {
+	name := Name(username)
+	for attempt := 0; attempt < MaxConflicts; attempt++ {
+		u, err := s.res().Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, kerr.Wrap("reading the person", err)
+		}
+		p, err := fromObject(u)
+		if err != nil {
+			return false, err
+		}
+		if p.Username != username || p.State != Reserved {
+			return false, nil
+		}
+		uid, rv := k8stypes.UID(p.UID), p.ResourceVersion
+		err = s.res().Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
+		switch {
+		case err == nil:
+			return true, nil
+		case apierrors.IsNotFound(err):
+			return false, nil
+		case apierrors.IsConflict(err):
+			continue // it changed since the read: decide again
+		}
+		return false, kerr.Wrap("deleting the person", err)
+	}
+	return false, kerr.Wrap("deleting the person", ErrChanged)
+}
+
+// fromObject reads an object. A malformed one is an error that names nothing.
+func fromObject(u *unstructured.Unstructured) (*Person, error) {
+	str := func(path ...string) string {
+		v, _, _ := unstructured.NestedString(u.Object, path...)
+		return v
+	}
+	p := &Person{
+		Username:        str("spec", "username"),
+		State:           State(str("status", "state")),
+		Strategy:        str("status", "strategy"),
+		Principal:       str("status", "principal"),
+		CredentialUntil: str("status", "credentialUntil"),
+		StepUpUntil:     str("status", "stepUpUntil"),
+		ValidAfter:      str("status", "validAfter"),
+		UID:             string(u.GetUID()),
+		ResourceVersion: u.GetResourceVersion(),
+	}
+	if p.Username == "" {
+		return nil, kerr.Described("reading the person: the object has no username", errors.New("malformed person"))
+	}
+	return p, nil
+}
+
+// toObject is the object for p: a new one, or existing with its spec, labels and
+// status replaced (its other metadata and its resourceVersion kept).
+func toObject(namespace, name string, p *Person, existing *unstructured.Unstructured) *unstructured.Unstructured {
+	u := &unstructured.Unstructured{Object: map[string]any{}}
+	if existing != nil {
+		u = existing.DeepCopy()
+	}
+	u.SetAPIVersion(Group + "/" + Version)
+	u.SetKind(Kind)
+	u.SetName(name)
+	u.SetNamespace(namespace)
+	labels := u.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels["app.kubernetes.io/managed-by"] = managedBy
+	if v, ok := storage.UsernameLabel(p.Username); ok {
+		labels[UsernameLabel] = v
+	}
+	labels[StateLabel] = string(p.State)
+	u.SetLabels(labels)
+	status := map[string]any{"state": string(p.State)}
+	for k, v := range map[string]string{
+		"strategy": p.Strategy, "principal": p.Principal,
+		"credentialUntil": p.CredentialUntil, "stepUpUntil": p.StepUpUntil, "validAfter": p.ValidAfter,
+	} {
+		if v != "" {
+			status[k] = v
+		}
+	}
+	u.Object["spec"] = map[string]any{"username": p.Username}
+	u.Object["status"] = status
+	return u
+}
+
+// AuthnRules is what authn's own Role in the people namespace grants, and the
+// chart renders exactly this (TestChartPeopleGrantsAuthnExactlyThat): the
+// people objects, read, written and deleted; delete is narrowed by the chart's
+// admission policy to a Reserved object. Namespaced; nothing else.
+func AuthnRules() []rbacv1.PolicyRule {
+	return []rbacv1.PolicyRule{{
+		APIGroups: []string{Group},
+		Resources: []string{Resource},
+		Verbs:     []string{"get", "list", "watch", "create", "update", "delete"},
+	}}
+}
+
+// ReaderRules is what the chart's reader Role grants, bound to nobody.
+func ReaderRules() []rbacv1.PolicyRule {
+	return []rbacv1.PolicyRule{{
+		APIGroups: []string{Group},
+		Resources: []string{Resource},
+		Verbs:     []string{"get", "list", "watch"},
+	}}
+}

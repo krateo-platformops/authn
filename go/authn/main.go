@@ -106,6 +106,9 @@ func main() {
 	loginTimesNamespace := flag.String("login-times-namespace",
 		env.String("AUTHN_LOGIN_TIMES_NAMESPACE", ""),
 		"namespace where each person's previous and last sign-in times are recorded (empty: not recorded)")
+	peopleNamespace := flag.String("people-namespace",
+		env.String("AUTHN_PEOPLE_NAMESPACE", ""),
+		"namespace where each person's Person object is written (empty: none is written)")
 	authnUsername := flag.String("authn-username",
 		env.String("AUTHN_USERNAME", "authn"), "authn username for clientconfig for restaction api calls")
 	signKeyFile := flag.String("jwt-sign-key-file", env.String("JWT_SIGN_KEY_FILE", ""), "path to the PEM-encoded RSA private key used to sign JWT tokens (mounted from a Secret)")
@@ -360,6 +363,7 @@ func main() {
 		SelfUsername:        *authnUsername,
 		StorageNamespace:    *storageNamespace,
 		LoginTimesNamespace: *loginTimesNamespace,
+		PeopleNamespace:     *peopleNamespace,
 		ReservedPrefixes:    delegationPolicies.Prefixes(),
 		GroupNames:          groupNames,
 		ServiceCertDuration: *serviceCertExpiresIn,
@@ -388,6 +392,7 @@ func main() {
 		ServiceName:            serviceName,
 		Audit:                  auditRec,
 		Naming:                 naming,
+		People:                 comps.People,
 	}
 	if n := len(audienceExchange.Audiences); n > 0 {
 		ro.AudienceExchange = audienceExchange

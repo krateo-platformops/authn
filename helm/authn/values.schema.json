@@ -441,6 +441,21 @@
         }
       }
     },
+    "people": {
+      "type": "object",
+      "title": "Person objects",
+      "additionalProperties": false,
+      "description": "Where each person's Person object is written: what authn knows about the name (Reserved, Active, Blocked), at every successful sign-in of a person, at step-up, at reserve, and deleted at release when it is Reserved. A copy: nothing may be granted from it, and a missing object means unknown. The chart creates the namespace (kept on uninstall), authn's Role, a Role for readers bound to nobody and a ValidatingAdmissionPolicy (Kubernetes 1.30 or later) that lets only authn's ServiceAccount write. Install the authn-crds chart first. Unset or empty: nothing is written. Rendered as AUTHN_PEOPLE_NAMESPACE.",
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "title": "Namespace",
+          "description": "The namespace for the Person objects. A DNS-1123 label; empty writes none.",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        }
+      }
+    },
     "basic": {
       "type": "object",
       "title": "Basic sign-in",

@@ -89,6 +89,10 @@ type Reservation struct {
 	UID, ResourceVersion string
 	// StatusCode is the apiserver's answer to the write, 0 when none was sent.
 	StatusCode int
+	// Held is whether, after a reserve, the Secret under the name is a
+	// reservation of this identity: one just created, or one found. A person who
+	// has signed in is not (Held false, Changed false).
+	Held bool
 }
 
 // Why a release was refused, beside the Refusal that names its audit reason
@@ -153,6 +157,7 @@ func ReserveUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 		}
 		switch decideReserved(sec, name == out.Name, claim) {
 		case reservedSame:
+			out.Held = storage.IsReservation(sec)
 			return out, nil
 		case reservedOther:
 			return out, claimedRefusal(g.log, who.Strategy)
@@ -175,7 +180,7 @@ func ReserveUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 	stored, err := store.Create(ctx, shell)
 	switch {
 	case err == nil:
-		out.Changed, out.StatusCode = true, 201
+		out.Changed, out.Held, out.StatusCode = true, true, 201
 		out.UID, out.ResourceVersion = string(stored.UID), stored.ResourceVersion
 		return out, nil
 	case !apierrors.IsAlreadyExists(err):
@@ -194,6 +199,7 @@ func ReserveUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 	case sec == nil:
 		return out, kerr.Wrap("creating the reservation", errors.New("the Secret vanished"))
 	case decideReserved(sec, true, claim) == reservedSame:
+		out.Held = storage.IsReservation(sec)
 		return out, nil
 	case decideReserved(sec, true, claim) == reservedLegacy:
 		return out, legacyRefusal(g.log, who.Strategy)

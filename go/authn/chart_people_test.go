@@ -1,0 +1,145 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/krateo-platformops/authn/internal/people"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"sigs.k8s.io/yaml"
+)
+
+// Off by default: nothing is rendered, the ConfigMap has no key, and the
+// release is as it was.
+func TestChartPeopleIsOffByDefault(t *testing.T) {
+	out, err := renderChart(t)
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "person.authn.krateo.io")
+	assert.NotContains(t, out, "AUTHN_PEOPLE_NAMESPACE")
+	assert.NotContains(t, out, "ValidatingAdmissionPolicy")
+
+	out, err = renderChart(t, "people.namespace=")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "person.authn.krateo.io")
+}
+
+// What the value adds: the namespace, authn's Role and its binding, a reader
+// Role bound to nobody, and the admission policy with its binding; nothing
+// cluster-scoped besides the policy and its binding.
+func TestChartPeopleGrantsAuthnExactlyThat(t *testing.T) {
+	base, err := renderChart(t)
+	require.NoError(t, err, base)
+	out, err := renderChart(t, "people.namespace=people")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, `AUTHN_PEOPLE_NAMESPACE: "people"`)
+
+	have := map[string]bool{}
+	for _, d := range docs(t, base) {
+		k, n, ns := meta(d)
+		have[k+"/"+ns+"/"+n] = true
+	}
+	var added []string
+	byName := map[string]map[string]any{}
+	for _, d := range docs(t, out) {
+		k, n, ns := meta(d)
+		if have[k+"/"+ns+"/"+n] {
+			continue
+		}
+		added = append(added, k+"/"+ns+"/"+n)
+		byName[k+"/"+n] = d
+		if k == "ClusterRole" || k == "ClusterRoleBinding" {
+			t.Errorf("the value adds a cluster-scoped %s %s", k, n)
+		}
+	}
+	assert.ElementsMatch(t, []string{
+		"Namespace//people",
+		"Role/people/authn-people",
+		"RoleBinding/people/authn-people",
+		"Role/people/authn-people-reader",
+		"ValidatingAdmissionPolicy//authn-people-writers",
+		"ValidatingAdmissionPolicyBinding//authn-people-writers",
+	}, added)
+
+	rules := func(d map[string]any) []rbacv1.PolicyRule {
+		b, _ := yaml.Marshal(d)
+		var r rbacv1.Role
+		require.NoError(t, yaml.Unmarshal(b, &r))
+		return r.Rules
+	}
+	assert.Equal(t, people.AuthnRules(), rules(byName["Role/authn-people"]), "anything wider, or narrower, fails this")
+	assert.Equal(t, people.ReaderRules(), rules(byName["Role/authn-people-reader"]))
+	for _, r := range people.AuthnRules() {
+		assert.NotContains(t, r.Verbs, "*")
+		assert.NotContains(t, r.Verbs, "patch")
+		assert.Equal(t, []string{"person.authn.krateo.io"}, r.APIGroups)
+	}
+
+	b, _ := yaml.Marshal(byName["RoleBinding/authn-people"])
+	var rb rbacv1.RoleBinding
+	require.NoError(t, yaml.Unmarshal(b, &rb))
+	assert.Equal(t, "authn-people", rb.RoleRef.Name)
+	require.Len(t, rb.Subjects, 1)
+	assert.Equal(t, "ServiceAccount", rb.Subjects[0].Kind)
+	assert.Equal(t, "authn", rb.Subjects[0].Name)
+	for _, d := range docs(t, out) {
+		if k, n, _ := meta(d); k == "RoleBinding" && n == "authn-people-reader" {
+			t.Errorf("the reader Role is bound to somebody")
+		}
+	}
+}
+
+// The policy names authn's own ServiceAccount, and only the people CRs.
+func TestChartPeoplePolicyNamesAuthnsServiceAccount(t *testing.T) {
+	out, err := renderChart(t, "people.namespace=people")
+	require.NoError(t, err, out)
+	var policy, binding map[string]any
+	for _, d := range docs(t, out) {
+		switch k, _, _ := meta(d); k {
+		case "ValidatingAdmissionPolicy":
+			policy = d
+		case "ValidatingAdmissionPolicyBinding":
+			binding = d
+		}
+	}
+	require.NotNil(t, policy)
+	b, _ := yaml.Marshal(policy)
+	text := string(b)
+	assert.Contains(t, text, "system:serviceaccount:default:authn", "authn's own ServiceAccount, in the release's namespace")
+	assert.Contains(t, text, "person.authn.krateo.io")
+	assert.Contains(t, text, "Reserved", "authn's own delete only for a reservation")
+	for _, op := range []string{"CREATE", "UPDATE", "DELETE"} {
+		assert.Contains(t, text, op)
+	}
+	assert.Contains(t, text, "failurePolicy: Fail")
+
+	require.NotNil(t, binding)
+	b, _ = yaml.Marshal(binding)
+	assert.Contains(t, string(b), "kubernetes.io/metadata.name: people")
+	assert.Contains(t, string(b), "Deny")
+}
+
+// An older Kubernetes has no ValidatingAdmissionPolicy: the chart says so
+// rather than leave the objects unprotected.
+func TestChartPeopleNeedsKubernetes130(t *testing.T) {
+	out, err := renderChartWith(t, []string{"--kube-version", "1.29.0"}, "people.namespace=people")
+	require.Error(t, err, out)
+	assert.Contains(t, out, "Kubernetes 1.30 or later")
+
+	out, err = renderChartWith(t, []string{"--kube-version", "1.30.0"}, "people.namespace=people")
+	require.NoError(t, err, out)
+	out, err = renderChartWith(t, []string{"--kube-version", "1.29.0"})
+	require.NoError(t, err, "with the value unset an older cluster is unaffected: %s", out)
+}
+
+// The value is the one source: the env key refuses a second writer, and the
+// schema refuses what isn't a namespace name.
+func TestChartPeopleValue(t *testing.T) {
+	out, err := renderChart(t, "env.AUTHN_PEOPLE_NAMESPACE=x")
+	require.Error(t, err, out)
+	assert.Contains(t, out, "set people.namespace instead")
+	for _, bad := range []string{"People", "a_b", "-x", "x-"} {
+		out, err := renderChart(t, "people.namespace="+bad)
+		assert.Error(t, err, "%q rendered:\n%s", bad, out)
+	}
+}

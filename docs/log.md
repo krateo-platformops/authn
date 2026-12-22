@@ -14,6 +14,20 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — the Person object (authn#260, step 1)
+- **Added:** the `Person` kind (`person.authn.krateo.io/v1alpha1`, namespaced) and the chart value
+  `people.namespace` (default empty: nothing is rendered or written). With it set, authn writes one object per
+  username at every successful sign-in of a person, at step-up, at reserve and, for a `Reserved` object, deletes it at
+  release. `spec.username` is immutable; no status subresource, so label and status are one write; a failed write
+  never fails a sign-in (two-second deadline, logged at most once a minute).
+- **Added:** the annotation `authn.krateo.io/issued-at` on every credential Secret authn writes for a session, a
+  step-up or a delegated token.
+- **Chart:** the namespace, authn's Role and RoleBinding, a reader Role bound to nobody, and a
+  ValidatingAdmissionPolicy that lets only authn's ServiceAccount write a Person (Kubernetes 1.30 or later).
+- **Upgrade:** the `authn-crds` chart (a sixth CRD) first, then authn with `people.namespace`. Nothing is backfilled:
+  the object appears at the next sign-in, and a missing object means unknown.
+- **Not here:** blocking, ending a person's credentials and the removal process come later.
+
 ## 2026-12-22 (unreleased) — a failed OTLP export is a line of authn's log
 
 A failed export of audit records, metrics or traces used to be the OpenTelemetry SDK's plain text on

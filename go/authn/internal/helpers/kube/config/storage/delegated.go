@@ -85,6 +85,7 @@ func (st *secretStore) putDelegated(ns, username string, nfo *AuthInfo) (Written
 	}
 	annotations[UsernameAnnotation] = username
 	annotations[endpoints.ActorAnnotation] = nfo.Actor
+	annotations[IssuedAtAnnotation] = IssuedAt()
 
 	sec := corev1.Secret{}
 	sec.SetNamespace(ns)
