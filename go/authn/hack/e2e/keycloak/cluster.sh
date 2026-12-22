@@ -219,8 +219,19 @@ OIDC_NAME=keycloak OIDC_NAME_STALE=keycloak-stale OIDC_NAME_SWEEP=keycloak-sweep
   "$HERE/stepup.sh"
 RC=$?
 
+# EXACT_TOGGLE <true|false>: guard.sh's reservation scenarios (authn#261) need exact naming on, which this
+# harness leaves off. They turn it on through this, then back off, so the other scripts run as before.
+EXACT_TOGGLE=$WORKDIR/exact-toggle.sh
+mkdir -p "$WORKDIR"
+{ echo '#!/usr/bin/env bash'; echo 'set -euo pipefail'
+  printf 'export KUBECONFIG=%q\n' "$KUBECONFIG"
+  # shellcheck disable=SC2016 # $1 is the generated script's own argument
+  printf 'helm upgrade authn %s -n %q --reuse-values --set "exactUsernames.enabled=$1" --wait --timeout 4m >/dev/null\n' "$(printf '%q ' "${CHART[@]}")" "$NS"
+  printf 'kubectl -n %q rollout status deploy/authn --timeout=180s\n' "$NS"
+} >"$EXACT_TOGGLE"
+chmod +x "$EXACT_TOGGLE"
 step "guard.sh"
-OIDC_NAME=keycloak AUTHN_NAMESPACE=$NS WORKDIR=$WORKDIR/guard "$HERE/guard.sh" || RC=1
+OIDC_NAME=keycloak AUTHN_NAMESPACE=$NS WORKDIR=$WORKDIR/guard EXACT_TOGGLE=$EXACT_TOGGLE "$HERE/guard.sh" || RC=1
 
 step "fullpath.sh"
 AUTHN_NAMESPACE=$NS FP_USER=$FP_USER FP_RESERVED_USER=$FP_RESERVED_USER WORKDIR=$WORKDIR/fullpath "$HERE/fullpath.sh" || RC=1
