@@ -386,3 +386,16 @@ No such line means that the collector took the records. Whether they are stored 
 they are stored: count them there. Counters are not exported with a count of their own: the SDK's own
 meters for its exporters are experimental and off, and `authn.audit.export.failed` already counts audit
 records.
+
+## A missing Person means unknown
+With `people.namespace` set, a name's `Person` object is written at sign-in, step-up, reserve and release, retried
+in the background after a failure, and reconciled from the session Secrets by the leader at start and about every
+5 minutes. So everybody who signed in before the value was set gets one within a pass of the leader starting. Until
+then, and for as long as the leader is not running, a missing object does **not** mean the person has not signed in:
+read `Active` or `Blocked` as a fact and a missing object as "unknown". A rule may act on the object, since only authn writes it, but it is no answer to whether somebody may do something now: it is a copy
+of what authn knows, written after the credential was issued, and the token and the certificate are the answer. `issuedGroups`, when on, are the groups as issued at the last
+sign-in, valid at most until `credentialUntil`, not what the identity provider says today.
+
+The admission policy needs Kubernetes 1.30 or later and an installed Person CRD; with the CRD missing every write
+fails and is logged. A removal process needs its own `delete` right on `people`: the policy leaves a delete by
+anybody but authn to RBAC.

@@ -1,0 +1,128 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.3
+  name: people.person.authn.krateo.io
+spec:
+  group: person.authn.krateo.io
+  names:
+    categories:
+    - krateo
+    - authn
+    kind: Person
+    listKind: PersonList
+    plural: people
+    singular: person
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Person is what authn knows about one person's name: held for them, signed
+          in, or blocked. It is a copy, written by authn alone, so a rule may act on it
+          (prepare something for a new person, say); it is no answer to whether somebody
+          may do something now: the token and the certificate are. A missing object
+          means "unknown", never "has not signed in".
+          It carries no credential, no identity provider id, no address and no groups.
+
+          The status is an ordinary field and not a subresource: only authn writes the
+          object, and writing the labels and the status in one update leaves no object
+          with a state label and no state.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: PersonSpec names the person.
+            properties:
+              username:
+                description: |-
+                  Username is the person's exact username, the one their credential is
+                  issued to. It never changes: the object's name is derived from it.
+                maxLength: 1024
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: username is immutable
+                  rule: self == oldSelf
+            required:
+            - username
+            type: object
+          status:
+            description: |-
+              PersonStatus is what authn last recorded. It is written together with the
+              labels in one update, and only by authn.
+            properties:
+              credentialUntil:
+                description: CredentialUntil is when the last issued session credential
+                  ends.
+                format: date-time
+                type: string
+              issuedGroups:
+                description: |-
+                  IssuedGroups are the groups issued with the last session credential, as
+                  authn issued them (after onlyAllowedGroups and every check, without
+                  authn's own marks). They are valid at most until credentialUntil and are
+                  NOT what the identity provider says today. Written only when the chart's
+                  people.includeGroups is true; with it off an existing value is removed at
+                  the next write. At most 256 groups of at most 256 characters each: a
+                  longer group is left out, and the 257th and later are cut.
+                items:
+                  maxLength: 256
+                  type: string
+                maxItems: 256
+                type: array
+              principal:
+                description: Principal is the kind of identity of the last sign-in
+                  (human).
+                type: string
+              state:
+                description: |-
+                  State is Reserved (the name is held, nobody has signed in), Active (has
+                  signed in at least once) or Blocked.
+                enum:
+                - Reserved
+                - Active
+                - Blocked
+                type: string
+              stepUpUntil:
+                description: StepUpUntil is when the last issued step-up credential
+                  ends.
+                format: date-time
+                type: string
+              strategy:
+                description: |-
+                  Strategy is the sign-in method of the last sign-in (oidc, ldap, oauth,
+                  basic).
+                type: string
+              validAfter:
+                description: |-
+                  ValidAfter is the moment before which a credential or token issued to
+                  this person no longer counts.
+                format: date-time
+                type: string
+            required:
+            - state
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

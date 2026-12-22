@@ -30,6 +30,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/identitybackfill"
 	"github.com/krateo-platformops/authn/internal/leader"
+	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/krateo-platformops/authn/internal/routes/auth/basic"
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
 	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
@@ -106,6 +107,12 @@ func main() {
 	loginTimesNamespace := flag.String("login-times-namespace",
 		env.String("AUTHN_LOGIN_TIMES_NAMESPACE", ""),
 		"namespace where each person's previous and last sign-in times are recorded (empty: not recorded)")
+	peopleNamespace := flag.String("people-namespace",
+		env.String("AUTHN_PEOPLE_NAMESPACE", ""),
+		"namespace where each person's Person object is written (empty: none is written)")
+	peopleIncludeGroups := flag.Bool("people-include-groups",
+		env.Bool("AUTHN_PEOPLE_INCLUDE_GROUPS", false),
+		"write the groups issued with the last session credential on each Person object (status.issuedGroups)")
 	authnUsername := flag.String("authn-username",
 		env.String("AUTHN_USERNAME", "authn"), "authn username for clientconfig for restaction api calls")
 	signKeyFile := flag.String("jwt-sign-key-file", env.String("JWT_SIGN_KEY_FILE", ""), "path to the PEM-encoded RSA private key used to sign JWT tokens (mounted from a Secret)")
@@ -360,6 +367,8 @@ func main() {
 		SelfUsername:        *authnUsername,
 		StorageNamespace:    *storageNamespace,
 		LoginTimesNamespace: *loginTimesNamespace,
+		PeopleNamespace:     *peopleNamespace,
+		PeopleIncludeGroups: *peopleIncludeGroups,
 		ReservedPrefixes:    delegationPolicies.Prefixes(),
 		GroupNames:          groupNames,
 		ServiceCertDuration: *serviceCertExpiresIn,
@@ -388,6 +397,7 @@ func main() {
 		ServiceName:            serviceName,
 		Audit:                  auditRec,
 		Naming:                 naming,
+		People:                 comps.People,
 	}
 	if n := len(audienceExchange.Audiences); n > 0 {
 		ro.AudienceExchange = audienceExchange
@@ -499,6 +509,20 @@ func main() {
 				evt = evt.Int("inconsistent", res.Inconsistent)
 			}
 			evt.Msg("identity annotation backfill done")
+		}
+
+		// Make each person's object follow the session Secrets: the ones that
+		// failed to be written, the people who signed in before people.namespace
+		// was set, and a reservation whose object is missing or gone.
+		if comps.People != nil && comps.PeopleReconcileStore != nil {
+			go people.RunReconcile(lctx, people.ReconcileOptions{
+				Client:        leaderClient,
+				Namespaces:    []string{operatorNamespace, *storageNamespace},
+				Store:         comps.PeopleReconcileStore,
+				IncludeGroups: comps.People.IncludeGroups,
+				Naming:        naming,
+				Log:           log,
+			})
 		}
 
 		// Delete expired step-up credentials (#49): they are never renewed,

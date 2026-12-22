@@ -33,7 +33,21 @@ const (
 	// expiry of a stored credential is observable without decoding the Secret.
 	NotBeforeAnnotation = "authn.krateo.io/certificate-not-before"
 	NotAfterAnnotation  = "authn.krateo.io/certificate-not-after"
+
+	// IssuedAtAnnotation is when the credential a Secret holds was issued: RFC 3339,
+	// UTC, whole seconds. A write that replaces the credential sets it; a write
+	// that keeps the stored one (a delegated credential that is not shortened)
+	// leaves it, so it always describes the credential that is stored. It is
+	// not authorization content: changing it is no change an audit record is
+	// owed for.
+	IssuedAtAnnotation = "authn.krateo.io/issued-at"
 )
+
+// now is the clock of the issued-at annotation; tests replace it.
+var now = time.Now
+
+// IssuedAt is the value of IssuedAtAnnotation for a credential issued now.
+func IssuedAt() string { return now().UTC().Truncate(time.Second).Format(time.RFC3339) }
 
 // CertValidityAnnotations reports the granted validity window of a base64-PEM
 // client certificate, ready to be stamped onto the Secret that stores it. An
@@ -213,6 +227,7 @@ func (st *secretStore) Put(name string, nfo *AuthInfo) (Written, error) {
 	if nfo.Claim != "" {
 		annotations[ClaimAnnotation] = nfo.Claim
 	}
+	annotations[IssuedAtAnnotation] = IssuedAt()
 	if st.naming.Exact {
 		// The username is the authenticated identity's, never parsed from a
 		// Secret name (authn#140, authn#144).

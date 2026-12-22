@@ -9,6 +9,7 @@
 package usernames
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -122,6 +123,17 @@ type Options struct {
 	Store kubeconfig.ReservationStore
 	// Now is the clock a reservation is stamped with; nil is time.Now.
 	Now func() time.Time
+	// People writes the Person object of a reserved name and deletes that of a
+	// released one (a Reserved object only); nil writes none. A failure never
+	// fails the call.
+	People PersonRecorder
+}
+
+// PersonRecorder is what a reserve and a release do to the Person object
+// (internal/people.Recorder).
+type PersonRecorder interface {
+	Reserved(ctx context.Context, username string)
+	Released(ctx context.Context, username string)
 }
 
 // Route returns POST /usernames/check.

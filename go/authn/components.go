@@ -10,7 +10,9 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
 	"github.com/krateo-platformops/authn/internal/identitybackfill"
 	"github.com/krateo-platformops/authn/internal/logintimes"
+	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/rs/zerolog"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -43,6 +45,12 @@ type componentConfig struct {
 	// (internal/logintimes); empty records none.
 	LoginTimesNamespace string
 
+	// PeopleNamespace is where each person's Person object is written
+	// (internal/people); empty writes none.
+	PeopleNamespace string
+	// PeopleIncludeGroups writes status.issuedGroups on the Person object.
+	PeopleIncludeGroups bool
+
 	// authn's own identity's, for the renewer and the backfill.
 	SelfUsername        string
 	StorageNamespace    string
@@ -56,8 +64,14 @@ type componentConfig struct {
 // runs).
 type components struct {
 	Generator kubeconfig.Generator
-	Renewer   certrenewal.Options
-	Backfill  identitybackfill.Options
+	// People writes the Person objects: the generator's sign-ins and step-ups,
+	// and the reserve and release routes. Nil when people.namespace is empty.
+	People *people.Recorder
+	// PeopleReconcileStore is the leader's reconcile's own Store, on its own
+	// client; nil when people.namespace is empty.
+	PeopleReconcileStore people.Store
+	Renewer              certrenewal.Options
+	Backfill             identitybackfill.Options
 }
 
 // newComponents builds them, each with c.Naming. main calls only this, so
@@ -79,8 +93,27 @@ func newComponents(c componentConfig) components {
 			genOpts = append(genOpts, kubeconfig.LoginTimes(&logintimes.Recorder{Client: cli, Namespace: c.LoginTimesNamespace, Log: c.Log}))
 		}
 	}
+	var recorder *people.Recorder
+	var reconcileStore people.Store
+	if c.PeopleNamespace != "" {
+		if cli, err := dynamic.NewForConfig(c.RestConfig); err != nil {
+			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
+		} else {
+			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups}
+			genOpts = append(genOpts, kubeconfig.People(recorder))
+		}
+		// The leader's reconcile has a client of its own: a pass over many
+		// people must not use up the rate limit the sign-ins write with.
+		if cli, err := dynamic.NewForConfig(rest.CopyConfig(c.RestConfig)); err != nil {
+			c.Log.Warn().Err(kerr.Wrap("building the Person reconcile client", err)).Msg("people are not reconciled")
+		} else {
+			reconcileStore = people.NewStore(cli, c.PeopleNamespace)
+		}
+	}
 	return components{
-		Generator: kubeconfig.NewGenerator(c.RestConfig, genOpts...),
+		People:               recorder,
+		PeopleReconcileStore: reconcileStore,
+		Generator:            kubeconfig.NewGenerator(c.RestConfig, genOpts...),
 		Renewer: certrenewal.Options{
 			RestConfig: c.RestConfig,
 			Namespace:  c.StorageNamespace,

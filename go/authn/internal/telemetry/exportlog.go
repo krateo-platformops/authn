@@ -107,17 +107,13 @@ func (r *Reporter) Fail(signal Signal, err error, lost int) {
 		return
 	}
 	class := Class(err)
-	lostRecords := int64(lost)
+	gone := lostRecords(err, lost)
 	rejected, partial := Rejected(err)
-	if partial {
-		// Only the rejected ones are lost, not the whole batch.
-		lostRecords = rejected
-	}
 	r.mu.Lock()
 	o := r.outageOf(signal)
 	now := r.now()
 	o.failures++
-	o.lost += lostRecords
+	o.lost += gone
 	o.class = class
 	say := false
 	if !o.failing {
@@ -271,6 +267,19 @@ const ClassRejected = "rejected"
 // internal to the SDK, so the text is read, and only the number is kept, never
 // the collector's message.
 var partialSuccess = regexp.MustCompile(`(?s)OTLP partial success: .* \(([0-9]+) [a-z ]+ rejected\)`)
+
+// lostRecords is how many of a batch an export that ended with err lost: none
+// without an error, the rejected ones on a partial success, else all of them.
+// The log line and the authn.audit.export.failed counter both count with it.
+func lostRecords(err error, batch int) int64 {
+	if err == nil {
+		return 0
+	}
+	if rejected, partial := Rejected(err); partial {
+		return rejected
+	}
+	return int64(batch)
+}
 
 // Rejected is the number of records the collector rejected, when err says so.
 func Rejected(err error) (int64, bool) {

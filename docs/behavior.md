@@ -1634,6 +1634,85 @@ retried against the new version, up to 5 attempts.
 
 A failed write is logged (`sign-in times not recorded`, naming no one) and **never fails the sign-in**.
 
+### The Person object
+
+With `people.namespace` set (`AUTHN_PEOPLE_NAMESPACE`; off by default), authn keeps one `Person`
+(`person.authn.krateo.io/v1alpha1`, namespaced) per username in that namespace. It is what authn knows about the
+name, in one place that a reader can list: `kubectl get people -n <namespace> -l authn.krateo.io/state=Blocked`.
+
+- Name: `person-<h>`, `<h>` being the first 16 lowercase hex characters of the SHA-256 of the exact username.
+- Labels: `authn.krateo.io/username-label` (the username, when it is a valid label value) and
+  `authn.krateo.io/state`.
+- `spec.username`: required, 1 to 1024 characters, **immutable**.
+- `status.state`: `Reserved` (the name is held for an identity that has not signed in), `Active` (the person has
+  signed in) or `Blocked` (written by a later step, never by a sign-in). `status.strategy`, `status.principal`,
+  `status.credentialUntil` (when the credential of the last sign-in ends), `status.stepUpUntil` (when the last
+  step-up's credential ends), `status.validAfter` (reserved for the removal process).
+- `status.issuedGroups`, **only with `people.includeGroups: true`** (default false): exactly the groups issued with
+  the last session credential, after `onlyAllowedGroups` and every check, without authn's own `krateo:principal:*` and
+  `krateo:loa:*` marks. **They are as issued at the last sign-in, valid at most until `credentialUntil`, and not what
+  the identity provider says today.** At most 256 groups of at most 256 characters (a longer group is left out, the
+  257th and later are cut). A step-up never changes it. With the option off a value that is there is removed at the
+  next write.
+- No last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no credential, no
+  address, no identity provider id.
+- There is **no status subresource**: the label and the status are written in one update, so a reader never sees a
+  label that says one thing and a status another.
+
+What writes it, all as authn's own ServiceAccount:
+
+| Event | Effect |
+|---|---|
+| A successful sign-in of a person (basic, oidc, ldap, oauth) | `Active`, with `strategy`, `principal`, `credentialUntil`. Created if missing; a `Reserved` object becomes `Active`. |
+| A successful step-up | `stepUpUntil`; created `Active` if missing; `Reserved` becomes `Active`. |
+| `POST /usernames/reserve` | `Reserved`, only if there is no object. A repeat of the same reserve creates it if a write failed earlier. A person who has signed in is never turned back into a reservation. |
+| `POST /usernames/release` that deleted the reservation | the object is **deleted**, with the uid and resourceVersion it read as preconditions, and only when it is `Reserved`. A person who signs in between the read and the delete wins. |
+
+A sign-in never overwrites a `Blocked` state or `validAfter`. A service identity's credential, a delegated token and a
+refused or failed issuance write nothing.
+
+**A failed write never fails or delays a sign-in beyond two seconds.** The write runs inside the sign-in, with a total
+deadline of two seconds and up to 5 attempts on a conflict. A failure is logged (`person not recorded`, naming no
+one), at most once a minute.
+
+**A failed write is not forgotten.** Consumers act on a change of the object (they create things for a new person), so:
+- The process retries it after about 5, 15 and 45 seconds, in the background, never in the way of the sign-in. Each
+  retry carries the newest state of that person: a later sign-in replaces an older pending one, a pending step-up is
+  kept beside it, a release replaces everything. **A retry never goes back behind what is stored**: if the person signed
+  in (or stepped up) again at another replica meanwhile, the older `credentialUntil`, strategy and groups are not put
+  back. The first write, inside the sign-in, is written as it is. At most 1024 people wait at once; after the last retry the write is
+  dropped with a log line (`person not recorded: the retries failed`).
+- The leader reconciles from the truth at start and about every 5 minutes (`people reconcile done` on the first pass and
+  whenever it wrote). It compares the session Secrets with the objects, reading only their annotations (username,
+  strategy, groups, `certificate-not-after`, claim) and, for a reservation, its shape. It creates or corrects what is
+  missing or wrong, **writes only a real difference, never touches a `Blocked` state or `validAfter`, never moves
+  `credentialUntil` back, and deletes nothing except a `Reserved` object whose reservation is gone.** The Secrets are
+  listed page by page and the objects once per pass, page by page, and compared in memory: only what differs goes
+  through a write, so a pass over unchanged people reads and writes nothing. The reconcile has a client of its own, so
+  it does not use up the rate limit of the sign-ins. A session's username is its annotation, or else its certificate's
+  CommonName; **never the Secret's name** (john.doe's Secret is `johndoe-clientconfig`). A session that names nobody
+  (no annotation, no readable certificate: a stripped one without the annotation) is skipped and counted as `unnamed`
+  in the log line. A reservation is read from its annotation only. An object without a Secret is left as it is, except a
+  `Reserved` one whose reservation is gone. That also gives an object to every person who signed in **before** `people.namespace` was set
+  or before the upgrade, within one pass of the leader starting, and it heals a write that was lost with the process.
+
+**Every sign-in changes the object**, because `credentialUntil` is the new credential's end: a consumer that watches
+the objects sees each sign-in.
+
+**A rule may act on the object, but it is no answer to whether somebody may do something now** (the token and the certificate are; only authn writes the object, so it can be trusted for what it says). **A missing object means "unknown", not "has not signed in".** It is
+written after the credential was issued, and until the leader's next pass a person may have none (the first pass runs
+when the leader starts).
+
+The chart (see [configuration](./configuration.md)) renders a ValidatingAdmissionPolicy that lets only authn's
+ServiceAccount create or update a Person, and delete one only when it is `Reserved`. A delete by anybody else is left
+to RBAC (the removal process, the namespace controller and the garbage collector need it); a process that removes a
+person needs the `delete` verb on `people` in that namespace from its own Role.
+
+Every credential Secret authn writes for a session, a step-up or a delegated token carries the annotation
+`authn.krateo.io/issued-at`: when the stored credential was issued, RFC 3339 UTC in whole seconds. A delegated
+credential that authn keeps (the stored one is still usable) keeps its own `issued-at`. It is not authorization
+content and is not one of the audit's content keys.
+
 **Leaving.** The RoleBinding is a grant and the ConfigMap is personal data, so the three objects are tied together:
 
 - All three carry the label `identity.krateo.io/user=<usernames.Bounded(username, 56)>` (plumbing's frozen scheme, the

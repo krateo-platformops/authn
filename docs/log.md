@@ -14,6 +14,32 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — the Person object (authn#260, step 1)
+- **Added:** the `Person` kind (`person.authn.krateo.io/v1alpha1`, namespaced) and the chart value
+  `people.namespace` (default empty: nothing is rendered or written). With it set, authn writes one object per
+  username at every successful sign-in of a person, at step-up, at reserve and, for a `Reserved` object, deletes it at
+  release. `spec.username` is immutable; no status subresource, so label and status are one write; a failed write
+  never fails a sign-in (two-second deadline, logged at most once a minute).
+- **Added:** the annotation `authn.krateo.io/issued-at` on every credential Secret authn writes for a session, a
+  step-up or a delegated token.
+- **Chart:** the namespace, authn's Role and RoleBinding, a reader Role bound to nobody, and a
+  ValidatingAdmissionPolicy that lets only authn's ServiceAccount write a Person (Kubernetes 1.30 or later).
+- **Added:** `people.includeGroups` (default false): `status.issuedGroups`, the groups issued with the last session
+  credential without authn's marks, at most 256 of 256 characters; as issued at the last sign-in, valid at most until
+  `credentialUntil`. Off, an existing list is removed at the next write.
+- **Reliable:** a failed write is retried in the process after about 5, 15 and 45 seconds with the newest state of
+  that person, and the leader reconciles the objects from the session Secrets at start and every 5 minutes (writes
+  only a difference, never touches `Blocked` or `validAfter`, deletes only a `Reserved` object whose reservation is
+  gone). Every sign-in changes the object: `credentialUntil` is new.
+- **Upgrade:** the `authn-crds` chart (a sixth CRD) first, then authn with `people.namespace`. The leader creates the
+  objects of people who signed in before, within one pass.
+- **Not here:** blocking, ending a person's credentials and the removal process come later.
+
+## 2026-12-22 (unreleased) — `authn.audit.export.failed` counts only what is lost
+
+When a collector takes a delivery of audit records and rejects some of them, the counter now adds the number
+rejected, as the log line does. It added the whole delivery.
+
 ## 2026-12-22 (unreleased) — a failed OTLP export is a line of authn's log
 
 A failed export of audit records, metrics or traces used to be the OpenTelemetry SDK's plain text on

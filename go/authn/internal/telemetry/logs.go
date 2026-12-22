@@ -87,8 +87,8 @@ func countFailures(e sdklog.Exporter, mp metric.MeterProvider) (sdklog.Exporter,
 
 func (e failureCountingExporter) Export(ctx context.Context, records []sdklog.Record) error {
 	err := e.Exporter.Export(ctx, records)
-	if err != nil {
-		e.failed.Add(ctx, int64(len(records)))
+	if n := lostRecords(err, len(records)); n > 0 {
+		e.failed.Add(ctx, n)
 	}
 	return reportLogs(err, records)
 }

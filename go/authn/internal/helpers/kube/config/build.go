@@ -200,6 +200,22 @@ func LoginTimes(r LoginRecorder) GeneratorOption {
 	}
 }
 
+// PersonRecorder records what happens to a person's name on the Person object
+// (internal/people): a sign-in, and a step-up. Neither may fail or delay the
+// issuance beyond the recorder's own deadline.
+type PersonRecorder interface {
+	SignedIn(ctx context.Context, username, strategy, principal string, credentialUntil time.Time, groups []string)
+	SteppedUp(ctx context.Context, username, strategy, principal string, stepUpUntil time.Time)
+}
+
+// People makes Generate and GenerateStepUp record each person's sign-in and
+// step-up with r. Without it nothing is recorded.
+func People(r PersonRecorder) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.people = r
+	}
+}
+
 // ReservedGroupPrefixes makes every group that starts with one of prefixes,
 // and every username that starts with userinfo.ScopedUsernamePrefix, an
 // identity no credential is issued to, except the namespace-scoped delegated
@@ -340,6 +356,9 @@ type kubeconfigGenerator struct {
 	csrClient kubernetes.Interface
 	// loginTimes stamps a person's sign-in; nil records nothing.
 	loginTimes LoginRecorder
+	// people records a person's sign-in and step-up on the Person object; nil
+	// records nothing.
+	people PersonRecorder
 	// reservedPrefixes are the delegation policies' group prefixes
 	// (ReservedGroupPrefixes).
 	reservedPrefixes []string
@@ -429,8 +448,25 @@ func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo useri
 	issued.Methods = NewIssueOptions(opts...).Proof.Methods()
 	if err == nil {
 		g.recordLogin(userInfo, issued.Claim, NewIssueOptions(opts...))
+		g.recordPerson(strategy, userInfo, issued.NotAfter, false)
 	}
 	return issued, err
+}
+
+// recordPerson records a person's sign-in (or, with stepUp, step-up) on the
+// Person object. The recorder bounds its own time and logs its own failure, so
+// nothing here can fail the issuance. Only a person is recorded: a credential
+// for a service identity carries no userinfo.HumanGroup.
+func (g *kubeconfigGenerator) recordPerson(strategy storage.Strategy, user userinfo.Info, notAfter time.Time, stepUp bool) {
+	if g.people == nil || !slices.Contains(user.GetGroups(), userinfo.HumanGroup) {
+		return
+	}
+	principal, _ := storage.PrincipalFor(strategy, "")
+	if stepUp {
+		g.people.SteppedUp(context.Background(), user.GetUserName(), string(strategy), principal, notAfter)
+		return
+	}
+	g.people.SignedIn(context.Background(), user.GetUserName(), string(strategy), principal, notAfter, user.GetGroups())
 }
 
 // recordLogin stamps a person's successful sign-in (LoginTimes). A failure is
@@ -516,6 +552,9 @@ func (g *kubeconfigGenerator) GenerateStepUp(strategy storage.Strategy, userInfo
 	issued, err := g.generateStepUp(strategy, userInfo, ttl, opts...)
 	issued.Claim = verifiedClaim(strategy, userInfo)
 	issued.Methods = NewIssueOptions(opts...).Proof.Methods()
+	if err == nil {
+		g.recordPerson(strategy, userInfo, issued.NotAfter, true)
+	}
 	return issued, err
 }
 

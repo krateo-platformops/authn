@@ -44,9 +44,11 @@ func TestMain(m *testing.M) {
 		envfuncs.SetupCRDs("../../crds", "serviceaccount.authn.krateo.io_serviceaccounts.yaml"),
 		envfuncs.SetupCRDs("../../crds", "ldap.authn.krateo.io_ldapconfigs.yaml"),
 		envfuncs.SetupCRDs("../../crds", "oidc.authn.krateo.io_oidcconfigs.yaml"),
+		envfuncs.SetupCRDs("../../crds", "person.authn.krateo.io_people.yaml"),
 		waitServed(mappings),
 		waitServed(ldapConfigs),
 		waitServed(oidcConfigs),
+		waitServed(peopleRes),
 		e2e.CreateNamespace(namespace),
 	).Finish(
 		envfuncs.DeleteNamespace(namespace),
