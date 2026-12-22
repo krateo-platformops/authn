@@ -5,8 +5,11 @@
 # authn's pods admit anyone on the public port, as without a policy, and only
 # the configured callers on the internal one (POST /usernames/check, and POST
 # /delegate/token when it serves TLS). Selecting
-# the pods for Ingress isolates every port the rules don't list, so both are
-# listed.
+# the pods for Ingress isolates every port the rules don't list, so all are
+# listed. The edge port (authn#252) is open like the public one unless
+# edge.clientAddress restricts it: then networkpolicy-edge.yaml admits only the
+# proxy there (policies on the same pods add up, so this one must not open it),
+# or, with edge.networkPolicy.managedExternally, the rule is made outside.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -28,4 +31,11 @@ spec:
           protocol: TCP
       from:
         {{- toYaml .Values.internal.networkPolicy.from | nindent 8 }}
+    {{- if not ((.Values.edge).clientAddress).enabled }}
+    # No `from`: the edge port is open like the public one while the switch is
+    # off (see the top of this file).
+    - ports:
+        - port: edge
+          protocol: TCP
+    {{- end }}
 {{- end }}

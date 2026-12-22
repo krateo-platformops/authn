@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/authn/apis/core"
+	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/certrenewal"
 	"github.com/krateo-platformops/authn/internal/credentialstrip"
 	"github.com/krateo-platformops/authn/internal/env"
@@ -63,6 +64,10 @@ func main() {
 	servicePort := flag.Int("port", env.Int("AUTHN_PORT", 8082), "port to listen on")
 	internalPort := flag.Int("internal-port", env.Int("AUTHN_INTERNAL_PORT", 8090),
 		"port of the internal listener, for in-cluster callers only (POST /usernames/check); never route it publicly")
+	edgePort := flag.Int("edge-port", env.Int("AUTHN_EDGE_PORT", 8092),
+		"port of the edge listener: the public routes, for the trusted edge proxy only; always served (authn#252)")
+	clientAddressHeader := flag.String("client-address-header", os.Getenv("AUTHN_CLIENT_ADDRESS_HEADER"),
+		"header the edge listener, and only it, reads the client's address from, for krateo.request.client_address; empty (the default) records none")
 	internalTLSCert := flag.String("internal-tls-cert-file", os.Getenv("AUTHN_INTERNAL_TLS_CERT_FILE"),
 		"certificate the internal listener serves TLS with (authn#145); with internal-tls-key-file, or neither for plain HTTP")
 	internalTLSKey := flag.String("internal-tls-key-file", os.Getenv("AUTHN_INTERNAL_TLS_KEY_FILE"),
@@ -383,7 +388,10 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("configuring the internal listener's TLS")
 	}
-	server, internalServer, err := newListeners(ro, log, *corsOn, *servicePort, *internalPort, internalTLS)
+	if *clientAddressHeader != "" && !auditlog.ValidClientAddressHeader(*clientAddressHeader) {
+		log.Fatal().Msg("client-address-header (AUTHN_CLIENT_ADDRESS_HEADER) must be a header name of letters, digits and hyphens, and not X-Forwarded-For")
+	}
+	server, internalServer, edgeServer, err := newListeners(ro, log, *corsOn, *servicePort, *internalPort, *edgePort, *clientAddressHeader, internalTLS)
 	if err != nil {
 		log.Fatal().Err(err).Msg("building the listeners")
 	}
@@ -519,6 +527,11 @@ func main() {
 		}
 	}()
 	go func() {
+		if err := edgeServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatal().Err(err).Msgf("could not listen on %s (edge)", edgeServer.Addr)
+		}
+	}()
+	go func() {
 		atomic.StoreInt32(&healthy, 1)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatal().Err(err).Msgf("could not listen on %s", server.Addr)
@@ -537,8 +550,8 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Both listeners stop accepting at once and drain together, within ctx.
-	shutdownErr := shutdownServers(ctx, server, internalServer)
+	// All three listeners stop accepting at once and drain together, within ctx.
+	shutdownErr := shutdownServers(ctx, server, internalServer, edgeServer)
 	if shutdownErr != nil {
 		log.Err(shutdownErr).Msg("server forced to shutdown")
 	}

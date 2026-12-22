@@ -104,6 +104,101 @@ internal:
       kind: ""  # Issuer or ClusterIssuer
       name: ""
 
+# authn's edge listener (authn#252): the public routes, served on a port of
+# their own for the one proxy in front of authn that you trust to say who the
+# client is. It is always served, on its own ClusterIP Service,
+# <release>-edge (port name edge; the container port is named too, so pods from
+# before an upgrade are not picked as endpoints during a rollout). The container
+# port NAME "edge" is a contract: other charts select authn's pods directly and
+# use that name, so it is never renamed (the number, edge.port, may change). It serves
+# exactly what the public port serves, with the same CORS.
+#
+# What it is for: authn's audit records say where a request came from in
+# krateo.request.source_ips, which starts with whatever the client and every
+# hop wrote in X-Forwarded-For and ends with the TCP peer, so it does not
+# establish who the client was. With edge.clientAddress on, authn also records
+# krateo.request.client_address, from one header, only when the request arrived
+# on this port. A record without the field means "not established".
+#
+# Turning it on is three steps, in this order:
+#   1. upgrade authn (this chart) with the switch off: nothing changes except
+#      the new Service and port;
+#   2. point the proxy's route to authn at <release>-edge, port edge.port, and
+#      have the proxy overwrite edge.clientAddress.header on every request with
+#      the address it established, and remove the header from a request when it
+#      has none; a proxy that appends or passes the client's own value on makes
+#      the record say what the client wrote;
+#   3. turn edge.clientAddress.enabled on and set edge.networkPolicy.from.
+# Steps 2 and 3 may be done in either order. NetworkPolicies only ever add
+# permissions: after step 3, check from an ordinary pod in authn's namespace that
+# the edge port is refused (docs/configuration.md gives the command), because any
+# other policy there that already allows all ports to authn's pods makes this
+# chart's rule restrict nothing.
+#
+# The address is only recorded: nothing in authn decides anything by it, and it
+# is never put in a log line or a span (it is personal data). X-Forwarded-For
+# never sets it. Exactly one header value that is one bare IP address
+# (audit.NormalizeClientAddress) counts; anything else leaves the field out,
+# without an error and without refusing the request.
+edge:
+  # The container port is NAMED "edge" (the number is this value): a contract, see
+  # above. Never renamed.
+  port: 8092
+  clientAddress:
+    # Off by default: the header is ignored on every port, the edge one too.
+    enabled: false
+    # The header the proxy writes the address in. A header name of letters,
+    # digits and hyphens, not X-Forwarded-For.
+    header: X-Krateo-Client-Address
+  # A NetworkPolicy so that only the proxy can reach the edge port. Rendered
+  # only with edge.clientAddress.enabled; with it off the edge port is open like
+  # the public one. It follows internal.networkPolicy: the public port stays
+  # open to everyone and the internal one stays restricted to its own peers
+  # (policies on the same pods add up, so the edge rule never opens another
+  # port).
+  # NetworkPolicies only add permissions: another policy that allows all ports to
+  # authn's pods makes this one restrict nothing. Check it after switching on, as
+  # docs/configuration.md (step 4 of "Turning on the client address") says.
+  networkPolicy:
+    # The peers allowed to reach the edge port, as in internal.networkPolicy.from
+    # (namespaceSelector and/or podSelector). Required, with the switch on:
+    # an empty list makes the chart refuse to render, because an empty `from`
+    # would admit everyone and let any pod forge the address. There is no
+    # default, since the chart does not know your proxy. For a Gateway API
+    # gateway that is the data plane's pods in the gateway's namespace, for
+    # example:
+    #
+    #   from:
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: <the gateway's namespace>
+    #       podSelector:
+    #         matchLabels:
+    #           gateway.networking.k8s.io/gateway-name: <the gateway's name>
+    #
+    # A pod label is not proof of identity: whoever may create pods in that
+    # namespace can copy it and then reach the edge port. Keep creating pods in
+    # the proxy's namespace to the proxy's own operators, or the address is only
+    # as trustworthy as they are.
+    from: []
+    # Set it only where the rule cannot be made here: a virtual cluster whose
+    # proxy runs in the host cluster, where this chart's policy cannot name the
+    # proxy's pods, and whether policies are synced to the host depends on the
+    # virtual cluster. true renders no edge rule at all, and you make it where
+    # the proxy and authn's synced pods are: a NetworkPolicy that selects authn's
+    # pods and allows TCP ingress to the edge port (edge.port, 8092 by default)
+    # from the proxy's pods only. It must not admit any other pod of either
+    # cluster. Because a policy that selects pods isolates every port it does
+    # not list, that rule must also list the public port and, unless another
+    # policy covers it, the internal one, as templates/networkpolicy-edge.yaml
+    # does here. In a virtual cluster the policy may not be synced to the host at
+    # all, so the rule has to be made in the host cluster, on the pods where they
+    # really run. Whoever administers a virtual cluster can replace its authn, and
+    # so can write any address into that cluster's own audit records; the host
+    # cluster's records are not affected. Nothing checks the rule: test that a pod
+    # that is not the proxy cannot reach the edge port.
+    managedExternally: false
+
 # Exact session-Secret names (authn#140). Off (the default), authn names a
 # user's session Secret as it always has: the username made DNS-1123 compatible
 # plus "-clientconfig", so john.doe and johndoe share johndoe-clientconfig.

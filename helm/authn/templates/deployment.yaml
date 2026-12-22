@@ -75,6 +75,9 @@ spec:
             - name: internal
               containerPort: {{ .Values.internal.port }}
               protocol: TCP
+            - name: edge
+              containerPort: {{ .Values.edge.port }}
+              protocol: TCP
           livenessProbe:
             {{- toYaml .Values.livenessProbe | nindent 12 }}
           readinessProbe:

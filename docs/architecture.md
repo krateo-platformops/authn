@@ -33,6 +33,9 @@ API.
    default `authn`, `main.go:75-76`), the JWT signing-key file and key ID
    (`JWT_SIGN_KEY_FILE` / `JWT_KID`), and the ServiceAccount-token audience
    (`AUTHN_SERVICEACCOUNT_AUDIENCE`, default `authn`, `main.go:78-80`).
+   Three servers run (`listeners.go`): the public one (`AUTHN_PORT`), the internal one (`AUTHN_INTERNAL_PORT`) and the
+   edge one (`AUTHN_EDGE_PORT`, authn#252), which serves the public routes behind the trusted proxy and is the only
+   one whose handler (`auditlog.EdgeClientAddress`) reads the client-address header; all three shut down together.
 2. **Logger.** zerolog to stdout, `info` unless `--debug` (`main.go:94-105`).
 3. **OpenTelemetry (binary default off; the chart turns it on).** `telemetry.Setup`
    initializes the gated traces/metrics pipelines and `telemetry.SetupLogs` the logs

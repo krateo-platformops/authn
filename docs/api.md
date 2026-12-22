@@ -145,6 +145,16 @@ A client's `<username>-clientconfig` Secret has no owner: removing a client from
 leaves it behind (it is how the name stays reserved, and it expires with its certificate). Delete it by
 hand when the identity is retired.
 
+### The edge listener
+
+A third port (`edge.port`, default `8092`, env `AUTHN_EDGE_PORT`) is always served. It is the **public** surface,
+route for route, with the same CORS and middleware, on its own ClusterIP Service `<release>-edge` (port name `edge`,
+target port named `edge`, so a pod from before an upgrade is not an endpoint of it). It differs in one thing: with
+`edge.clientAddress.enabled`, it reads the one header the edge proxy overwrites and records its value as
+`krateo.request.client_address` ([behavior](./behavior.md#audit-records)). It serves none of the internal listener's
+paths, and `TestEdgeSurfaceIsThePublicSurface` pins both. It must differ from the public and internal ports;
+authn refuses to start otherwise. The container port NAME `edge` is a contract: charts that select authn's pods directly use it as their `targetPort`, so it is never renamed (the number may change). `TestChartEdgePortNameIsAContract` pins the Deployment's port name and the Service's `targetPort`.
+
 ### The internal listener
 
 A second port (`internal.port`, default `8090`, env `AUTHN_INTERNAL_PORT`) serves calls only

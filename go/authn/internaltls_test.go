@@ -104,7 +104,7 @@ func TestInternalListenerServesOnlyTLS(t *testing.T) {
 		reached.Add(1)
 		_, _ = io.WriteString(w, "checked")
 	})
-	_, internal, err := newServers(http.NotFoundHandler(), handler, 8082, 8090, cfg)
+	_, internal, _, err := newServers(http.NotFoundHandler(), handler, http.NotFoundHandler(), 8082, 8090, 8092, cfg)
 	require.NoError(t, err)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

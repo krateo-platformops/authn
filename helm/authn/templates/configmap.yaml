@@ -7,6 +7,12 @@ metadata:
 data:
   AUTHN_PORT: "{{ .Values.service.port }}"
   AUTHN_INTERNAL_PORT: "{{ .Values.internal.port }}"
+  AUTHN_EDGE_PORT: "{{ .Values.edge.port }}"
+  {{- if ((.Values.edge).clientAddress).enabled }}
+  # The header authn reads the client's address from, on the edge port only
+  # (authn#252). Absent, authn reads none.
+  AUTHN_CLIENT_ADDRESS_HEADER: {{ .Values.edge.clientAddress.header | quote }}
+  {{- end }}
   {{- if (((.Values.internal).tls).issuerRef).name }}
   # The internal listener's TLS (authn#145): the files of the mounted
   # <release>-internal-tls Secret.

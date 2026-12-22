@@ -48,6 +48,11 @@ changes. Every flag of the binary has an env fallback (`go/authn/main.go:49-80`)
 | `internal.networkPolicy.enabled` | `true` | A NetworkPolicy on authn's pods: the public port (`http`) stays open, the internal port admits only `internal.networkPolicy.from`. Enforced only where the cluster's network enforces NetworkPolicies. |
 | `internal.tls.issuerRef` | `{kind: "", name: ""}` (TLS off) | A cert-manager CA `Issuer` or `ClusterIssuer` (`kind` one of the two) to serve the internal listener over TLS only (#145): the chart requests a Certificate for `<release>-internal.<namespace>.svc` (and its short forms), mounts `<release>-internal-tls`, and sets `AUTHN_INTERNAL_TLS_CERT_FILE`/`AUTHN_INTERNAL_TLS_KEY_FILE`. Callers trust the CA through a trust-manager Bundle. |
 | `internal.networkPolicy.from` | identity-lifecycle's controller pods (`app.kubernetes.io/name` and `app.kubernetes.io/instance`: `identity-lifecycle`) in authn's namespace | NetworkPolicy ingress peers (`namespaceSelector` and/or `podSelector`) allowed to reach the internal port. Never empty: the chart refuses an empty list, which would admit everyone. A gateway that uses `POST /delegate/token` must be listed here too; the list replaces the default, so keep the entries still needed. |
+| `edge.port` | `8092` | The edge listener (its container port is named `edge`, a contract other charts select pods by; the number may change, the name never does): the public routes, for the trusted edge proxy, served by the ClusterIP Service `<release>-edge`; always on; feeds `AUTHN_EDGE_PORT`. Must differ from `service.port` and `internal.port`. |
+| `edge.clientAddress.enabled` | `false` | Read the client's address from `edge.clientAddress.header`, on the edge port only, and record it as `krateo.request.client_address` ([behavior](./behavior.md#audit-records)). Off: the header is ignored on every port, the edge one too. Feeds `AUTHN_CLIENT_ADDRESS_HEADER` (set only when on). |
+| `edge.clientAddress.header` | `X-Krateo-Client-Address` | The header the proxy overwrites with the address it established. Letters, digits and hyphens; never `X-Forwarded-For`. |
+| `edge.networkPolicy.from` | `[]` | The NetworkPolicy peers allowed to reach the edge port (`namespaceSelector` and/or `podSelector`, as in `internal.networkPolicy.from`). **Required with `edge.clientAddress.enabled`** (the schema and the template both refuse an empty one: it would admit everyone and let any pod forge the address) unless `managedExternally`. No default: the chart does not know your proxy. For a Gateway API gateway use its namespace plus the label `gateway.networking.k8s.io/gateway-name`. A pod label is not proof: whoever may create pods in that namespace can copy it. |
+| `edge.networkPolicy.managedExternally` | `false` | `true` renders no edge rule, for a virtual cluster whose proxy runs in the host cluster. The rule must then be made where the proxy and authn's synced pods are: a NetworkPolicy selecting authn's pods that allows TCP ingress to the edge port from the proxy's pods only, and, because a policy that selects pods isolates every port it does not list, also keeps the public port (and the internal port, unless another policy covers it) as they are. In a virtual cluster the policy may not be synced to the host at all, so the rule has to be made in the host cluster, on the pods where they really run. Whoever administers a virtual cluster can replace its authn, and so can write any address into that cluster's own audit records; the host cluster's records are not affected. Test that a pod that is not the proxy cannot reach the edge port. |
 | `exactUsernames.enabled` | `false` | Exact session-Secret names ([#140](https://github.com/krateo-platformops/authn/issues/140)) and the identity keys ([#144](https://github.com/krateo-platformops/authn/issues/144)); feeds `AUTHN_EXACT_USERNAMES` (`"true"`/`"false"`). On, a session Secret is `<username>-clientconfig` exactly (an identity source's name that can't be is refused, `name_not_issued`), is read exact-then-legacy with an ownership check, and every Secret authn writes carries `authn.krateo.io/username` and the labels `authn.krateo.io/principal` and `authn.krateo.io/username-label`, which a startup backfill stamps where absent. **Turn it on for a cluster only once** snowplow's exact-then-legacy reader (snowplow#1382) is rolled out there **and** the Kyverno tenant handover is done (`tenant-namespace-on-login` deleted, acmp's tenant-policy design §3.2 step 3). installer sets it per cluster. With it on, authn refuses to start unless `AUTHN_USERNAME` is already lowercase `[-a-z0-9]` of at most 63 characters (the default `authn` is). Don't also set `env.AUTHN_EXACT_USERNAMES`: the chart fails to render, naming the value to set. Adding this chart version renders the new ConfigMap key even with the flag off, which changes `checksum/configmap` and rolls the pod once. See [behavior](./behavior.md#exact-session-secret-names-exactusernames). |
 | `expiredCredentials.strip` | `false` | Strip a person's expired credential, keep the Secret; feeds `AUTHN_STRIP_EXPIRED_CREDENTIALS` (`"true"`/`"false"`). On, the leader replica removes the expired client certificate, key and any kubeconfig or token data from the `<username>-clientconfig` Secret of a basic, ldap, oauth or oidc identity every 5 minutes, and **keeps** the Secret with its claim, labels, annotations and owners, since the claim is what admits the person's next sign-in (deleting it would make that sign-in a first claim, refused `name_bound`). Only a Secret with a claim (and, with `exactUsernames`, the username annotation) is stripped; the rest is kept. Don't also set `env.AUTHN_STRIP_EXPIRED_CREDENTIALS`: the chart fails to render. The ConfigMap key renders even with it off, so upgrading rolls the pod once. Needs no new RBAC (authn already updates Secrets in its namespace). See [behavior](./behavior.md#expired-credentials-are-stripped-never-deleted). |
 | `loginTimes.namespace` | unset | Where each person's sign-in times are recorded; feeds `AUTHN_LOGIN_TIMES_NAMESPACE`. Set, the chart creates the namespace (kept on uninstall) and authn's Role in it (ConfigMaps, Roles and RoleBindings: get, create, update; delete on Roles only; update on `rolebindings/finalizers`; nothing cluster-scoped), and every successful basic, oidc, ldap or oauth sign-in writes `login-times-<h>` there. Unset, nothing is recorded and nothing is created. No schema default. Don't also set `env.AUTHN_LOGIN_TIMES_NAMESPACE`: the chart fails to render. See [behavior](./behavior.md#sign-in-times-previouslogin-and-lastlogin). |
@@ -88,6 +93,8 @@ Chart defaults first, then the env vars the binary reads beyond what the chart s
 | `AUTHN_DEBUG` | `false` | Debug-level logging, which includes each OIDC and OAuth sign-in's name, username, email, groups and avatar URL, and the values a RESTAction adds. Don't leave it on in production. |
 | `AUTHN_PORT` | `8082` (chart sets = `service.port`) | Listen port. |
 | `AUTHN_INTERNAL_PORT` | `8090` (chart sets = `internal.port`) | Internal listener port, for in-cluster callers only. authn refuses to start when it equals `AUTHN_PORT`. |
+| `AUTHN_EDGE_PORT` | `8092` (chart sets = `edge.port`) | Edge listener port: the public routes, for the trusted edge proxy. authn refuses to start when it equals `AUTHN_PORT` or `AUTHN_INTERNAL_PORT`. |
+| `AUTHN_CLIENT_ADDRESS_HEADER` | unset (chart sets it with `edge.clientAddress.enabled`); flag `--client-address-header` | The header the edge listener, and only it, reads the client's address from. Unset: none is read. authn refuses to start with `X-Forwarded-For` or a name that is not letters, digits and hyphens. |
 | `AUTHN_INTERNAL_TLS_CERT_FILE`, `AUTHN_INTERNAL_TLS_KEY_FILE` | unset (chart sets both with `internal.tls.issuerRef`) | The internal listener's certificate and key (#145): set, it serves TLS 1.2+ only and reloads the pair when the files change; unset, plain HTTP. authn refuses to start with only one set, or a pair that doesn't load. |
 | `AUTHN_LOGIN_TIMES_NAMESPACE` | unset | Namespace for each person's sign-in times (`loginTimes.namespace`); flag `--login-times-namespace`. Empty records none. |
 | `AUTHN_NAMESPACE` | chart: release namespace | Where generated `AuthInfo` Secrets are stored. |
@@ -119,3 +126,41 @@ The CRDs are chart **templates**, not files in the chart's `crds/` directory, so
 `helm show crds` prints nothing and Helm upgrades them like any other resource. To
 inspect a version's schema, render it:
 `helm template x oci://ghcr.io/krateo-platformops/charts/authn-crds --version X.Y.Z`.
+
+## Turning on the client address (authn#252)
+
+Before this, records do not establish the client's address: `krateo.request.source_ips` is whatever `X-Forwarded-For`
+carried plus the TCP peer. After it, a record has `krateo.request.client_address` only when an edge proxy you trust
+established it, and a record **without** it means "not established", never "no client". Upgrade authn first, then do
+the other two steps in either order:
+
+1. Upgrade the chart with the defaults. The only visible change is the new Service `<release>-edge` and port `8092` (the
+   internal policy also lists that port open, so nothing is closed). Records are as before.
+2. Move the proxy's route to authn from the public Service (`service.port`) to `<release>-edge:8092`. The proxy must **overwrite**
+   the header (`X-Krateo-Client-Address` unless you set another) on every request with the address it established, and
+   **remove** it from a request for which it has none. A proxy that appends, or lets the client's own value through,
+   makes the record say what the client wrote.
+3. Set `edge.clientAddress.enabled: true` and `edge.networkPolicy.from` to the proxy's pods (in a virtual cluster whose
+   proxy is in the host cluster, `edge.networkPolicy.managedExternally: true` and make the rule in the host cluster).
+
+4. **Check it, and don't rely on the address before it passes.** NetworkPolicies only ever add permissions. If any other
+   policy already allows ingress to authn's pods on all ports, the edge rule restricts nothing and any pod that policy
+   admits can write a false address. From an ordinary pod in authn's own namespace (not the proxy), a connection to
+   `<release>-edge:8092` must FAIL while one to the public port succeeds (the second shows the test pod works):
+
+   ```sh
+   kubectl --context <ctx> -n <authn-namespace> run edge-check --rm -i --restart=Never \
+     --image=docker.io/curlimages/curl:8.24.0 --command -- sh -c '
+       curl -sS -m 5 -o /dev/null http://<release>:<service.port>/health && echo "public port: reachable (expected)";
+       curl -sS -m 5 -o /dev/null http://<release>-edge:8092/health && echo "EDGE PORT REACHABLE: do not trust the address" || echo "edge port: refused (expected)"'
+   ```
+
+   If the edge port is reachable, find the policy that admits the pod (`kubectl -n <authn-namespace> get networkpolicy -o yaml`:
+   a rule with no `ports` or no `from` that selects authn's pods) and narrow it. Repeat from a pod in another namespace.
+   CI proves that this check detects an allow-all policy and passes once it is removed (`go/authn/hack/edge-proof`).
+
+   When the switch is turned on, authn may start believing the header a moment before the cluster has applied the new
+   policy, so don't rely on addresses recorded during the change.
+
+It relies on the cluster enforcing NetworkPolicy, which `go/authn/hack/cluster-check/cluster-check.sh` checks (C5), and on
+nobody but the proxy being able to create pods that match `from`.

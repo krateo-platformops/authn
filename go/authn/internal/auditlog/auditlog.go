@@ -214,6 +214,9 @@ func (r *Recorder) request(req *http.Request, ev *audit.Event, keep []string) {
 	}
 	ev.RequestURI = uri
 	ev.SourceIPs = sourceIPs(req)
+	// The one place every record of a received request takes it from: set only
+	// by the edge listener's handler, empty on every other listener.
+	ev.ClientAddress = ClientAddress(req.Context())
 	ev.UserAgent = req.UserAgent()
 	ev.ReceivedTime = ReceivedAt(req.Context())
 }
