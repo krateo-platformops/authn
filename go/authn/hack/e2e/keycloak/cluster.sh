@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Keycloak step-up e2e on an existing cluster, the one in KUBECONFIG: authn
 # installed with helm, Keycloak in start-dev and the OIDCConfigs, all in
-# namespace NS; then realm.sh, stepup.sh, guard.sh and fullpath.sh. kind.sh runs it on a kind cluster
+# namespace NS; then realm.sh, stepup.sh, guard.sh, fullpath.sh and secondfactor.sh. kind.sh runs it on a kind cluster
 # with authn built from git. On any other cluster (GKE, ...) run it directly,
 # against a published release:
 #
@@ -15,7 +15,7 @@
 #   AUTHN_CHART=              or a local chart directory, with CRDS_DIR and AUTHN_HELM_ARGS (kind.sh sets them)
 #   AUTHN_IMAGE_DIGEST=       optional: fail unless the running authn pod's imageID ends with this (sha256:...)
 #   JWT_KID=authn-e2e-key-1   jwt.kid; the signing key Secret is created once, as authn-jwt-signing-key
-#   KC_IMAGE=quay.io/keycloak/keycloak:26.4   KC_PULL_POLICY=IfNotPresent
+#   KC_IMAGE=quay.io/keycloak/keycloak:26.8.3   KC_PULL_POLICY=IfNotPresent
 #   WORKDIR=${TMPDIR:-/tmp}/authn-e2e-keycloak
 #   SKIP=                     passed to stepup.sh, e.g. "d e f" for a quick run (f, the
 #                             step-up sweep, waits for a real expiry: about 20 minutes)
@@ -46,7 +46,7 @@ AUTHN_CHART=${AUTHN_CHART:-}
 CRDS_DIR=${CRDS_DIR:-}
 AUTHN_IMAGE_DIGEST=${AUTHN_IMAGE_DIGEST:-}
 JWT_KID=${JWT_KID:-authn-e2e-key-1}
-KC_IMAGE=${KC_IMAGE:-quay.io/keycloak/keycloak:26.4}
+KC_IMAGE=${KC_IMAGE:-quay.io/keycloak/keycloak:26.8.3}
 KC_PULL_POLICY=${KC_PULL_POLICY:-IfNotPresent}
 WORKDIR=${WORKDIR:-${TMPDIR:-/tmp}/authn-e2e-keycloak}
 KC_HOST=keycloak.$NS.svc:8080
@@ -168,6 +168,9 @@ TEST_USER=$REWRITE_USER "$HERE/realm.sh" >/dev/null || die "realm.sh ($REWRITE_U
 FP_CLIENT=portal-fullpath FP_USER=carol FP_RESERVED_USER=frank
 CLIENT_ID=$FP_CLIENT FULL_PATH=true TEST_USER=$FP_USER TEST_GROUP=admins,team/dev "$HERE/realm.sh" >/dev/null || die "realm.sh ($FP_USER)"
 CLIENT_ID=$FP_CLIENT FULL_PATH=true TEST_USER=$FP_RESERVED_USER TEST_GROUP=krateo:pam:x "$HERE/realm.sh" >/dev/null || die "realm.sh ($FP_RESERVED_USER)"
+# The second factor e2e (secondfactor.sh): $SF_PLAIN is in devs (not listed) through the full-path client; $FP_USER (admins) is the listed person.
+SF_PLAIN=dave
+CLIENT_ID=$FP_CLIENT FULL_PATH=true TEST_USER=$SF_PLAIN TEST_GROUP=devs "$HERE/realm.sh" >/dev/null || die "realm.sh ($SF_PLAIN)"
 
 step "OIDCConfigs keycloak (stepUp maxAge 5m), keycloak-stale (maxAge 60s, for d and e), keycloak-sweep (ttl 10m, for f), keycloak-nomaxage (maxAge 60s, sendMaxAge false, for g)"
 kubectl -n "$NS" create secret generic keycloak-portal --from-literal=clientSecret="$CLIENT_SECRET" \
@@ -235,6 +238,13 @@ OIDC_NAME=keycloak AUTHN_NAMESPACE=$NS WORKDIR=$WORKDIR/guard EXACT_TOGGLE=$EXAC
 
 step "fullpath.sh"
 AUTHN_NAMESPACE=$NS FP_USER=$FP_USER FP_RESERVED_USER=$FP_RESERVED_USER WORKDIR=$WORKDIR/fullpath "$HERE/fullpath.sh" || RC=1
+
+step "secondfactor.sh (secondFactor.requiredGroups [/admins] from here on)"
+helm upgrade authn "${CHART[@]}" -n "$NS" --reuse-values --set-json 'secondFactor.requiredGroups=["/admins"]' --wait --timeout 4m >/dev/null \
+  || die "helm upgrade (secondFactor.requiredGroups)"
+kubectl -n "$NS" rollout status deploy/authn --timeout=180s
+AUTHN_NAMESPACE=$NS SF_USER=$FP_USER SF_PLAIN=$SF_PLAIN SF_CLIENT=$FP_CLIENT SF_OIDC_NOBLOCK=keycloak-fullpath-open WORKDIR=$WORKDIR/secondfactor \
+  "$HERE/secondfactor.sh" || RC=1
 
 step "authn warnings and errors"
 kubectl -n "$NS" logs deploy/authn | jq -Rrc 'fromjson? | select(.level=="error" or .level=="warn") | {level, message, error}' 2>/dev/null | sort | uniq -c | head -20

@@ -9,7 +9,7 @@
 #   REF=HEAD                  the authn ref to build (git archive of it: uncommitted changes are not included)
 #   CLUSTER=authn-keycloak    the kind cluster; it gets its own kubeconfig file in WORKDIR
 #   KEEP=0                    1: keep the cluster afterwards
-#   KC_IMAGE=quay.io/keycloak/keycloak:26.4
+#   KC_IMAGE=quay.io/keycloak/keycloak:26.8.3
 #   WORKDIR=${TMPDIR:-/tmp}/authn-e2e-keycloak
 #   AUTHN_HELM_EXTRA=         more helm arguments for authn, appended to the image ones (e.g. "--set pam.stepUpMaxAge=5m")
 #   SKIP=                     passed to stepup.sh, e.g. "d e f" for a quick run (f, the
@@ -22,7 +22,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(git -C "$HERE" rev-parse --show-toplevel)
 REF=${REF:-HEAD}
 CLUSTER=${CLUSTER:-authn-keycloak}
-KC_IMAGE=${KC_IMAGE:-quay.io/keycloak/keycloak:26.4}
+KC_IMAGE=${KC_IMAGE:-quay.io/keycloak/keycloak:26.8.3}
 WORKDIR=${WORKDIR:-${TMPDIR:-/tmp}/authn-e2e-keycloak}
 mkdir -p "$WORKDIR"
 export KUBECONFIG=$WORKDIR/kubeconfig LC_ALL=C

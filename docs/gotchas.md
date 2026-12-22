@@ -194,7 +194,7 @@ With `secondFactor.requiredGroups` set (authn#255), a person in a listed group i
 OIDCConfig without `spec.secondFactor`: those can't prove a factor, so they don't. That includes a **basic `admin` user whose group is listed**: keep a
 way in that doesn't depend on it before you list the group. A ServiceAccount mapping is not checked. Five more things:
 - `amr` is read from the **validated token as a set**. A claim that is one string, or holds anything but strings, proves nothing, and after the methods'
-  maximum age at the provider it is an empty list. The sign-in in which a person first registers a factor says `[pwd]` only: the next one proves it.
+  maximum age at the provider it is an empty list. A session without a second factor says `[pwd]` only and is refused `SecondFactorRequired`; a later sign-in with the code is admitted.
 - An entry covers `/admins` and `/admins/x`, never `admins` or `/admins2`; list both forms if your sources send both.
 - authn's own session token on `/delegate`, `/exchange` and the pam exchange is not re-checked: sessions issued before the list was set live to their end.
 - An offline token from an identity provider doesn't pick up a proof given later: after `SecondFactorRequired` on `/delegate` the agent is connected again.

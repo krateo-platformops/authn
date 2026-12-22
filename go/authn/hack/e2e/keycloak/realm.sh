@@ -21,6 +21,9 @@
 #   - confidential client $CLIENT_ID (standard flow only, redirect URI
 #     $REDIRECT_URI, browser flow overridden to browser-stepup, a "groups"
 #     claim mapper). The default "acr" client scope puts acr in the ID token.
+#   - the amr claim (authn#255): the "amr" mapper on the client, and a reference value on the steps that
+#     give a factor: pwd on the password form, otp on the OTP form, each kept for $REF_MAX_AGE seconds
+#     (default 36000, Keycloak's longest SSO session: once it has passed, the value leaves amr)
 #   - the groups in $TEST_GROUP (a comma-separated list; "team/dev" is the group
 #     dev under the group team, both created) and user $TEST_USER in them, with a password and a TOTP
 #     credential whose key is $TOTP_SEED. The user is deleted and recreated
@@ -38,7 +41,7 @@
 #   FULL_PATH=false        the groups mapper's "full.path": false puts the bare group
 #                          names in the claim (today's behaviour), true the full paths
 #                          ("/admins", "/team/dev")
-#   ACR_LOA_MAP={"silver":1,"gold":2}          LOA2_MAX_AGE=0
+#   ACR_LOA_MAP={"silver":1,"gold":2}          LOA2_MAX_AGE=0          REF_MAX_AGE=36000
 #
 # Needs bash, curl, jq.
 set -euo pipefail
@@ -48,6 +51,7 @@ KC_ADMIN_USER=${KC_ADMIN_USER:-admin}
 KC_ADMIN_REALM=${KC_ADMIN_REALM:-master}
 REALM=${REALM:-krateo}
 LOA2_MAX_AGE=${LOA2_MAX_AGE:-0}
+REF_MAX_AGE=${REF_MAX_AGE:-36000}
 read -ra CURL_X <<<"${KC_CURL_ARGS:-}"
 
 kc() { curl -sS --fail-with-body "${CURL_X[@]}" "$@"; }
@@ -72,6 +76,17 @@ set_loa() {
   if [[ -n "$cfg" ]]; then adm PUT "/$REALM/authentication/config/$cfg" -d "$(jq -c --arg id "$cfg" '.id=$id' <<<"$body")" >/dev/null
   else adm POST "/$REALM/authentication/executions/$id/config" -d "$body" >/dev/null; fi
   log "$1: level $2, max age $3s"
+}
+
+# set_ref <subflow> <provider> <value>: the amr value the step gives (a config per execution, its alias unique in the realm).
+set_ref() {
+  local ex id cfg body
+  ex=$(executions "$1" | jq -c --arg p "$2" 'map(select(.providerId==$p))[0]')
+  id=$(jq -r .id <<<"$ex"); cfg=$(jq -r '.authenticationConfig // empty' <<<"$ex")
+  body=$(jq -nc --arg a "ref-$3" --arg v "$3" --arg m "$REF_MAX_AGE" '{alias:$a, config:{"default.reference.value":$v, "default.reference.maxAge":$m}}')
+  if [[ -n "$cfg" ]]; then adm PUT "/$REALM/authentication/config/$cfg" -d "$(jq -c --arg id "$cfg" '.id=$id' <<<"$body")" >/dev/null
+  else adm POST "/$REALM/authentication/executions/$id/config" -d "$body" >/dev/null; fi
+  log "$1: $2 gives amr $3 for ${REF_MAX_AGE}s"
 }
 
 if [[ "${1:-}" == loa2-max-age ]]; then
@@ -122,6 +137,8 @@ add_exec loa2 conditional-level-of-authentication; require loa2 conditional-leve
 add_exec loa2 auth-otp-form;                       require loa2 auth-otp-form REQUIRED
 set_loa loa1 1 36000
 set_loa loa2 2 "$LOA2_MAX_AGE"
+set_ref loa1 auth-username-password-form pwd
+set_ref loa2 auth-otp-form otp
 FLOW_ID=$(adm GET "/$REALM/authentication/flows" | jq -r '.[]|select(.alias=="browser-stepup").id')
 executions browser-stepup | jq -r '.[] | "realm.sh:   \("  " * .level)\(.displayName)  \(.requirement)"'
 
@@ -146,6 +163,11 @@ MID=$(adm GET "/$REALM/clients/$CID/protocol-mappers/models" | jq -r '.[]|select
 if [[ -z "$MID" ]]; then adm POST "/$REALM/clients/$CID/protocol-mappers/models" -d "$MAPPER" >/dev/null
 else adm PUT "/$REALM/clients/$CID/protocol-mappers/models/$MID" -d "$(jq -c --arg id "$MID" '.id=$id' <<<"$MAPPER")" >/dev/null; fi
 log "client $CLIENT_ID groups claim: full.path=$FULL_PATH"
+AMR='{"name":"amr","protocol":"openid-connect","protocolMapper":"oidc-amr-mapper","config":{"id.token.claim":"true","access.token.claim":"true","introspection.token.claim":"true"}}'
+AID=$(adm GET "/$REALM/clients/$CID/protocol-mappers/models" | jq -r '.[]|select(.name=="amr").id // empty')
+if [[ -z "$AID" ]]; then adm POST "/$REALM/clients/$CID/protocol-mappers/models" -d "$AMR" >/dev/null
+else adm PUT "/$REALM/clients/$CID/protocol-mappers/models/$AID" -d "$(jq -c --arg id "$AID" '.id=$id' <<<"$AMR")" >/dev/null; fi
+log "client $CLIENT_ID amr claim: mapper oidc-amr-mapper"
 SCOPES=$(adm GET "/$REALM/clients/$CID/default-client-scopes" | jq -c 'map(.name)')
 log "client $CLIENT_ID default scopes: $SCOPES"
 jq -e 'index("acr")' <<<"$SCOPES" >/dev/null || { log "ERROR: the acr client scope is not a default scope of $CLIENT_ID, so ID tokens carry no acr"; exit 1; }
