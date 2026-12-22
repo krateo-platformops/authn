@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -17,8 +20,11 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	collogpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // failureCountingExporterFor is the audit exporter over e, with a meter that
@@ -229,6 +235,10 @@ func TestHostPort(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
 	assert.Equal(t, "logs:4318", EndpointHostPort(SignalAudit), "the signal's own variable first")
 	assert.Equal(t, "general:4318", EndpointHostPort(SignalTraces))
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	assert.Equal(t, "logs:4318", EndpointHostPort(SignalAudit))
+	assert.Equal(t, "localhost:4318 (default)", EndpointHostPort(SignalTraces), "none set: the exporter's default, said so")
+	assert.Equal(t, "localhost:4318 (default)", EndpointHostPort(SignalMetrics))
 }
 
 // The error handler stays quiet for an error a wrapper already reported, and
@@ -272,4 +282,62 @@ func TestAuditExporterReports(t *testing.T) {
 	// Without a Reporter nothing is written and nothing panics.
 	current.Store(nil)
 	assert.Error(t, e.Export(context.Background(), make([]sdklog.Record, 1)))
+}
+
+// A collector that takes a batch and rejects some of its records (OTLP
+// partial_success) is a failure line with the number rejected, not the batch,
+// and the class "rejected"; the collector's own message stays out of the line.
+// The real OTLP/HTTP exporter talks to a fake collector, so this follows what
+// the SDK actually returns.
+func TestPartialSuccessIsReportedWithTheNumberRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.Copy(io.Discard, req.Body)
+		body, err := proto.Marshal(&collogpb.ExportLogsServiceResponse{
+			PartialSuccess: &collogpb.ExportLogsPartialSuccess{RejectedLogRecords: 2, ErrorMessage: "token=hunter2 rejected"},
+		})
+		require.NoError(t, err)
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	exp, err := otlploghttp.New(context.Background(), otlploghttp.WithEndpointURL(srv.URL), otlploghttp.WithRetry(otlploghttp.RetryConfig{}))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
+
+	r, buf, _ := newTestReporter(t)
+	current.Store(r)
+	t.Cleanup(func() { current.Store(nil) })
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
+
+	e := failureCountingExporterFor(t, exp)
+	err = e.Export(context.Background(), make([]sdklog.Record, 3))
+	require.Error(t, err, "the SDK returns a partial success as an error of the export")
+
+	got := lines(t, buf)
+	require.Len(t, got, 1)
+	assert.Equal(t, "rejected", got[0]["errorClass"])
+	assert.EqualValues(t, 2, got[0]["recordsRejected"])
+	assert.EqualValues(t, 2, got[0]["recordsLost"], "the rejected ones, not the whole batch of 3")
+	assert.NotContains(t, buf.String(), "hunter2", "the collector's message is not in the line")
+}
+
+// The three exporters word a partial success alike; the number is read from it.
+func TestRejectedFromThePartialSuccessText(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		n    int64
+		ok   bool
+	}{
+		{"OTLP partial success: some (2 logs rejected)", 2, true},
+		{"OTLP partial success: empty message (7 spans rejected)", 7, true},
+		{"OTLP partial success: (x) y (11 metric data points rejected)", 11, true},
+		{"failed to send logs to http://c: 503 Service Unavailable (body: x)", 0, false},
+	} {
+		n, ok := Rejected(errors.New(tc.text))
+		assert.Equal(t, tc.ok, ok, tc.text)
+		assert.Equal(t, tc.n, n, tc.text)
+		assert.Equal(t, tc.ok, Class(errors.New(tc.text)) == ClassRejected, tc.text)
+	}
+	_, ok := Rejected(nil)
+	assert.False(t, ok)
 }

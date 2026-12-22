@@ -22,7 +22,7 @@ stderr, and records dropped from a full queue left nothing. Now each is a JSON l
 for, and for audit records the number lost), one line when it works again with how long it was down, and
 `audit records dropped: the export queue was full` with the number. A signal that keeps failing is
 at most one line a minute. No record's content, no error text and no credentials are in any line, and
-a failing export never blocks or fails a sign-in. The start-up line names each enabled signal's endpoint.
+a failing export never blocks or fails a sign-in. A collector that rejects some records of a batch (OTLP partial success) is a line with class `rejected` and the number rejected. The start-up line names each enabled signal's endpoint (`localhost:4318 (default)` when none is set).
 
 ## 2026-12-22 (unreleased) — `OIDCConfig.spec.onlyAllowedGroups` issues only the admitted groups
 

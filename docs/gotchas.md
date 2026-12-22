@@ -361,19 +361,28 @@ field for it.
 A failed OTLP export (audit records, metrics or traces) is a line of authn's own JSON log, not the
 SDK's plain text, and so is the recovery. They carry the `signal` (`audit`, `traces`, `metrics`),
 the `endpoint`'s host and port (never a path, a query or credentials), and the `errorClass`: one of
-`dns`, `connect`, `network`, `timeout`, `tls`, `http_4xx`, `http_5xx`, `canceled`, `other`. Never an
+`dns`, `connect`, `network`, `timeout`, `tls`, `http_4xx`, `http_5xx`, `canceled`, `rejected`, `other`. Never an
 error's text, a record or an identity.
 
 | Line | Level | Fields |
 |---|---|---|
-| `OTLP export failed` | error | `signal`, `endpoint`, `errorClass`, `failures` (since the last line), and for `audit` `recordsLost` over the whole outage. The first failure is a line at once; repeats are at most one a minute per signal |
+| `OTLP export failed` | error | `signal`, `endpoint`, `errorClass`, `failures` (since the last line), and for `audit` `recordsLost` over the whole outage. The first line of an outage comes after the exporter's own retries (about a minute after the first failed record), not at once; repeats are at most one a minute per signal. For a partial success also `recordsRejected` |
 | `OTLP export works again` | info | `signal`, `endpoint`, `downFor`, `failuresSinceLastLine`, and for `audit` `recordsLost` |
 | `audit records dropped: the export queue was full` | warn | `recordsDropped`: records the queue pushed out before an export took them (at most one line a minute, with the sum) |
 
 The start-up line `OpenTelemetry enabled` names `auditEndpoint`, `tracesEndpoint` and
-`metricsEndpoint` (empty for a signal that is off), so a wrong endpoint is seen at once. Records that
-can't be delivered are retried for about a minute and then lost, so a wrong endpoint loses every sign-in's
-record until it is corrected: no `OTLP export failed` line with `signal: audit` and a growing
-`recordsLost` is how you know they do leave. Counters are not exported with a count of their own:
-the SDK's own meters for its exporters are experimental and off, and `authn.audit.export.failed`
-already counts audit records.
+`metricsEndpoint` (empty for a signal that is off; `localhost:4318 (default)` when no endpoint variable is
+set, which is where the exporters then send), so a wrong endpoint is seen at once.
+
+The first line of an outage comes only after the exporter's own retries, so about a minute after the
+first failed record: don't look for it after ten seconds. Records that can't be delivered are retried for
+about a minute and then lost, so a wrong endpoint loses every sign-in's record until it is corrected.
+
+A collector can take a batch and reject some of its records (OTLP partial success). That is an
+`OTLP export failed` line too, with `errorClass: rejected`, `recordsRejected` and, for audit records,
+`recordsLost` equal to the number rejected, not the batch; the collector's own message is not in it.
+
+No such line means that the collector took the records. Whether they are stored can only be seen where
+they are stored: count them there. Counters are not exported with a count of their own: the SDK's own
+meters for its exporters are experimental and off, and `authn.audit.export.failed` already counts audit
+records.

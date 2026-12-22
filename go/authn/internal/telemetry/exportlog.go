@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -106,6 +107,11 @@ func (r *Reporter) Fail(signal Signal, err error, lost int) {
 		return
 	}
 	class := Class(err)
+	rejected, partial := Rejected(err)
+	if partial {
+		// Only the rejected ones are lost, not the whole batch.
+		lost = int(min(rejected, 1<<31))
+	}
 	r.mu.Lock()
 	o := r.outageOf(signal)
 	now := r.now()
@@ -131,6 +137,9 @@ func (r *Reporter) Fail(signal Signal, err error, lost int) {
 		Str("errorClass", class).Int("failures", failures)
 	if signal == SignalAudit {
 		ev = ev.Int64("recordsLost", total)
+	}
+	if partial {
+		ev = ev.Int64("recordsRejected", rejected)
 	}
 	ev.Msg("OTLP export failed")
 }
@@ -251,6 +260,33 @@ func truncate(s string, n int) string {
 // them, which names the URL and may hold a response body.
 var statusInError = regexp.MustCompile(`: ([1-5][0-9][0-9]) `)
 
+// ClassRejected is the class of a partial success: the collector took the
+// request and rejected some of its records.
+const ClassRejected = "rejected"
+
+// partialSuccess matches the error the OTLP/HTTP exporters return for a 2xx
+// answer whose partial_success says records were rejected ("OTLP partial
+// success: <collector's message> (N logs rejected)"); their error type is
+// internal to the SDK, so the text is read, and only the number is kept, never
+// the collector's message.
+var partialSuccess = regexp.MustCompile(`OTLP partial success: .* \(([0-9]+) [a-z ]+ rejected\)`)
+
+// Rejected is the number of records the collector rejected, when err says so.
+func Rejected(err error) (int64, bool) {
+	if err == nil {
+		return 0, false
+	}
+	m := partialSuccess.FindStringSubmatch(err.Error())
+	if m == nil {
+		return 0, false
+	}
+	n, perr := strconv.ParseInt(m[1], 10, 64)
+	if perr != nil {
+		return 0, false
+	}
+	return n, true
+}
+
 // Class is the class of an export error: a fixed word, never the error's text
 // (which may carry the endpoint's URL, a query or a response body).
 func Class(err error) string {
@@ -265,6 +301,8 @@ func Class(err error) string {
 	switch {
 	case err == nil:
 		return ""
+	case partialSuccess.MatchString(err.Error()):
+		return ClassRejected
 	case errors.As(err, &dns):
 		return "dns"
 	case errors.As(err, &unk), errors.As(err, &inv), errors.As(err, &host), strings.Contains(err.Error(), "tls:"):
@@ -296,15 +334,20 @@ var endpointEnv = map[Signal][]string{
 
 // EndpointHostPort is the host and port signal's exporter sends to, from the
 // same variables the exporter reads: no scheme, no credentials, no path and
-// no query. "" when none is set or it can't be read.
+// no query. When no variable is set the exporter sends to its default, and the
+// answer says so: an empty field would hide the very mistake it is there for.
+// "" only when a variable is set and can't be read.
 func EndpointHostPort(signal Signal) string {
 	for _, k := range endpointEnv[signal] {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			return HostPort(v)
 		}
 	}
-	return ""
+	return DefaultEndpoint + " (default)"
 }
+
+// DefaultEndpoint is where the OTLP/HTTP exporters send when no endpoint is set.
+const DefaultEndpoint = "localhost:4318"
 
 // HostPort is the host and port of an OTLP endpoint value, which may lack its
 // scheme ("collector:4318"). "" when it can't be read.
