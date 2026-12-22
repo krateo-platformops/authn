@@ -618,3 +618,25 @@ func TestFlushWaitsForHandOffs(t *testing.T) {
 	assert.Len(t, summaries(rec), 1)
 	assert.Len(t, rec.Records(), 6)
 }
+
+// Hand-offs overtake each other: first is the earliest counted time and last
+// the latest, whatever the order they arrive in.
+func TestFloodFirstAndLastAreTheExtremesOfTheCountedTimes(t *testing.T) {
+	r, rec, c := limited1(t)
+	ev := audit.Event{Action: LoginAction(storage.StrategyBasic), DenialReason: "unknown_account", Verb: "get"}
+	for i := 0; i < 5; i++ {
+		_, _ = r.lim.admit(ev, testNow)
+	}
+	late, early := testNow.Add(30*time.Second), testNow.Add(10*time.Second)
+	_, w := r.lim.admit(ev, late)
+	assert.False(t, w)
+	_, w = r.lim.admit(ev, early) // arrives second, older
+	assert.False(t, w)
+	c.Add(time.Minute)
+	r.lim.sweep()
+	s := summaries(rec)
+	require.Len(t, s, 1)
+	assert.Equal(t, fmt.Sprint(early.UnixNano()), str(t, s[0], audit.KeyRepeatedFirstTime))
+	assert.Equal(t, fmt.Sprint(late.UnixNano()), str(t, s[0], audit.KeyRepeatedLastTime))
+	audittest.AssertConformant(t, audit.WriterRequest, s[0])
+}

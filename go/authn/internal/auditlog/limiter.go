@@ -90,10 +90,14 @@ func (l *limiter) admit(ev audit.Event, now time.Time) (audit.Event, bool) {
 	if write {
 		g.written++
 	} else {
-		if g.counted == 0 {
+		// Attempts are handed off independently, so one may arrive with an
+		// older time than the one before: first is the earliest, last the latest.
+		if g.counted == 0 || now.Before(g.first) {
 			g.first = now
 		}
-		g.last = now
+		if now.After(g.last) {
+			g.last = now
+		}
 		g.counted++
 	}
 	l.mu.Unlock()

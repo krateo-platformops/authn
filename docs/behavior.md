@@ -1067,8 +1067,8 @@ its short form), which authn records only when a trusted edge proxy established 
   What was typed is never written: not the username, not a hash or a length of it, not the password, the code, the
   verifier or the token; the query of a basic login is not kept at all. The answer is the same as before, byte for
   byte, whether or not a record is written and whether the account exists: the handler builds the same event on
-  every path, and hands the flood limit and the write to a goroutine that runs after the handler has returned, on a
-  context that survives the caller's disconnect, so neither delays the answer. A graceful shutdown waits for those
+  every path, and hands the flood limit and the write to a goroutine that runs independently of the handler (sometimes before it returns), on a
+  context that survives the caller's disconnect, so the answer never waits for either. A graceful shutdown waits for those
   hand-offs (at most 5 seconds) before it writes the summaries. An admission policy's refusal is a refusal only when the
   policy declared a valid code (`[krateo:<code>]` in its message); the policy's text never reaches the record, and
   without a declared code the record stays a `failure` with the apiserver's status, since a missing permission of

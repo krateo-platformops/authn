@@ -197,8 +197,8 @@ func (r *Recorder) Refused(req *http.Request, a Attempt) {
 	r.request(req, &ev, keep)
 
 	// The same cheap work on every path; what is left (the flood limit and the
-	// emit) runs after the handler has returned, so nothing of it delays the
-	// answer. Nothing of req is read from here on.
+	// emit) runs independently of the handler, which does not wait for it, so
+	// nothing of it delays the answer. Nothing of req is read from here on.
 	at := r.lim.now()
 	limit := limited(reason) && r.lim != nil
 	r.wg.Add(1)
