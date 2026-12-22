@@ -45,7 +45,7 @@ func TestRefusedTokensAreRecorded(t *testing.T) {
 			require.Equal(t, http.StatusUnauthorized, res.code, res.body)
 			recs := f.audits.Records()
 			require.Len(t, recs, 1)
-			audittest.AssertConformant(t, audit.WriterRequest, recs[0], audittest.AllowIncomplete(audit.KeyUserName, audit.KeyActorClass))
+			audittest.AssertConformant(t, audit.WriterRequest, recs[0])
 			assert.Equal(t, auditlog.ActionPAMExchange, auditlogtest.String(recs[0], "krateo.action"))
 			assert.Equal(t, tc.reason, auditlogtest.String(recs[0], audit.KeyDenialReason))
 			assert.Equal(t, "/pam/exchange", auditlogtest.String(recs[0], audit.KeyURLPath))

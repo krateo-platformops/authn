@@ -1060,10 +1060,10 @@ its short form), which authn records only when a trusted edge proxy established 
   | OIDC, OAuth, OIDC step-up: the provider refuses the code or the PKCE verifier | `authn.login.oidc`, `authn.login.oauth`, `authn.stepup.oidc` | `code_rejected` | nothing |
   | OIDC, OIDC step-up: the ID token is invalid, expired, or of another issuer or audience | `authn.login.oidc`, `authn.stepup.oidc` | `id_token_rejected` | nothing |
   | `/exchange`, `/pam/exchange`: the token does not verify, or has expired | `token.exchange`, `grant.exchange` | `subject_token_invalid`, `subject_token_expired` | nothing |
-  | an admission policy refuses the write of the credential Secret, and declared a code | the login's or step-up's action | `policy_refused` | the caller, and `krateo.audit.policy_code` |
+  | an admission policy refuses the write of the credential Secret, and declared a code | the login's, step-up's or delegated credential's action | `policy_refused` | the caller, and `krateo.audit.policy_code` |
 
-  Where the caller is unknown the record has no `user.name` and no actor class; on the two exchanges the audit
-  schema (v0.26.0-rc.1) lists those reasons as a known caller, so the record carries the gap markers for both.
+  Where the caller is unknown the record has no `user.name` and no actor class; that holds on the two exchanges
+  too, with no gap marker: a token that did not verify names no one.
   What was typed is never written: not the username, not a hash or a length of it, not the password, the code, the
   verifier or the token; the query of a basic login is not kept at all. The answer is the same as before, byte for
   byte, whether or not a record is written and whether the account exists: the handler builds the same event on
@@ -1072,8 +1072,13 @@ its short form), which authn records only when a trusted edge proxy established 
   hand-offs (at most 5 seconds) before it writes the summaries. An admission policy's refusal is a refusal only when the
   policy declared a valid code (`[krateo:<code>]` in its message); the policy's text never reaches the record, and
   without a declared code the record stays a `failure` with the apiserver's status, since a missing permission of
-  authn's own looks the same. The delegated credential's action (`authn.delegate.credential`) is not one the audit
-  schema lets carry `policy_refused`, so a policy's refusal there stays a `failure`.
+  authn's own looks the same. The delegated credential's action (`authn.delegate.credential`) carries `policy_refused`
+  and the code too.
+
+  **Verb and method.** A refused sign-in sent no request to another authority, so its `krateo.audit.verb` is the lowercase
+  method of the request authn served and `http.request.method` that method (`get` / `GET` on `/basic/login`, `post` /
+  `POST` on the others); `account_disabled` too (no write was made); a record of a Secret write (issuance, `policy_refused`) keeps the verb
+  and method of the write it sent. A summary carries a verb and no method.
 
   **Not recorded here:** a malformed request (`400`: no name, code, verifier or header; a missing bearer), a `404`
   for an unknown config, authn's or a provider's own failures (`5xx`), and a ServiceAccount token that fails its

@@ -310,7 +310,7 @@ func TestRefusalCauses(t *testing.T) {
 				// verdict and nothing of the token (authn#254).
 				recs := f.audits.Records()
 				require.Len(t, recs, 1)
-				audittest.AssertConformant(t, audit.WriterRequest, recs[0], audittest.AllowIncomplete(audit.KeyUserName, audit.KeyActorClass))
+				audittest.AssertConformant(t, audit.WriterRequest, recs[0])
 				assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(recs[0], "krateo.audit.outcome"))
 				assert.Equal(t, audit.DenialReasonSubjectTokenInvalid, auditlogtest.String(recs[0], "krateo.audit.denial_reason"))
 				assert.Empty(t, auditlogtest.String(recs[0], "user.name"))

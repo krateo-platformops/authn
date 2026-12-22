@@ -24,8 +24,6 @@ import (
 // canary stands for anything a caller sent: here, the whole bearer.
 const canary = "zz-canary-sent-zz"
 
-var gap = audittest.AllowIncomplete(audit.KeyUserName, audit.KeyActorClass)
-
 func (f *fixture) post(bearer string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, Path+"?x="+canary, strings.NewReader(url.Values{"audience": {aud}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -66,7 +64,7 @@ func TestRefusedTokensAreRecordedWithTheirVerdict(t *testing.T) {
 			require.Equal(t, http.StatusUnauthorized, res.Code)
 			recs := f.audits.Records()
 			require.Len(t, recs, 1)
-			audittest.AssertConformant(t, audit.WriterRequest, recs[0], gap)
+			audittest.AssertConformant(t, audit.WriterRequest, recs[0])
 			assert.Equal(t, tc.reason, auditlogtest.String(recs[0], audit.KeyDenialReason))
 			assert.Equal(t, auditlog.ActionTokenExchange, auditlogtest.String(recs[0], "krateo.action"))
 			assert.Equal(t, "/exchange", auditlogtest.String(recs[0], audit.KeyURLPath))

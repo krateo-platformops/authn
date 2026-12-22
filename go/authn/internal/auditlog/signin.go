@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/krateo-platformops/audit"
@@ -11,9 +12,8 @@ import (
 	"github.com/krateo-platformops/plumbing/jwtutil"
 )
 
-// methodPassword is audit's authentication method for a checked password. The
-// library names no constant for it (the values are a pattern).
-const methodPassword = "password"
+// methodPassword is audit's authentication method for a checked password.
+const methodPassword = audit.AuthenticationMethodPassword
 
 // The record bodies of a refused sign-in: a closed set, never an error's text.
 const (
@@ -30,16 +30,14 @@ func passwordLogin(action string) bool {
 // policyCodeOf is the code a cluster policy declared for refusing err's write,
 // "" when err is no policy refusal, the policy declared no valid code, or
 // action is not one the audit schema lets carry policy_refused (a login or a
-// step-up; not the delegated credential's).
+// step-up, or the delegated credential's).
 func policyCodeOf(action string, err error) string {
 	var ce status.CauseError
 	if !errors.As(err, &ce) || ce.Cause != status.CauseCredentialRefused || !audit.ValidPolicyCode(ce.Declared) {
 		return ""
 	}
-	for _, a := range audit.SignInActions() {
-		if a == action {
-			return ce.Declared
-		}
+	if action == audit.ActionAuthnDelegateCredential || slices.Contains(audit.SignInActions(), action) {
+		return ce.Declared
 	}
 	return ""
 }

@@ -128,14 +128,7 @@ func TestRefusedRecords(t *testing.T) {
 			req := typed("/x")
 			refuse(r, req, tc.a)
 			got := rec.Only(t)
-			// audit v0.26.0-rc.1 lists only five reasons as "caller unknown":
-			// a token that did not verify is not one of them, so its record
-			// marks user.name and the actor class as unknown (a gap marker).
-			var opts []audittest.Option
-			if strings.HasPrefix(tc.reason, "subject_token_") {
-				opts = append(opts, audittest.AllowIncomplete(audit.KeyUserName, audit.KeyActorClass))
-			}
-			audittest.AssertConformant(t, audit.WriterRequest, got, opts...)
+			audittest.AssertConformant(t, audit.WriterRequest, got)
 			nothingTyped(t, got)
 
 			assert.Equal(t, audit.OutcomeDenied, str(t, got, audit.KeyOutcome))
@@ -146,9 +139,12 @@ func TestRefusedRecords(t *testing.T) {
 			assert.Equal(t, tc.a.Target.UID, str(t, got, audit.KeyAffectedUserUID))
 			assert.Equal(t, tc.methods, has(t, got, audit.KeyAuthenticationMethods))
 			assert.Equal(t, tc.user != "", has(t, got, audit.KeyActorClass), "an actor only when the caller is known")
-			if len(opts) == 0 {
+			if !strings.HasPrefix(tc.reason, "subject_token_") {
+				// (Removing krateo.action from an exchange record makes user.name
+				// required: a falsifier artifact, not a gap in the record.)
 				audittest.AssertRequiredKeysDetected(t, audit.WriterRequest, got)
 			}
+			assert.False(t, has(t, got, "krateo.audit.incomplete"), "no gap marker: the caller is unknown, not missing")
 			assert.False(t, has(t, got, "krateo.audit.object_ref.name"), "no object: only the path")
 			assert.Equal(t, "/x", str(t, got, audit.KeyURLPath))
 			// The addresses come from the one place every record takes them from.
@@ -291,12 +287,13 @@ func TestPolicyRefusedIssuance(t *testing.T) {
 		r.Issuance(get("/x"), LoginAction(storage.StrategyBasic), alice(), jwtutil.PrincipalHuman, wouldUpdate(), err)
 		nothingTyped(t, rec.Only(t))
 	})
-	t.Run("the delegated credential's action is not one the schema lets carry it", func(t *testing.T) {
+	t.Run("the delegated credential's action carries it too", func(t *testing.T) {
 		r, rec := newRecorder(t)
 		r.Issuance(get("/x"), ActionDelegateCredential, alice(), jwtutil.PrincipalService, wouldUpdate(), policy("password-policy"))
 		got := rec.Only(t)
-		assert.Equal(t, audit.OutcomeFailure, str(t, got, audit.KeyOutcome))
-		assert.False(t, has(t, got, audit.KeyPolicyCode))
+		audittest.AssertConformant(t, audit.WriterRequest, got)
+		assert.Equal(t, audit.OutcomeDenied, str(t, got, audit.KeyOutcome))
+		assert.Equal(t, "password-policy", str(t, got, audit.KeyPolicyCode))
 	})
 }
 
