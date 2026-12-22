@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ import (
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -168,7 +170,7 @@ func TestNamespaceScopedDelegation(t *testing.T) {
 			nfo, err := jwtutil.Validate(&key.PublicKey, out.AccessToken)
 			require.NoError(t, err)
 			assert.Equal(t, userinfo.ScopedUsername("incident-analysis", "tenant-a"), nfo.Username)
-			assert.Equal(t, []string{prefix + "tenant-a"}, nfo.Groups)
+			assert.Equal(t, []string{prefix + "tenant-a", userinfo.DelegatedGroup}, nfo.Groups, "one group, and authn's delegated marker")
 			require.NotNil(t, nfo.Act)
 			assert.Equal(t, "alert-provider", nfo.Act.Sub)
 			assert.LessOrEqual(t, out.ExpiresIn, int64(1800))
@@ -219,6 +221,57 @@ func TestNamespaceScopedDelegation(t *testing.T) {
 			t.Logf("get configmaps -n tenant-b with the same token: %v", errB)
 			require.True(t, apierrors.IsForbidden(errB), "the same token is forbidden in tenant-b")
 
+			// An admission policy selects the delegated marker: the apiserver
+			// shows the marker in request.userInfo.groups, as the certificate's O.
+			// The same RoleBinding grants create; only the policy refuses it.
+			_, err = cs.RbacV1().Roles("tenant-a").Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "cm-writer"},
+				Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"create"}}}}, metav1.CreateOptions{})
+			require.NoError(t, err)
+			_, err = cs.RbacV1().RoleBindings("tenant-a").Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "ia-writer"},
+				RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: "cm-writer"},
+				Subjects: []rbacv1.Subject{{Kind: "Group", APIGroup: "rbac.authorization.k8s.io", Name: prefix + "tenant-a"}}}, metav1.CreateOptions{})
+			require.NoError(t, err)
+			deny := func(name, group string) {
+				expr := "!request.userInfo.groups.exists(g, g == '" + group + "')"
+				_, err := cs.AdmissionregistrationV1().ValidatingAdmissionPolicies().Create(ctx, &admissionv1.ValidatingAdmissionPolicy{
+					ObjectMeta: metav1.ObjectMeta{Name: name},
+					Spec: admissionv1.ValidatingAdmissionPolicySpec{
+						FailurePolicy: ptr(admissionv1.Fail),
+						MatchConstraints: &admissionv1.MatchResources{ResourceRules: []admissionv1.NamedRuleWithOperations{{
+							RuleWithOperations: admissionv1.RuleWithOperations{
+								Operations: []admissionv1.OperationType{admissionv1.Create},
+								Rule:       admissionv1.Rule{APIGroups: []string{""}, APIVersions: []string{"v1"}, Resources: []string{"configmaps"}}}}}},
+						Validations: []admissionv1.Validation{{Expression: expr, Message: name + " refused the request"}},
+					}}, metav1.CreateOptions{})
+				require.NoError(t, err)
+				_, err = cs.AdmissionregistrationV1().ValidatingAdmissionPolicyBindings().Create(ctx, &admissionv1.ValidatingAdmissionPolicyBinding{
+					ObjectMeta: metav1.ObjectMeta{Name: name},
+					Spec: admissionv1.ValidatingAdmissionPolicyBindingSpec{
+						PolicyName:        name,
+						ValidationActions: []admissionv1.ValidationAction{admissionv1.Deny},
+						MatchResources: &admissionv1.MatchResources{NamespaceSelector: &metav1.LabelSelector{
+							MatchLabels: map[string]string{"kubernetes.io/metadata.name": "tenant-a"}}},
+					}}, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+			deny("no-delegated", userinfo.DelegatedGroup)
+			create := func(c kubernetes.Interface, name string) error {
+				_, err := c.CoreV1().ConfigMaps("tenant-a").Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{})
+				return err
+			}
+			var refused error
+			for i := 0; i < 30; i++ { // the policy is compiled and bound in moments
+				if refused = create(scoped, "from-delegated-"+strconv.Itoa(i)); refused != nil {
+					break
+				}
+				time.Sleep(time.Second)
+			}
+			t.Logf("create configmap -n tenant-a by the delegated credential, under a policy on the marker: %v", refused)
+			require.Error(t, refused)
+			assert.True(t, apierrors.IsInvalid(refused) || apierrors.IsForbidden(refused), "refused by the policy: %v", refused)
+			assert.Contains(t, refused.Error(), "no-delegated refused the request", "the policy selected the marker, not RBAC")
+			require.NoError(t, create(cs, "from-admin"), "control: the same policy lets a request without the marker through")
+
 			// PLANTED CONTROL (ii): an OIDC login whose upstream groups include the group is refused.
 			up := userinfo.NewDefaultUser("mallory", "id", []string{"devs", prefix + "tenant-a"}, nil)
 			up.Subject = userinfo.Subject{Issuer: "https://idp.example", ID: "m"}
@@ -230,3 +283,5 @@ func TestNamespaceScopedDelegation(t *testing.T) {
 		}).Feature()
 	testenv.Test(t, f)
 }
+
+func ptr[T any](v T) *T { return &v }

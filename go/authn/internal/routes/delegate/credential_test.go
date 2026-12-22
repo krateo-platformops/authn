@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"errors"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"net/http"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestDelegatedTokenAndCredentialCarryTheSameGroups(t *testing.T) {
 	require.Equal(t, 1, n, "one credential per exchange")
 	assert.Equal(t, "alice", call.username)
 	assert.Equal(t, "kagent", call.actor, "the token's outermost actor")
-	assert.Equal(t, []string{"devs"}, call.groups)
+	assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, call.groups)
 	assert.Equal(t, nfo.Groups, call.groups, "the token's groups are the credential's")
 	assert.Equal(t, storage.StrategyOIDC, call.strategy, "alice's session strategy")
 	assert.Equal(t, sessionClaim("alice"), call.claim, "alice's session claim")
@@ -60,7 +61,7 @@ func TestDelegatedTokenAndCredentialCarryTheSameGroups(t *testing.T) {
 	assert.Equal(t, audit.OutcomeSuccess, auditlogtest.String(r, "krateo.audit.outcome"))
 	assert.Equal(t, "alice", auditlogtest.String(r, "user.name"))
 	assert.Equal(t, "secrets", auditlogtest.String(r, "krateo.audit.object_ref.resource"))
-	assert.Equal(t, storage.DelegatedSecretName("alice", "kagent", []string{"devs"}), auditlogtest.String(r, "krateo.audit.object_ref.name"))
+	assert.Equal(t, storage.DelegatedSecretName("alice", "kagent", []string{"devs", userinfo.DelegatedGroup}), auditlogtest.String(r, "krateo.audit.object_ref.name"))
 	assert.Equal(t, audit.OutcomeSuccess,
 		auditlogtest.String(auditlogtest.OnlyAction(t, records, auditlog.ActionDelegate), "krateo.audit.outcome"))
 }

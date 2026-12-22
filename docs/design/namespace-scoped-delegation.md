@@ -18,7 +18,7 @@ as for any exchange (ServiceAccount token, or client assertion) and is the Servi
 
 The issued identity: username `krateo:delegated:<policy>:<namespace>` (the `krateo:` namespace is never issued
 to a real user: identity sources are refused it, basic/ServiceAccount/client names are DNS-1123), exactly one
-group `<groupPrefix><namespace>`, `act.sub` = the caller, principal `service`. Nothing of the caller's groups.
+group `<groupPrefix><namespace>` (and authn's own `krateo:principal:delegated` marker, once), `act.sub` = the caller, principal `service`. Nothing of the caller's groups.
 The credential is minted by `GenerateDelegated` with `ScopedDelegation(group)`, stored per (username, actor,
 groups) like any delegated credential.
 
@@ -54,11 +54,11 @@ which runs `checkReserved` first: an identity with a group under any configured 
 `krateo:delegated:` username, is refused (`403 ReservedGroupNotAllowed`, audit reason `platform_group`).
 Refusing, not stripping: a silent strip would let a misconfigured IdP mapping appear to work with fewer
 rights; a clear 403 and log say what to fix. Only `ScopedDelegation` passes, and only for exactly one group
-under a configured prefix with a delegated username. The prefixes live in a separate, sticky `delegation.reservedPrefixes` list, and every policy's `groupPrefix`
+under a configured prefix (besides the delegated marker, once) with a delegated username. The prefixes live in a separate, sticky `delegation.reservedPrefixes` list, and every policy's `groupPrefix`
 must be in it (authn refuses to start otherwise): removing or renaming a policy never un-reserves a prefix, so a
 RoleBinding left behind can't be claimed by an IdP or LDAP group of that name. Remove an entry only after every
 binding for it is gone. Tokens already issued stay valid until `exp`: there is no revocation list. Prefixes may not overlap each other,
-`krateo:loa:`, `krateo:pam:`, `krateo:principal:human` or `system:`. A prefix must have the form
+`krateo:loa:`, `krateo:pam:`, `krateo:principal:human`, `krateo:principal:delegated` or `system:`. A prefix must have the form
 `krateo:<name>:` (`<name>` a lowercase DNS-1123 label), checked at start and in the chart schema. Policies declare the
 platform's own groups, and identity sources can never assert `krateo:`; a prefix outside it, such as `cluster-`
 with the namespace `admins`, would build the name of a group that exists, and a scoped token would carry whatever
@@ -76,7 +76,7 @@ terminating) and `ttl_exceeds_policy`. The caller's answer to the two namespace 
 
 ## Scoping is a binding convention
 
-authn enforces what a token's group is (`<groupPrefix><namespace>`, one group, no inherited ones), not what the
+authn enforces what a token's group is (`<groupPrefix><namespace>`, one group, no inherited ones, and authn's own delegated marker), not what the
 group may do. A ClusterRoleBinding, or a RoleBinding in another namespace, that names `<groupPrefix><namespace>`
 gives the token cluster-wide or cross-namespace rights. Create a RoleBinding for the group in that namespace only.
 Refusing issuance when a ClusterRoleBinding names a group under a reserved prefix is possible (authn already lists

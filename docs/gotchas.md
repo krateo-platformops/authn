@@ -328,3 +328,20 @@ LimitRange and ResourceQuota, with `synchronize: true`). Deleting the Secret the
 deletes all of it. To move a name to a new identity, write the new identity's claim
 onto the existing Secret instead ([behavior](./behavior.md), "Moving a name to a new
 identity").
+
+## Delegated credentials carry their own marker group
+A delegated token and its credential carry `krateo:principal:delegated` once, where a person's
+sign-in carries `krateo:principal:human`. They are two names for two kinds of credential, and no
+credential has both: a policy that should cover both names both groups
+(`request.userInfo.groups.exists(g, g == 'krateo:principal:human' || g == 'krateo:principal:delegated')`).
+The credential's Secret name hashes the groups, the marker among them, so a credential issued
+before the marker existed stays under the old name until it expires, and a token issued with it is
+read against it; the first exchange after an upgrade writes a second Secret.
+
+## A claim is not a sign-in
+A name's claim says whose the name is, not that the person has signed in: a reservation
+(`POST /usernames/reserve`, or an administrator's `kubectl create`) carries the claim of an account
+that has never signed in. `POST /usernames/check` answers `name_claimed` + `claimedBy: you` for it,
+and its `signedIn` is what says whether they have (`false` for a reservation, `true` once there is a
+session, a stripped one included). A caller that took `claimedBy: you` for "has signed in" now has a
+field for it.

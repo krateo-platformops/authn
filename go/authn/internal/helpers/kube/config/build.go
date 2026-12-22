@@ -377,10 +377,21 @@ func (g *kubeconfigGenerator) checkReserved(user userinfo.Info, scoped string) e
 	for _, p := range g.reservedPrefixes {
 		underPrefix = underPrefix || strings.HasPrefix(scoped, p)
 	}
+	// The groups are the policy's one, and authn's own delegated marker, once:
+	// the marker is the delegation's, never a second grant.
+	var rest []string
+	marked := 0
+	for _, grp := range user.GetGroups() {
+		if grp == userinfo.DelegatedGroup {
+			marked++
+			continue
+		}
+		rest = append(rest, grp)
+	}
 	if !underPrefix || !strings.HasPrefix(user.GetUserName(), userinfo.ScopedUsernamePrefix) ||
-		len(user.GetGroups()) != 1 || user.GetGroups()[0] != scoped {
+		marked != 1 || len(rest) != 1 || rest[0] != scoped {
 		return status.Failed(status.CauseIssuanceFailed,
-			errors.New("a namespace-scoped identity must have a delegated username and exactly one group, under a configured delegation prefix"))
+			errors.New("a namespace-scoped identity must have a delegated username and exactly one group, under a configured delegation prefix, besides the delegated marker"))
 	}
 	return nil
 }
@@ -573,6 +584,9 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 			return Issued{Secret: g.wouldWrite(target)}, err
 		}
 	}
+	if err := requireDelegatedMarker(userInfo); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
+	}
 	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal}, claim, log)
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
@@ -698,10 +712,14 @@ func (g *kubeconfigGenerator) checkGroups(strategy storage.Strategy, userInfo us
 			Msg("dropped reserved groups asserted by the identity source")
 	}
 
-	reserved, human := 0, 0
+	reserved, human, delegated := 0, 0, 0
 	for _, grp := range userInfo.GetGroups() {
 		if grp == userinfo.HumanGroup {
 			human++
+			continue
+		}
+		if grp == userinfo.DelegatedGroup {
+			delegated++
 			continue
 		}
 		if !userinfo.IsReserved(grp) {
@@ -721,6 +739,30 @@ func (g *kubeconfigGenerator) checkGroups(strategy storage.Strategy, userInfo us
 	person := isPersonStrategy(strategy) && kind != groupsDelegated
 	if human > 0 && !person {
 		return fmt.Errorf("a group %s marks a person's sign-in and cannot be issued to a service or delegated credential", userinfo.HumanGroup)
+	}
+	// The delegated marker is the delegation's, positively matched by admission
+	// policies: only a delegated credential carries it, and every one carries
+	// it once, so the token's groups and the certificate's never differ.
+	if kind != groupsDelegated && delegated > 0 {
+		return fmt.Errorf("a group %s marks a delegated credential and cannot be issued to a sign-in", userinfo.DelegatedGroup)
+	}
+	return nil
+}
+
+// requireDelegatedMarker refuses a delegated identity that doesn't carry
+// userinfo.DelegatedGroup exactly once: every delegated credential carries it,
+// so the token's groups and the certificate's never differ, and a reader's
+// check (endpoints.CheckDelegatedCredential) finds them the same.
+func requireDelegatedMarker(userInfo userinfo.Info) error {
+	n := 0
+	for _, grp := range userInfo.GetGroups() {
+		if grp == userinfo.DelegatedGroup {
+			n++
+		}
+	}
+	if n != 1 {
+		return status.Failed(status.CauseIssuanceFailed,
+			fmt.Errorf("a delegated credential must carry the group %s exactly once", userinfo.DelegatedGroup))
 	}
 	return nil
 }

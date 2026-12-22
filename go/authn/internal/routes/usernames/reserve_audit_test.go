@@ -1,6 +1,7 @@
 package usernames
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/logtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
 )
@@ -71,7 +73,7 @@ func TestReservationRecords(t *testing.T) {
 		{name: "a bound name", path: ReservePath, spec: optedInReserve, body: oidcBody("alice", "9f1"), setup: func(c *cluster) { c.bound = []string{"alice"} }, http: 409,
 			want: want{auditlog.ActionUsernameReserve, "create", audit.OutcomeDenied, audit.DenialReasonNameBound, 0, false}},
 		{name: "a caller that didn't opt in", path: ReservePath, spec: optedIn, body: oidcBody("alice", "9f1"), http: 403,
-			want: want{auditlog.ActionUsernameReserve, "create", audit.OutcomeDenied, audit.DenialReasonUsernameCheckNotAllowed, 0, false}},
+			want: want{auditlog.ActionUsernameReserve, "create", audit.OutcomeDenied, audit.DenialReasonUsernameReserveNotAllowed, 0, false}},
 		{name: "a request that names no claimant", path: ReservePath, spec: optedInReserve, body: `{"username":"alice"}`, http: 400,
 			want: want{auditlog.ActionUsernameReserve, "create", audit.OutcomeDenied, audit.DenialReasonInvalidRequest, 0, false}},
 		{name: "a store that fails", path: ReservePath, spec: optedInReserve, body: oidcBody("alice", "9f1"), setup: func(c *cluster) { c.createStatus = 500 }, http: 503,
@@ -90,9 +92,9 @@ func TestReservationRecords(t *testing.T) {
 				s.Data = map[string][]byte{storage.ClientCertLabel: []byte("c")}
 				return s
 			}()}, http: 409,
-			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeDenied, audit.DenialReasonNameClaimed, 0, false}},
+			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeDenied, audit.DenialReasonNameInUse, 0, false}},
 		{name: "a release by a caller that didn't opt in", path: ReleasePath, spec: optedIn, body: oidcBody("alice", "9f1"), http: 403,
-			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeDenied, audit.DenialReasonUsernameCheckNotAllowed, 0, false}},
+			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeDenied, audit.DenialReasonUsernameReserveNotAllowed, 0, false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, rc := newCluster(t, tc.spec, tc.secs...)
@@ -121,8 +123,44 @@ func TestReservationRecords(t *testing.T) {
 				assert.Equal(t, "alice-clientconfig", auditlogtest.String(r, "krateo.audit.object_ref.name"), "the target is the name's Secret")
 			}
 			assert.NotContains(t, auditlogtest.String(r, "message"), "alice")
+
+			// The account the request names, in authn's form: the requested
+			// account's, never the holder's, and absent when the body couldn't
+			// be read.
+			wantClaim := requestedClaim(tc.body)
+			if tc.want.reason == audit.DenialReasonInvalidRequest {
+				wantClaim = ""
+			}
+			assert.Equal(t, wantClaim, auditlogtest.String(r, audit.KeyReservedForClaim))
+			assert.Equal(t, wantClaim != "", has(r, audit.KeyReservedForClaim))
+			// A success that wrote nothing says so, with no status and no uid.
+			nothing := tc.want.outcome == audit.OutcomeSuccess && tc.want.code == 0
+			assert.Equal(t, nothing, has(r, audit.KeyNoChange))
+			if nothing {
+				assert.True(t, boolAttr(r, audit.KeyNoChange), "no_change is true")
+			}
+			// verb and method are those of the Secret's write, with no_change too.
+			wantMethod := map[string]string{"create": "POST", "delete": "DELETE"}[tc.want.verb]
+			assert.Equal(t, wantMethod, auditlogtest.String(r, "http.request.method"))
+			// Whoever holds the name, the record doesn't say.
+			if tc.name == "a name another identity holds" || tc.name == "a release of another's" {
+				assert.Contains(t, auditlogtest.String(r, audit.KeyReservedForClaim), "9f1", "the requested account's")
+				assert.NotContains(t, auditlogtest.String(r, audit.KeyReservedForClaim), "someone-else", "never the holder's")
+			}
 		})
 	}
+}
+
+// requestedClaim is the claim of the claimant a request body names, "" when it
+// names none.
+func requestedClaim(body string) string {
+	var b struct {
+		Claimant *struct{ Strategy, Issuer, Subject string }
+	}
+	if json.Unmarshal([]byte(body), &b) != nil || b.Claimant == nil {
+		return ""
+	}
+	return storage.EncodeClaim(storage.Strategy(strings.ToLower(b.Claimant.Strategy)), b.Claimant.Issuer, b.Claimant.Subject)
 }
 
 // A caller the TokenReview verified but no mapping names is recorded under
@@ -140,6 +178,7 @@ func TestReservationRecordsAnUnmappedCaller(t *testing.T) {
 		}
 		assert.Equal(t, action, auditlogtest.String(r, "krateo.action"))
 		assert.Equal(t, audit.DenialReasonNoMapping, auditlogtest.String(r, audit.KeyDenialReason))
+		assert.False(t, has(r, audit.KeyReservedForClaim), "the body was not read")
 	}
 }
 
@@ -189,5 +228,31 @@ func TestReservationLogsNoIdentity(t *testing.T) {
 			require.Equal(t, tc.code, rec.Code, rec.Body.String())
 			logtest.NoIdentity(t, logs)
 		})
+	}
+}
+
+// boolAttr is the record's bool attribute key.
+func boolAttr(r sdklog.Record, key string) bool {
+	for _, kv := range audittest.Attributes(r) {
+		if string(kv.Key) == key {
+			return kv.Value.AsBool()
+		}
+	}
+	return false
+}
+
+// A claimant with unusual characters (an LDAP DN with commas, an umlaut and
+// quotes) is recorded in authn's claim form, exactly as the Secret holds it, on
+// a reserve and on a release.
+func TestReservationRecordsAnUnusualClaimant(t *testing.T) {
+	dn := `CN=Müller\, Hans,OU="Ops, EU",DC=example,DC=org`
+	body := claimantBody("hans", "ldap", "corp-ldap", dn)
+	want := storage.EncodeClaim(storage.StrategyLDAP, "corp-ldap", dn)
+	for _, path := range []string{ReservePath, ReleasePath} {
+		_, rc := newCluster(t, optedInReserve)
+		resp, rec := postAudited(t, rc, exactNaming, path, body)
+		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+		r := only(t, rec)
+		assert.Equal(t, want, auditlogtest.String(r, audit.KeyReservedForClaim), path)
 	}
 }

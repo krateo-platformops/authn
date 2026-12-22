@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -226,7 +227,7 @@ func TestExchangeOfAnIdentityProvidersToken(t *testing.T) {
 	out, nfo := issued(t, k, rec)
 	assert.Equal(t, TokenTypeJWT, out.IssuedTokenType)
 	assert.Equal(t, "alice", nfo.Username)
-	assert.Equal(t, []string{"tenants"}, nfo.Groups)
+	assert.Equal(t, []string{"tenants", userinfo.DelegatedGroup}, nfo.Groups)
 	require.NotNil(t, nfo.Act)
 	assert.Equal(t, "kagent", nfo.Act.Sub)
 	assert.LessOrEqual(t, out.ExpiresIn, int64(120), "never past the access token")

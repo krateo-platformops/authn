@@ -132,7 +132,7 @@ func TestScopedGrant(t *testing.T) {
 	assert.Equal(t, TokenTypeJWT, out.IssuedTokenType)
 	assert.InDelta(t, (30 * time.Minute).Seconds(), out.ExpiresIn, 2, "the policy's ttl")
 	assert.Equal(t, "krateo:delegated:incident-analysis:tenant-a", nfo.Username)
-	assert.Equal(t, []string{"krateo:incident-analysis:tenant-a"}, nfo.Groups, "exactly one group: none of the caller's, no marker")
+	assert.Equal(t, []string{"krateo:incident-analysis:tenant-a", userinfo.DelegatedGroup}, nfo.Groups, "one group, none of the caller's, and authn's delegated marker once")
 	assert.Equal(t, &jwtutil.Actor{Sub: "kagent", Principal: jwtutil.PrincipalService}, nfo.Act, "the caller is the actor")
 	assert.Equal(t, jwtutil.PrincipalService, nfo.Principal)
 	assert.Equal(t, []string{"krateo-incident-analysis"}, audOf(t, out.AccessToken), "the policy's audience, which the request can't choose")
@@ -161,7 +161,7 @@ func TestScopedCallersAndTTL(t *testing.T) {
 	byName := `{"reservedPrefixes":["krateo:p:"],"policies":[{"name":"p","callers":{"usernames":["kagent"]},"audience":"acme-p","groupPrefix":"krateo:p:","namespaces":["tenant-a"]}]}`
 	h, _ := k.scopedRoute(t, rc, byName, clusterWith("tenant-a"), &fakeGenerator{})
 	out, nfo := issued(t, k, exchange(h, "sa", scopedForm("p", "tenant-a", "ttl", "2m")))
-	assert.Equal(t, []string{"krateo:p:tenant-a"}, nfo.Groups)
+	assert.Equal(t, []string{"krateo:p:tenant-a", userinfo.DelegatedGroup}, nfo.Groups)
 	assert.InDelta(t, (2 * time.Minute).Seconds(), out.ExpiresIn, 2)
 
 	// With no ttl, the policy's default (10m) applies (this policy sets none).
@@ -365,7 +365,7 @@ func TestOrdinaryExchangeIsUnchangedByPolicies(t *testing.T) {
 	h, _ := k.scopedRoute(t, rc, scopedPolicies, clusterWith("tenant-a"), &fakeGenerator{})
 	_, nfo := issued(t, k, exchange(h, "sa", form(token(t, k.current, "current", time.Hour, nil))))
 	assert.Equal(t, "alice", nfo.Username)
-	assert.Equal(t, []string{"devs"}, nfo.Groups)
+	assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, nfo.Groups)
 
 	rc, _ = apiserver(t, mapping(""))
 	h, _ = k.scopedRoute(t, rc, scopedPolicies, clusterWith("tenant-a"), &fakeGenerator{})
@@ -395,7 +395,7 @@ func TestScopedTokenIsTheStoredCredentialAndCantBeExchanged(t *testing.T) {
 	require.True(t, ok, "the credential is stored under the token's identity, actor and groups")
 	assert.Equal(t, endpoints.DelegatedCredentialHeld,
 		endpoints.CheckDelegatedCredential(sec, nfo.Username, nfo.Act.Sub, nfo.Groups, time.Now()))
-	assert.Equal(t, []string{"krateo:incident-analysis:tenant-a"}, nfo.Groups)
+	assert.Equal(t, []string{"krateo:incident-analysis:tenant-a", userinfo.DelegatedGroup}, nfo.Groups)
 
 	rec := exchange(h, "sa", form(out.AccessToken))
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
@@ -424,7 +424,7 @@ func TestOrdinaryExchangeIgnoresTTLAndNamespace(t *testing.T) {
 		}
 		out, nfo := issued(t, k, exchange(h, "sa", f))
 		assert.Equal(t, "alice", nfo.Username, name)
-		assert.Equal(t, []string{"devs"}, nfo.Groups, name)
+		assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, nfo.Groups, name)
 		assert.Empty(t, audOf(t, out.AccessToken), name)
 	}
 	// Control: with a policy named, the same extras are a scoped request.

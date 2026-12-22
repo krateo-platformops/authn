@@ -113,8 +113,17 @@ func TestCheckWithExactNamingAndAClaimant(t *testing.T) {
 
 			var out Response
 			require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
-			assert.Equal(t, Response{Reason: kubeconfig.UnavailableClaimed, ClaimedBy: tc.by}, out)
-			assert.Equal(t, []string{"john.doe-clientconfig"}, l.names, "the exact name answers first")
+			notSignedIn := false // the fixture holds a claim and nothing else: a reservation
+			want := Response{Reason: kubeconfig.UnavailableClaimed, ClaimedBy: tc.by}
+			names := []string{"john.doe-clientconfig"}
+			if tc.by == kubeconfig.ClaimedByYou {
+				// Only the asking identity's own name is read through for signedIn,
+				// every name the session may have.
+				want.SignedIn = &notSignedIn
+				names = []string{"john.doe-clientconfig", "john.doe-clientconfig", "johndoe-clientconfig"}
+			}
+			assert.Equal(t, want, out)
+			assert.Equal(t, names, l.names, "the exact name answers first")
 			r := only(t, rec)
 			assert.Equal(t, tc.result, auditlogtest.String(r, audit.KeyCheckResult))
 			assert.Equal(t, "john.doe-clientconfig", auditlogtest.String(r, "krateo.audit.object_ref.name"))

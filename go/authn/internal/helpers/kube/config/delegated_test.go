@@ -14,6 +14,7 @@ import (
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/rs/zerolog"
@@ -23,6 +24,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 )
+
+// delegatedAs is userAs with the delegated marker, as the route builds it.
+func delegatedAs(name, issuer, id string, groups ...string) userinfo.Info {
+	return userinfo.NewDelegatedUser(userAs(name, issuer, id, groups...))
+}
 
 // readBack is sec as a reader gets it: what was sent as StringData is Data.
 func readBack(sec *corev1.Secret) *corev1.Secret {
@@ -71,10 +77,10 @@ func TestGenerateDelegated(t *testing.T) {
 				api, rc := newStoreAPI(t, nil)
 				before := time.Now()
 				issued, err := tc.gen(t, rc).GenerateDelegated(storage.StrategyOIDC,
-					userAs("alice", "kc", "a", "devs", "ops"), "dispatcher", "claim-a", ttl.asked)
+					delegatedAs("alice", "kc", "a", "devs", "ops"), "dispatcher", "claim-a", ttl.asked)
 				require.NoError(t, err)
 
-				name := endpoints.DelegatedSecretName("alice", "dispatcher", []string{"devs", "ops"})
+				name := endpoints.DelegatedSecretName("alice", "dispatcher", []string{"devs", "ops", userinfo.DelegatedGroup})
 				assert.Equal(t, name, issued.Secret.Name)
 				assert.Nil(t, issued.Kubeconfig)
 				assert.Equal(t, []string{"POST " + name}, api.written, "only the delegated Secret")
@@ -82,7 +88,7 @@ func TestGenerateDelegated(t *testing.T) {
 
 				sec := readBack(api.stored[name])
 				assert.Equal(t, endpoints.DelegatedCredentialHeld,
-					endpoints.CheckDelegatedCredential(sec, "alice", "dispatcher", []string{"devs", "ops"}, time.Now()))
+					endpoints.CheckDelegatedCredential(sec, "alice", "dispatcher", []string{"devs", "ops", userinfo.DelegatedGroup}, time.Now()))
 				assert.Equal(t, "claim-a", sec.Annotations[storage.ClaimAnnotation])
 				assert.Equal(t, "oidc", sec.Annotations[storage.StrategyAnnotation])
 				assert.Empty(t, sec.Labels)
@@ -100,11 +106,11 @@ func TestGenerateDelegatedNeverShortens(t *testing.T) {
 	gen := legacyGenerator(t, rc)
 	issue := func(ttl time.Duration) Issued {
 		t.Helper()
-		issued, err := gen.GenerateDelegated(storage.StrategyOIDC, userAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", ttl)
+		issued, err := gen.GenerateDelegated(storage.StrategyOIDC, delegatedAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", ttl)
 		require.NoError(t, err)
 		return issued
 	}
-	name := storage.DelegatedSecretName("alice", "dispatcher", []string{"devs"})
+	name := storage.DelegatedSecretName("alice", "dispatcher", []string{"devs", userinfo.DelegatedGroup})
 
 	long := issue(30 * time.Minute)
 	assert.Equal(t, "create", long.Secret.Verb)
@@ -129,7 +135,25 @@ func TestGenerateDelegatedRefusesBeforeMinting(t *testing.T) {
 
 	issued, err := gen.GenerateDelegated(storage.StrategyOIDC, userAs("alice", "kc", "a", "devs", "krateo:loa:2"), "dispatcher", "c", time.Minute)
 	require.Error(t, err)
+	require.ErrorContains(t, err, userinfo.ReservedGroupPrefix, "refused for the level, not for another reason")
 	assert.Equal(t, storage.DelegatedSecretName("alice", "dispatcher", []string{"devs"}), issued.Secret.Name, "the Secret it would have written")
+
+	// The same with everything else right (the delegated marker, once), for every
+	// level: an admission policy that demands a level admits whoever carries its
+	// group, so no delegated credential may ever be issued with one. The delegation
+	// strips it first (withoutReserved). Here both ways an identity can be built:
+	// by userinfo's constructor, which drops the level (a dropped group is
+	// refused), and as the delegation builds it, from the groups as they are
+	// (checkGroups refuses it).
+	for _, level := range []string{"krateo:loa:1", "krateo:loa:2", "krateo:loa:3"} {
+		for name, user := range map[string]userinfo.Info{
+			"constructed": userAs("alice", "kc", "a", "devs", level, userinfo.DelegatedGroup),
+			"as they are": &userinfo.DefaultUser{Name: "alice", Groups: []string{"devs", level, userinfo.DelegatedGroup}},
+		} {
+			_, err := gen.GenerateDelegated(storage.StrategyOIDC, user, "dispatcher", "c", time.Minute)
+			require.ErrorContains(t, err, userinfo.ReservedGroupPrefix, "%s, %s", level, name)
+		}
+	}
 	_, err = gen.GenerateDelegated(storage.StrategyOIDC, userAs("alice", "kc", "a", "devs"), "", "c", time.Minute)
 	require.Error(t, err)
 	assert.Equal(t, status.CauseIssuanceFailed, causeOf(err))
@@ -215,4 +239,129 @@ func TestAnExchangeAdmitsAnExpiredSessionCertificate(t *testing.T) {
 	got, err := VouchForExchange(t.Context(), lookup, exact, GroupNames{}, zerolog.Nop(), storage.StrategyOIDC, userAs("alice", "kc", "a"))
 	require.NoError(t, err)
 	assert.Equal(t, claims(storage.StrategyOIDC, "a"), got)
+}
+
+// A delegated credential carries the delegated marker once, in its
+// certificate: the reader's check finds it held against the token's groups
+// with the marker, and no other credential may carry it.
+func TestDelegatedMarkerIsInTheCertificateOnce(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	api, rc := newStoreAPI(t, nil)
+	gen := legacyGenerator(t, rc)
+
+	issued, err := gen.GenerateDelegated(storage.StrategyOIDC, delegatedAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", 15*time.Minute)
+	require.NoError(t, err)
+	sec := readBack(api.stored[issued.Secret.Name])
+	assert.Equal(t, endpoints.DelegatedCredentialHeld,
+		endpoints.CheckDelegatedCredential(sec, "alice", "dispatcher", []string{"devs", userinfo.DelegatedGroup}, time.Now()))
+	assert.Equal(t, endpoints.DelegatedCredentialMismatch,
+		endpoints.CheckDelegatedCredential(sec, "alice", "dispatcher", []string{"devs"}, time.Now()), "a token without the marker is no match")
+	assert.Equal(t, "devs\n"+userinfo.DelegatedGroup, sec.Annotations[storage.GroupsAnnotation])
+}
+
+// checkGroups: the marker is a delegated credential's alone, and every
+// delegated credential carries it once.
+func TestCheckGroupsDelegatedMarker(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	_, rc := newStoreAPI(t, nil)
+	gen := legacyGenerator(t, rc)
+	log := zerolog.Nop()
+	marked := func(groups ...string) userinfo.Info {
+		u := userAs("alice", "kc", "a")
+		u.Groups = groups
+		return u
+	}
+	for _, tc := range []struct {
+		name     string
+		strategy storage.Strategy
+		kind     groupsKind
+		user     userinfo.Info
+		ok       bool
+	}{
+		{"delegated, once", storage.StrategyOIDC, groupsDelegated, marked("devs", userinfo.DelegatedGroup), true},
+		{"a service's delegated, once", storage.StrategyServiceAccount, groupsDelegated, marked(userinfo.DelegatedGroup), true},
+		{"an oidc sign-in", storage.StrategyOIDC, groupsSession, marked("devs", userinfo.DelegatedGroup), false},
+		{"a basic sign-in", storage.StrategyBasic, groupsSession, marked("devs", userinfo.DelegatedGroup), false},
+		{"a ServiceAccount sign-in", storage.StrategyServiceAccount, groupsSession, marked(userinfo.DelegatedGroup), false},
+		{"a step-up", storage.StrategyOIDC, groupsStepUp, marked("krateo:loa:2", userinfo.DelegatedGroup), false},
+		{"a person's sign-in is clean", storage.StrategyOIDC, groupsSession, marked("devs", userinfo.HumanGroup), true},
+		{"a delegated credential with the person's marker", storage.StrategyOIDC, groupsDelegated, marked(userinfo.DelegatedGroup, userinfo.HumanGroup), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := gen.checkGroups(tc.strategy, tc.user, tc.kind, log)
+			if tc.ok {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
+}
+
+// The marker is authn's: groups.reserved, requireFullPath and the other
+// group rules never count it, on a delegated credential.
+func TestDelegatedMarkerIsExemptFromGroupNames(t *testing.T) {
+	names, err := NewGroupNames([]string{userinfo.DelegatedGroup, "krateo:principal:"}, true)
+	require.NoError(t, err)
+	user := delegatedAs("alice", "kc", "a", "/devs")
+	assert.NoError(t, names.check(storage.StrategyOIDC, user))
+	// And a source's own copy never reaches the check: it is dropped.
+	assert.Equal(t, []string{"/devs"}, userAs("alice", "kc", "a", "/devs", userinfo.DelegatedGroup).GetGroups())
+}
+
+// The credential issued before the marker existed stays what it was, and the
+// marked one is another Secret: a token with the marker never meets a
+// certificate without it (the name hashes the groups, so the sets differ), and
+// an old token still meets its own.
+func TestDelegatedMarkerUpgradeNeverMeetsAnOldCertificate(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	api, rc := newStoreAPI(t, nil)
+	gen := legacyGenerator(t, rc)
+	log := zerolog.Nop()
+
+	// Before the upgrade: a credential for alice with groups [devs], through
+	// the actor, valid for a long time (it would be "kept" under its name).
+	_, _, _, written, err := gen.issue(storage.StrategyOIDC, userAs("alice", "kc", "a", "devs"), time.Hour, false, "dispatcher", IssueOptions{}, "claim-a", log)
+	require.NoError(t, err)
+	oldName := written.Name
+	require.Equal(t, storage.DelegatedSecretName("alice", "dispatcher", []string{"devs"}), oldName)
+	oldSecret := readBack(api.stored[oldName])
+	api.written = nil
+
+	// After: the exchange of the same person through the same actor, shorter.
+	issued, err := gen.GenerateDelegated(storage.StrategyOIDC, delegatedAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", 5*time.Minute)
+	require.NoError(t, err)
+	assert.NotEqual(t, oldName, issued.Secret.Name, "the marker is a group: the name hashes it")
+	assert.Equal(t, "create", issued.Secret.Verb, "neither kept nor updated: the old Secret is not met")
+	assert.Equal(t, []string{"POST " + issued.Secret.Name}, api.written, "the old Secret is not written")
+	assert.Equal(t, oldSecret.Data, readBack(api.stored[oldName]).Data)
+	assert.WithinDuration(t, time.Now().Add(MinCertDuration), issued.NotAfter, 10*time.Second, "its own certificate, not the old one's")
+
+	newGroups := []string{"devs", userinfo.DelegatedGroup}
+	assert.Equal(t, issued.Secret.Name, endpoints.DelegatedSecretName("alice", "dispatcher", newGroups), "the reader computes the same name")
+	assert.Equal(t, endpoints.DelegatedCredentialHeld,
+		endpoints.CheckDelegatedCredential(readBack(api.stored[issued.Secret.Name]), "alice", "dispatcher", newGroups, time.Now()))
+	assert.Equal(t, endpoints.DelegatedCredentialHeld,
+		endpoints.CheckDelegatedCredential(oldSecret, "alice", "dispatcher", []string{"devs"}, time.Now()), "a token from before the upgrade meets its own credential")
+	// The one pairing that would be refused is never made: the reader looks
+	// the Secret up by the token's own groups.
+	assert.Equal(t, endpoints.DelegatedCredentialMismatch,
+		endpoints.CheckDelegatedCredential(oldSecret, "alice", "dispatcher", newGroups, time.Now()))
+}
+
+// Every delegated credential carries the marker once: one without it, or with
+// it twice, is refused before anything is minted, so the token's groups and
+// the certificate's never differ.
+func TestGenerateDelegatedRequiresTheMarkerOnce(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	api, rc := newStoreAPI(t, nil)
+	gen := legacyGenerator(t, rc)
+	twice := userAs("alice", "kc", "a", "devs")
+	twice.Groups = []string{"devs", userinfo.DelegatedGroup, userinfo.DelegatedGroup}
+	for name, u := range map[string]userinfo.Info{"none": userAs("alice", "kc", "a", "devs"), "twice": twice} {
+		_, err := gen.GenerateDelegated(storage.StrategyOIDC, u, "dispatcher", "claim-a", time.Minute)
+		require.Error(t, err, name)
+		assert.Equal(t, status.CauseIssuanceFailed, causeOf(err), name)
+	}
+	assert.Empty(t, api.written)
 }

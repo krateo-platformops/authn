@@ -1022,8 +1022,8 @@ or a log line.
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
 | `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent |
 | `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
-| `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with none) |
-| `/usernames/release` | `authn.username.release` | the same Secret | `delete` (same) |
+| `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create`, method `POST` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with `krateo.audit.no_change` and none of them) |
+| `/usernames/release` | `authn.username.release` | the same Secret | `delete`, method `DELETE` (same) |
 | step-up sweep (background) | `authn.stepup.expired` | the expired step-up Secret | `delete` |
 | sweep (background) | `authn.delegate.expired` | the expired delegated Secret | `delete` |
 | credential strip (background, `expiredCredentials.strip`) | `authn.credential.stripped` | a person's `<username>-clientconfig` Secret whose expired credential it removed | `update` (a refusal, a conflict or a failure is a `failure` with the apiserver's status) |
@@ -1222,13 +1222,18 @@ its short form), which authn records only when a trusted edge proxy established 
   as on `/usernames/check`; the target is the name's Secret, named as there (only when its name derives
   from the username unchanged). `success` when the request completed, a no-op included (no status code,
   no uid); `denied` with the schema's reason: the name guard's (`name_reserved`, `name_not_issued`,
-  `name_claimed`, `name_held_legacy`, `name_provisioned`, `name_bound`), `name_claimed` for a release
-  the name refuses (another's claim, a session, a lost race), `username_check_not_allowed` for a mapping
+  `name_claimed`, `name_held_legacy`, `name_provisioned`, `name_bound`), `name_in_use` for a release
+  of a name an account has signed in under, `username_reserve_not_allowed` for a mapping
   without `spec.usernameReserve.allowed` and `invalid_request` for a body authn can't read; `failure`
-  when the apiserver failed, with its status when it answered. **The library (v0.24.0) lacks**
-  `username_reserve_not_allowed` and a reason for "a reservation that can't be released", and has no key
-  for the identity a name was reserved for (the claimant is in the Secret only); the records use the nearest
-  existing reasons until it has them. `krateo.action` is not a closed set, so the two actions need nothing.
+  when the apiserver failed, with its status when it answered. The actions are the audit library's own
+  (v0.27.0). `krateo.audit.reserved_for.claim` is the account the request names, in authn's claim form: on
+  a reserve, the account the name was reserved for; on a release, the account the release was **asked
+  for**, never the one that holds the name, so a record of a name that belongs to somebody else or to
+  nobody does not say who holds it. It is on every `success` and every `name_*` refusal, and on the
+  others only when the body was read. `krateo.audit.no_change: true` says a `success` wrote nothing (the
+  same account reserves again; nothing to release, another's name included): then there is no status code and
+  no uid, and the verb and the method are still those of the Secret's write (`create`/`POST`,
+  `delete`/`DELETE`).
 - **Background.** The sweep's deletes and the writes of authn's own certificate (its first
   issue and every renewal) are `controller` rows from a second scope
   (`github.com/krateo-platformops/authn/audit/controller`), with authn's own
@@ -1296,13 +1301,23 @@ verified caller is an audit record (`authn.username.check`, [Audit records](#aud
 
 **Whose claim (`claimant`).** An access-request controller that created an identity (a Keycloak
 user) needs to know when *that* person has signed in, which is a `name_claimed` answer whose
-claim is theirs, not anyone's. So the request may name the identity it expects: `claimant`
+claim is theirs, not anyone's, and (see `signedIn` below) a session and not only a reservation. So the request may name the identity it expects: `claimant`
 `{strategy, issuer, subject}`, which authn encodes as a claim (`storage.EncodeClaim`) and
 compares with the Secret's (`config.CheckUsernameFor`). The answer adds `claimedBy`: `you`
 when they're equal, `another` otherwise. It never returns who holds a name, so the endpoint
 discloses no more than before (Diego, 2026-11-12). Without a claimant, or for any answer
 other than `name_claimed`, there's no `claimedBy`. A claimant without all three fields, or
 with a strategy that records no claim (`self`, `unknown`), is a bad request.
+
+**Has the person signed in (`signedIn`).** A claimed name alone doesn't mean signed in: a name
+reserved for the person (`POST /usernames/reserve`, or by hand) carries their claim before they ever
+sign in. So with `claimedBy: you` the answer adds `signedIn`, `true` or `false`, always written (a
+`false` is not omitted): `true` when a Secret under one of the username's names (with exact naming,
+all of them, as the guard and `SessionIdentity` read them) carries the claimant's claim and is no
+reservation (`storage.IsReservation`, by shape; a session whose credential was stripped counts as
+signed in), `false` when there is only a reservation. With `claimedBy: another`, with no claimant or
+for any other answer there is no `signedIn`, and nothing in the answer or the log hints at it.
+`available`, `reason`, `claimedBy` and the audit `check_result` are as they were.
 
 **Who may reach it (NetworkPolicy).** The chart's `internal.networkPolicy` (on by default)
 admits ingress to the internal port only from the configured peers (identity-lifecycle's
@@ -1460,8 +1475,9 @@ applies the rules of the strategy that signed the person in:
   is not `viewers`), and a name that merely contains an entry (`xviewers`, `/team/ops:x`) passes.
   The built-in `kubeadm:` prefix is matched with one leading slash trimmed, as `system:` and
   `krateo:` are; the built-in name `authn` is verbatim (`/authn` passes: the chart binds `authn`).
-- **Markers are exempt.** `krateo:loa:2` and `krateo:principal:human` (`userinfo.IsReserved`) are
-  authn's own, added after the identity source spoke: no entry and no switch counts them.
+- **Markers are exempt.** `krateo:loa:2`, `krateo:principal:human` and `krateo:principal:delegated`
+  (`userinfo.IsReserved`) are authn's own, added after the identity source spoke: no entry and no
+  switch counts them.
 - **`/delegate`.** An exchange of authn's own token is checked when the delegated credential is
   issued (`GenerateDelegated`), an identity provider's token before any credential is asked for
   (`VouchForExchange`), both with the rule of the sign-in strategy that recorded the person. A
@@ -1475,7 +1491,8 @@ applies the rules of the strategy that signed the person in:
   and an administrator reading it looks at `groups`, not at `delegation`.
 - **Start.** `AUTHN_RESERVED_GROUPS` must be a JSON array of strings; an invalid entry (empty,
   whitespace at an end, a control character, only `:` or `/`) stops authn, naming its position.
-  Entries under `system:`, `krateo:loa:`, `krateo:pam:` and `krateo:principal:human` are
+  Entries under `system:`, `krateo:loa:`, `krateo:pam:`, `krateo:principal:human` and
+  `krateo:principal:delegated` are
   pointless (already refused or exempt) but harmless.
 - **Full paths without a path.** LDAP groups carry none: set `spec.groupPrefix` (`/ldap/`) on the
   LDAPConfig before turning `requireFullPath` on, or its sign-ins are all refused.
@@ -1500,12 +1517,42 @@ so the marker is present on every person's credential and nothing else can carry
   Basic and serviceaccount identities may still carry other `krateo:` groups.
 - **Delegation strips it.** A person's token carries it, so `/delegate` removes it, and
   `krateo:loa:`, from the groups it derives (`withoutReserved`): the delegated token and
-  credential carry neither, and the exchange of an ordinary person works as before.
+  credential carry neither, and the exchange of an ordinary person works as before. A
+  delegated token's own marker (`krateo:principal:delegated`) is stripped the same way, and the
+  [delegated marker](#the-delegated-marker) is added once.
 - **Refused loudly** if it still reaches the generator on a serviceaccount, self or
   delegated identity (`checkGroups`), the way a session credential carrying `krateo:loa:`
   is.
 - Hard-coded, not configurable. Credentials issued before this version lack it until the
   person signs in again, so a policy matching it does not gate them until they expire.
+
+### The delegated marker
+`krateo:principal:delegated` (`userinfo.DelegatedGroup`) lets admission policies select delegated
+credentials, as `krateo:principal:human` selects a person's:
+`request.userInfo.groups.exists(g, g == 'krateo:principal:delegated')`. The match is positive, so
+every credential `POST /delegate` and `POST /delegate/token` issue carries it and nothing else can:
+
+- **Added** once, to the token's `groups` and the certificate's `O=` alike (and so the
+  `authn.krateo.io/groups` annotation), for every kind of subject: authn's own session token, an
+  identity provider's access token, a client-assertion caller's, a delegated token delegated
+  again (the subject's marker is stripped, then added once), and the namespace-scoped delegated
+  identity (the policy's one group, and the marker).
+- **Never added** to a person's sign-in or step-up, to `/exchange`, to pam, or to a ServiceAccount
+  login; `checkGroups` refuses it on every credential that isn't a delegated one, and the
+  generator refuses a delegated one that doesn't carry it exactly once.
+- **Stripped from every source,** like `krateo:principal:human`: a groups claim, an LDAP group, a
+  RESTAction's answer, a basic User's or a mapping's `spec.groups`, an OAuth client's groups, and
+  the groups of a subject token a delegation reads. A delegation policy's `groupPrefix` may not
+  overlap it.
+- **authn's, never counted** by `groups.reserved`, `groups.requireFullPath` or an OIDCConfig's
+  `allowedGroups`.
+- **The credential Secret** is named by the person, the actor and the groups
+  (`endpoints.DelegatedSecretName`), the marker among them: a credential issued before the marker
+  existed stays under its own name, serving the tokens issued with it, and the first exchange
+  after the upgrade writes a second Secret beside it. The reader's check (the certificate's `O=`
+  equals the token's groups) therefore never meets a token with the marker and a certificate
+  without it. The audit records list the groups as issued, the marker among them.
+- Hard-coded, not configurable.
 
 ### Kubernetes system identities
 No strategy, in either naming mode, is issued a Kubernetes system identity, in a JWT or a

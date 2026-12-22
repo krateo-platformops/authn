@@ -14,6 +14,24 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-22 (unreleased) — `krateo:principal:delegated` marks every delegated credential
+
+Admission policies can select delegated credentials, as they select a person's by
+`krateo:principal:human`. Every credential `POST /delegate` and `POST /delegate/token` issue now
+carries the reserved group `krateo:principal:delegated` (`userinfo.DelegatedGroup`), once, in the
+token's `groups` and in the certificate's `O=` alike (so the `authn.krateo.io/groups` annotation,
+and the reader's group check, see the same list): whether the subject is authn's own token, an
+identity provider's access token, a client-assertion caller's or a delegated token being
+delegated again, and a namespace-scoped delegated identity (its one policy group, and the marker).
+
+It is hard-coded and authn's: no identity source can assert it (every `userinfo` constructor
+drops it, as it drops `krateo:principal:human`), `groups.reserved`, `groups.requireFullPath` and an
+OIDCConfig's `allowedGroups` never count it, a delegation policy's `groupPrefix` may not overlap
+it, and no sign-in, step-up, `/exchange`, pam or ServiceAccount login carries it. The delegated
+credential's Secret is named by the person, the actor and the groups, so a credential
+issued before this version stays under its own name, for its own tokens, and the first exchange
+after the upgrade writes the new one beside it.
+
 ## 2026-12-22 (unreleased) — a second factor for the groups that need one (authn#255)
 
 New chart value `secondFactor.requiredGroups` (default empty: nothing changes) and OIDCConfig `spec.secondFactor` (`claim`, default `amr`, and `methods`,
@@ -46,6 +64,21 @@ skips it, the strip, the sweep and the renewal never scan it, and an exchange of
 `username_reserve_not_allowed` and a release reason, listed in [behavior](./behavior.md#audit-records)). RBAC needed
 no change (authn's Role already has `delete` on Secrets in its namespace). The CRD gains one optional field
 (`spec.usernameReserve`, `allowed` required inside it), in both CRD copies.
+
+## 2026-12-22 (unreleased) — `POST /usernames/check` says whether the claimant has signed in
+
+A name reserved for an account carries its claim before it signs in, so `name_claimed` +
+`claimedBy: you` no longer meant "has signed in". The answer now adds `signedIn` with `claimedBy: you`
+(`true`: a session of the claimant's, a stripped one included; `false`: only a reservation, from the
+endpoint or by hand), written even when false, and absent otherwise. With exact naming every name the
+session may have is read. Nothing else in the answer or the audit record changes.
+
+## 2026-12-22 (unreleased) — the audit records of reserved names follow audit v0.27.0
+
+The records of `POST /usernames/reserve` and `/release` use the library's own actions and reasons
+(`username_reserve_not_allowed`, `name_in_use` for a release after the first sign-in), name the
+account the request was for (`krateo.audit.reserved_for.claim`: the requested account's, never the holder's)
+and say `krateo.audit.no_change` when nothing was written (no status code, no uid).
 
 ## 2026-12-22 (unreleased) — refused sign-ins leave a record (authn#254)
 

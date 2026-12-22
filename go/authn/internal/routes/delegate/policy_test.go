@@ -45,6 +45,7 @@ func TestParsePolicies(t *testing.T) {
 		"bad name":              `{"policies":[{"name":"I_A","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["x"]}]}`,
 		"bad ttl":               p(`,"ttl":"0s"`),
 		"prefix is krateo:loa:": `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:loa:","namespaces":["x"]}]}`,
+		"prefix is krateo:principal:": `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:principal:","namespaces":["x"]}]}`,
 		"prefix is krateo:":     `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:","namespaces":["x"]}]}`,
 		"prefix is system:":     `{"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"system:x:","namespaces":["x"]}]}`,
 		"duplicate name":        `{"policies":[` + `{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:p:","namespaces":["x"]},{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:q:","namespaces":["x"]}]}`,

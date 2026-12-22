@@ -372,7 +372,7 @@ func TestSecondFactorOnStepUpAndExchange(t *testing.T) {
 	})
 	t.Run("authn's own token is not checked again", func(t *testing.T) {
 		gen := realgen.NewWith(t, n)
-		_, err := gen.GenerateDelegated(storage.StrategyOIDC, listed, "dispatcher", "c", time.Minute)
+		_, err := gen.GenerateDelegated(storage.StrategyOIDC, userinfo.NewDelegatedUser(listed), "dispatcher", "c", time.Minute)
 		require.NoError(t, err)
 	})
 }

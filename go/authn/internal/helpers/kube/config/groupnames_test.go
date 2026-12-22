@@ -95,7 +95,7 @@ func TestReservedListOnStepUpAndDelegation(t *testing.T) {
 		_, err := gen.GenerateDelegated(storage.StrategyOIDC, person("alice", "devs", "ops:team"), "dispatcher", "c", time.Minute)
 		requireGroupName(t, err)
 		assert.Zero(t, gen.CSRs())
-		_, err = gen.GenerateDelegated(storage.StrategyOIDC, person("alice", "devs"), "dispatcher", "c", time.Minute)
+		_, err = gen.GenerateDelegated(storage.StrategyOIDC, userinfo.NewDelegatedUser(person("alice", "devs")), "dispatcher", "c", time.Minute)
 		require.NoError(t, err)
 	})
 	t.Run("exchange of an identity provider's token", func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestReservedListOnStepUpAndDelegation(t *testing.T) {
 		// The list reserves a prefix the policy's group is under: the policy's
 		// own group is vetted by its prefix, never by the list.
 		gen := realgen.NewWith(t, names(t, true, "krateo:incident-analysis:"), delegPrefix)
-		u := userinfo.NewDefaultUser(userinfo.ScopedUsername("incident-analysis", "tenant-a"), "", []string{delegGroup}, nil)
+		u := userinfo.NewDelegatedUser(userinfo.NewDefaultUser(userinfo.ScopedUsername("incident-analysis", "tenant-a"), "", []string{delegGroup}, nil))
 		_, err := gen.GenerateDelegated(storage.StrategyServiceAccount, u, "alert-provider", "", 10*time.Minute, kubeconfig.ScopedDelegation(delegGroup))
 		require.NoError(t, err)
 	})

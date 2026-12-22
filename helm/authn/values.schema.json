@@ -495,7 +495,7 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "The identity's groups. authn refuses to start when one is reserved: Kubernetes' own (system:...), authn's own (krateo:loa:..., krateo:principal:human) or under a reserved delegation prefix (krateo:pam: and every delegation.reservedPrefixes entry). Other krateo: platform groups are allowed for an administrator-declared client."
+                "description": "The identity's groups. authn refuses to start when one is reserved: Kubernetes' own (system:...), authn's own (krateo:loa:..., krateo:principal:human, krateo:principal:delegated) or under a reserved delegation prefix (krateo:pam: and every delegation.reservedPrefixes entry). Other krateo: platform groups are allowed for an administrator-declared client."
               },
               "displayName": {
                 "type": "string"
@@ -621,7 +621,7 @@
             "minLength": 1,
             "pattern": "^krateo:[a-z0-9]([-a-z0-9]*[a-z0-9])?:$"
           },
-          "description": "Group prefixes reserved on every path whether or not a policy uses them, each of the form krateo:<name>: (<name> a lowercase DNS-1123 label). authn itself reserves krateo:pam:, krateo:loa: and krateo:principal:human, which a prefix may not overlap. Every policy's groupPrefix must be listed. Removing a policy never un-reserves its prefix: remove an entry only once every RoleBinding for it is gone. Issued tokens stay valid until exp."
+          "description": "Group prefixes reserved on every path whether or not a policy uses them, each of the form krateo:<name>: (<name> a lowercase DNS-1123 label). authn itself reserves krateo:pam:, krateo:loa:, krateo:principal:human and krateo:principal:delegated, which a prefix may not overlap. Every policy's groupPrefix must be listed. Removing a policy never un-reserves its prefix: remove an entry only once every RoleBinding for it is gone. Issued tokens stay valid until exp."
         },
         "rateLimit": {
           "type": "object",
@@ -685,7 +685,7 @@
                 "type": "string",
                 "minLength": 1,
                 "pattern": "^krateo:[a-z0-9]([-a-z0-9]*[a-z0-9])?:$",
-                "description": "What the issued group starts with, such as krateo:incident-analysis:. Must have the form krateo:<name>: (<name> a lowercase DNS-1123 label), so that it can never build the name of an existing group; must also be listed in delegation.reservedPrefixes; must not overlap another policy's prefix, krateo:loa:, krateo:principal:human, krateo:pam: or system:."
+                "description": "What the issued group starts with, such as krateo:incident-analysis:. Must have the form krateo:<name>: (<name> a lowercase DNS-1123 label), so that it can never build the name of an existing group; must also be listed in delegation.reservedPrefixes; must not overlap another policy's prefix, krateo:loa:, krateo:principal:human, krateo:principal:delegated, krateo:pam: or system:."
               },
               "namespaces": {
                 "type": "array",

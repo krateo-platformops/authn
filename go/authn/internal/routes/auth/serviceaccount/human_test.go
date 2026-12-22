@@ -40,3 +40,25 @@ func TestLoginNeverMarksAServiceHuman(t *testing.T) {
 	assert.JSONEq(t, `["krateo:cdc"]`, string(out["groups"]))
 	assert.NotContains(t, rec.Body.String(), "krateo:principal:human")
 }
+
+// A mapping asserting the delegated marker doesn't get it: it is authn's, and
+// only a delegated credential carries it.
+func TestLoginNeverCarriesTheDelegatedMarker(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	mapping := strings.Replace(mappingCdc, `"groups":["krateo:cdc"]`, `"groups":["krateo:cdc","krateo:principal:delegated"]`, 1)
+	srv := fakeAPIServer(t, apiReplies{tokenReviewCode: 200, tokenReview: reviewOK, mappingsCode: 200, mappings: mappingList(mapping)})
+	defer srv.Close()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+
+	gen := &fakeGenerator{}
+	route := Login(&rest.Config{Host: srv.URL}, LoginOptions{KubeconfigGenerator: gen, JwtDuration: time.Hour, JwtPrivateKey: key, JwtKeyID: "k"})
+	req := httptest.NewRequest(http.MethodPost, Path, nil)
+	req.Header.Set("Authorization", "Bearer projected-sa-token")
+	rec := httptest.NewRecorder()
+	route.Handler().ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	assert.Equal(t, [][]string{{"krateo:cdc"}}, gen.groups)
+	assert.NotContains(t, rec.Body.String(), "krateo:principal:delegated")
+}
