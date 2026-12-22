@@ -278,6 +278,9 @@ func ReleaseUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 	case !storage.IsReservation(sec):
 		return out, refused(RefusalClaimed, ErrInUse)
 	case !naming.Owns(sec, username):
+		// The right claim on a Secret that is another username's: with legacy
+		// naming two usernames can share one Secret name. Not this name's
+		// reservation, so nothing to release.
 		out.UID, out.ResourceVersion = "", ""
 		return out, nil
 	}

@@ -20,8 +20,10 @@ func TestRunLeavesAReservationAlone(t *testing.T) {
 		sec := corev1.Secret{}
 		sec.Name, sec.Namespace, sec.UID = "alice-clientconfig", ns, "5e2f9c41"
 		sec.Annotations = map[string]string{
-			storage.UsernameAnnotation: "alice", storage.ClaimAnnotation: `["oidc","kc","9"]`,
-			storage.ReservedAtAnnotation: "2026-12-22T09:00:00Z"}
+			storage.UsernameAnnotation: "alice", storage.ClaimAnnotation: `["oidc", "kc", "9"]`}
+		if naming.Exact { // by the endpoint; the other by hand, with no marker and a spaced claim
+			sec.Annotations[storage.ReservedAtAnnotation] = "2026-12-22T09:00:00Z"
+		}
 		api := newFakeAPIServer(t, []corev1.Secret{sec})
 		logs, l := logtest.Capture()
 		res, err := Run(context.Background(), Options{

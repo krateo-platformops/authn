@@ -151,7 +151,9 @@ func TestNoTokenWithoutItsCredential(t *testing.T) {
 // that records no strategy, isn't exchanged, and nothing is minted.
 func TestAnAuthnTokenNeedsItsSessionCredential(t *testing.T) {
 	noStrategy := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "alice-clientconfig",
-		Annotations: map[string]string{storage.ClaimAnnotation: sessionClaim("alice")}}}
+		Annotations: map[string]string{storage.ClaimAnnotation: sessionClaim("alice")}},
+		// A credential with no strategy recorded: not a reservation, which has none.
+		Data: map[string][]byte{storage.ClientCertLabel: []byte("cert")}}
 	for _, tc := range []struct {
 		name   string
 		lookup kubeconfig.NameLookup

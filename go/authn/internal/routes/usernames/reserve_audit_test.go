@@ -86,7 +86,8 @@ func TestReservationRecords(t *testing.T) {
 		{name: "a release of a session", path: ReleasePath, spec: optedInReserve, body: oidcBody("alice", "someone-else"),
 			secs: []corev1.Secret{func() corev1.Secret {
 				s := shell(exactNaming, "alice", "someone-else")
-				delete(s.Annotations, storage.ReservedAtAnnotation)
+				s.Annotations[storage.StrategyAnnotation] = "oidc"
+				s.Data = map[string][]byte{storage.ClientCertLabel: []byte("c")}
 				return s
 			}()}, http: 409,
 			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeDenied, audit.DenialReasonNameClaimed, 0, false}},

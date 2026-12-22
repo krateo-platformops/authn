@@ -42,6 +42,8 @@ type cluster struct {
 	beforeDelete func(c *cluster, name string)
 	// createStatus, when set, answers every create with it (a failing store).
 	createStatus int
+	// getStatus and deleteStatus, when set, answer every Secret read or delete with it.
+	getStatus, deleteStatus int
 }
 
 func newCluster(t *testing.T, mappingSpec string, secs ...corev1.Secret) (*cluster, *rest.Config) {
@@ -166,6 +168,10 @@ func (c *cluster) serveSecret(w http.ResponseWriter, r *http.Request, name strin
 	have, exists := c.secrets[name]
 	switch r.Method {
 	case http.MethodGet:
+		if c.getStatus != 0 {
+			apiStatus(w, c.getStatus, "InternalError")
+			return
+		}
 		if !exists {
 			apiStatus(w, http.StatusNotFound, "NotFound")
 			return
@@ -202,6 +208,8 @@ func (c *cluster) serveSecret(w http.ResponseWriter, r *http.Request, name strin
 		}
 		pre := opts.Preconditions
 		switch {
+		case c.deleteStatus != 0:
+			apiStatus(w, c.deleteStatus, "InternalError")
 		case !exists:
 			apiStatus(w, http.StatusNotFound, "NotFound")
 		case pre != nil && (pre.UID != nil && *pre.UID != have.UID || pre.ResourceVersion != nil && *pre.ResourceVersion != have.ResourceVersion):

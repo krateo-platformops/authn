@@ -72,7 +72,8 @@ func TestIsReservation(t *testing.T) {
 	}
 	assert.True(t, IsReservation(shell(nil)))
 	assert.False(t, IsReservation(nil))
-	assert.False(t, IsReservation(shell(func(s *corev1.Secret) { delete(s.Annotations, ReservedAtAnnotation) })), "no marker: a session")
+	assert.True(t, IsReservation(shell(func(s *corev1.Secret) { delete(s.Annotations, ReservedAtAnnotation) })), "no marker: one made by hand, the same shape")
+	assert.False(t, IsReservation(shell(func(s *corev1.Secret) { delete(s.Annotations, ClaimAnnotation) })), "no claim: written before claims")
 	assert.False(t, IsReservation(shell(func(s *corev1.Secret) { s.Data = map[string][]byte{ClientCertLabel: []byte("x")} })), "a certificate")
 	assert.False(t, IsReservation(shell(func(s *corev1.Secret) { s.StringData = map[string]string{ClientKeyLabel: "x"} })), "a key")
 	assert.False(t, IsReservation(shell(func(s *corev1.Secret) { s.Annotations[CredentialStrippedAtAnnotation] = "2026-12-22T10:00:00Z" })), "stripped: it was a session")

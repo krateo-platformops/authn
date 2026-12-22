@@ -481,3 +481,41 @@ func TestReleaseRefusals(t *testing.T) {
 		assert.False(t, changed(t, release(t, rc, storage.Naming{}, oidcBody("alice", "9f1"))))
 	})
 }
+
+// A hand-made reservation (only the username and the claim, as the manual path
+// documents) is released like one the endpoint wrote, whatever the spacing.
+func TestReleaseOfAHandMadeReservation(t *testing.T) {
+	for _, claim := range []string{
+		storage.EncodeClaim(storage.StrategyOIDC, issuer, "9f1"),
+		`["oidc", "` + issuer + `", "9f1"]`,
+	} {
+		hand := shell(storage.Naming{}, "alice", "9f1")
+		hand.Annotations = map[string]string{storage.UsernameAnnotation: "alice", storage.ClaimAnnotation: claim}
+		c, rc := newCluster(t, optedInReserve, hand)
+		require.True(t, changed(t, release(t, rc, storage.Naming{}, oidcBody("alice", "9f1"))), claim)
+		_, there := c.secret("alice-clientconfig")
+		assert.False(t, there)
+	}
+}
+
+// A release that can't read or delete decides nothing: 503, and the Secret stays.
+func TestReleaseFailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(c *cluster)
+	}{
+		{"the read fails", func(c *cluster) { c.getStatus = 500 }},
+		{"the delete fails", func(c *cluster) { c.deleteStatus = 500 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rc := newCluster(t, optedInReserve, shell(storage.Naming{}, "alice", "9f1"))
+			tc.set(c)
+			rec := release(t, rc, storage.Naming{}, oidcBody("alice", "9f1"))
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+			assert.Equal(t, "UsernameReserveFailed", cause(t, rec))
+			assert.NotContains(t, rec.Body.String(), `"released"`)
+			_, there := c.secret("alice-clientconfig")
+			assert.True(t, there)
+		})
+	}
+}

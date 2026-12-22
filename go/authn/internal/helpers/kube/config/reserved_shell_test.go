@@ -102,3 +102,29 @@ func TestCheckOverAReservation(t *testing.T) {
 		}
 	}
 }
+
+// A name reserved by hand (the username and the claim, no marker) is a
+// reservation too: no exchange rests on it, in authn's form or spaced, while a
+// stripped session (strategy and the stripped marker) is still a sign-in.
+func TestHandMadeReservationIsNoSignIn(t *testing.T) {
+	mine := storage.EncodeClaim(storage.StrategyOIDC, kcIssuer, "uid-alice")
+	alice := userAs("alice", kcIssuer, "uid-alice")
+	for _, naming := range []storage.Naming{{}, {Exact: true}} {
+		for _, claim := range []string{mine, `["oidc", "` + kcIssuer + `", "uid-alice"]`} {
+			hand := reservedFor("alice", claim)
+			delete(hand.Annotations, storage.ReservedAtAnnotation)
+			l := &fakeLookup{secret: hand}
+			_, err := VouchForExchange(context.Background(), l, naming, GroupNames{}, zerolog.Nop(), storage.StrategyOIDC, alice)
+			assert.Equal(t, RefusalNotSignedIn, RefusalOf(err), claim)
+			_, _, err = SessionIdentity(context.Background(), l, naming, zerolog.Nop(), "alice")
+			assert.Equal(t, RefusalNotSignedIn, RefusalOf(err), claim)
+		}
+		stripped := reservedFor("alice", mine)
+		delete(stripped.Annotations, storage.ReservedAtAnnotation)
+		stripped.Annotations[storage.StrategyAnnotation] = "oidc"
+		stripped.Annotations[storage.CredentialStrippedAtAnnotation] = "2026-12-22T09:00:00Z"
+		claim, err := VouchForExchange(context.Background(), &fakeLookup{secret: stripped}, naming, GroupNames{}, zerolog.Nop(), storage.StrategyOIDC, alice)
+		require.NoError(t, err, "a stripped session is still a sign-in")
+		assert.Equal(t, mine, claim)
+	}
+}

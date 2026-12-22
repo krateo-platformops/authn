@@ -42,7 +42,7 @@ func TestVouchForExchange(t *testing.T) {
 		want   Refusal // "" admits
 		cause  status.CauseType
 	}{
-		{name: "the username's Secret carries this identity's claim", lookup: &fakeLookup{secret: secretWith(map[string]string{storage.ClaimAnnotation: mine})},
+		{name: "the username's Secret carries this identity's claim", lookup: &fakeLookup{secret: secretWith(map[string]string{storage.ClaimAnnotation: mine, storage.StrategyAnnotation: "oidc"})},
 			user: alice("tenants")},
 		{name: "no Secret: never signed in", lookup: &fakeLookup{}, user: alice("tenants"),
 			want: RefusalNotSignedIn, cause: status.CauseSubjectNotSignedIn},
@@ -52,11 +52,11 @@ func TestVouchForExchange(t *testing.T) {
 			want: RefusalHeldLegacy, cause: status.CauseUsernameUnavailable},
 		{name: "a Secret from before claims, another username's certificate", lookup: &fakeLookup{secret: issuedTo(t, "Alice", nil)}, user: alice(),
 			want: RefusalHeldLegacy, cause: status.CauseUsernameUnavailable},
-		{name: "a krateo: group from the identity provider", lookup: &fakeLookup{secret: secretWith(map[string]string{storage.ClaimAnnotation: mine})},
+		{name: "a krateo: group from the identity provider", lookup: &fakeLookup{secret: secretWith(map[string]string{storage.ClaimAnnotation: mine, storage.StrategyAnnotation: "oidc"})},
 			user: alice("krateo:admins"), want: RefusalPlatformGroup, cause: status.CausePlatformGroupNotAllowed},
-		{name: "a system: group", lookup: &fakeLookup{secret: secretWith(map[string]string{storage.ClaimAnnotation: mine})},
+		{name: "a system: group", lookup: &fakeLookup{secret: secretWith(map[string]string{storage.ClaimAnnotation: mine, storage.StrategyAnnotation: "oidc"})},
 			user: alice("system:masters"), want: RefusalSystemGroup, cause: status.CauseSystemGroupNotAllowed},
-		{name: "the OIDCConfig's allowedGroups", lookup: &fakeLookup{secret: secretWith(map[string]string{storage.ClaimAnnotation: mine})},
+		{name: "the OIDCConfig's allowedGroups", lookup: &fakeLookup{secret: secretWith(map[string]string{storage.ClaimAnnotation: mine, storage.StrategyAnnotation: "oidc"})},
 			user: alice("devs"), opts: []IssueOption{notAdmin}, want: RefusalGroupNotAllowed},
 		{name: "a reserved name", lookup: &fakeLookup{}, user: userAs("admin", iss, "uid-admin"), want: RefusalReserved, cause: status.CauseUsernameUnavailable},
 		{name: "no username", lookup: &fakeLookup{}, user: userAs("", iss, "uid-x"), want: RefusalNameMissing, cause: status.CauseUsernameUnavailable},

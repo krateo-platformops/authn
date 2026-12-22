@@ -119,7 +119,8 @@ func SplitGroups(v string) []string {
 // EncodeClaim renders the identity a username is issued to: the strategy, the
 // subject's issuer and its ID, as a JSON array. JSON keeps the three apart
 // whatever they contain (an OIDC issuer is a URL, an LDAP DN has commas), so
-// two claims are the same identity exactly when their strings are equal.
+// two claims are the same identity exactly when SameClaim says so (the
+// strings parsed, so an administrator's spacing of the claim is the same one).
 func EncodeClaim(strategy Strategy, issuer, id string) string {
 	b, _ := json.Marshal([]string{string(strategy), issuer, id})
 	return string(b)

@@ -847,7 +847,10 @@ With it on (`storage.Naming`, `config/storage/naming.go`; the naming helpers are
   opted in with `spec.usernameReserve.allowed`) writes the Secret below for you, checks the same
   rules a first sign-in does, and `POST /usernames/release` takes it back while nobody has signed in.
   The operator's order is: the account, the reservation, the rights (the binding), the first sign-in.
-  The reservation can also be made by hand, once, **before** the first sign-in (flag on):
+  The reservation can also be made by hand, once, **before** the first sign-in (flag on). A reservation
+  is told by its shape (a claim, no credential, no strategy), not by its `reserved-at` annotation, so a
+  hand-made one behaves exactly like one from the endpoint: no exchange rests on it until the person
+  signs in, the identity backfill leaves it alone, and `POST /usernames/release` deletes it:
 
   ```sh
   kubectl create -n <authn namespace> -f - <<'EOF'

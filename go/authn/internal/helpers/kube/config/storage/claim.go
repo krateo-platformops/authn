@@ -6,30 +6,31 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// ReservedAtAnnotation marks a session Secret that is only a reservation (POST
-// /usernames/reserve): a shell holding a username's claim before its first
-// sign-in. Its value is when it was reserved, RFC 3339 in UTC. The first
-// sign-in's write replaces the Secret's annotations, so the marker is gone
-// from any Secret a person has used; one that still carries it was never
-// signed in under.
+// ReservedAtAnnotation records when a reservation (POST /usernames/reserve)
+// was written, RFC 3339 in UTC. It is information: a reservation is told by
+// its shape (IsReservation), so one made by hand without it behaves the same.
+// The first sign-in's write replaces the Secret's annotations, so it is gone
+// from any Secret a person has used.
 const ReservedAtAnnotation = "authn.krateo.io/reserved-at"
 
-// IsReservation reports whether sec is a reservation: it carries the marker
-// and holds no credential material, no stripped-credential marker and no
-// strategy. That is the shape authn writes for one, and nothing a sign-in
-// leaves behind.
+// IsReservation reports whether sec is a reservation, by its shape and not by
+// the marker: it carries a claim, no credential material (no Data or
+// StringData), no stripped-credential marker and no strategy. That is the shape
+// POST /usernames/reserve writes and the one an administrator writes by hand
+// (the username and the claim only), and nothing a sign-in leaves behind: a
+// sign-in records a strategy, and a stripped session keeps its strategy and has
+// the marker. A Secret with no claim (written before claims) is no
+// reservation. ReservedAtAnnotation is information only: who reads the Secret
+// sees when it was reserved.
 func IsReservation(sec *corev1.Secret) bool {
 	if sec == nil {
 		return false
 	}
 	ann := sec.GetAnnotations()
-	if _, ok := ann[ReservedAtAnnotation]; !ok {
+	if ann[ClaimAnnotation] == "" || ann[StrategyAnnotation] != "" {
 		return false
 	}
 	if _, ok := ann[CredentialStrippedAtAnnotation]; ok {
-		return false
-	}
-	if ann[StrategyAnnotation] != "" {
 		return false
 	}
 	return len(sec.Data) == 0 && len(sec.StringData) == 0
