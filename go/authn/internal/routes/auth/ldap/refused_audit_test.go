@@ -52,6 +52,7 @@ func refusedLogin(t *testing.T, f *fakeLDAP, username, password string) refusedR
 	req = req.WithContext(zerolog.New(&buf).WithContext(req.Context()))
 	out := httptest.NewRecorder()
 	auditlog.Middleware(route.Handler()).ServeHTTP(out, req)
+	rec.Wait()
 	return refusedRun{rec: out, records: records, log: buf.String(), ldap: f}
 }
 

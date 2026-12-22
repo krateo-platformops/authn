@@ -65,6 +65,7 @@ func (s *refusedSetup) doQuery(query, username, password string) *httptest.Respo
 	req.SetBasicAuth(username, password)
 	rec := httptest.NewRecorder()
 	s.route.ServeHTTP(rec, req)
+	s.rec.Wait()
 	return rec
 }
 
@@ -176,6 +177,7 @@ func TestRefusedLoginRecordedAfterDisconnect(t *testing.T) {
 	req = req.WithContext(ctx)
 	req.SetBasicAuth("admin", "guess")
 	s.route.ServeHTTP(httptest.NewRecorder(), req)
+	s.rec.Wait()
 	auditlogtest.Only(t, s.records)
 }
 

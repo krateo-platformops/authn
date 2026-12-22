@@ -62,6 +62,7 @@ func refusedOIDC(t *testing.T, rc *rest.Config, stepUp bool, query, code, verifi
 	}
 	out := httptest.NewRecorder()
 	auditlog.Middleware(h).ServeHTTP(out, req)
+	rec.Wait()
 	return refusedRun{rec: out, records: records, log: buf.String()}
 }
 

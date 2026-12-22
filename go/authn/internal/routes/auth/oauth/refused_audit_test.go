@@ -56,6 +56,7 @@ func refusedOAuth(t *testing.T, tokenCode int, tokenBody string) (*httptest.Resp
 	req.Header.Set("X-Code-Verifier", canary)
 	out := httptest.NewRecorder()
 	auditlog.Middleware(route.Handler()).ServeHTTP(out, req)
+	rec.Wait()
 	return out, records
 }
 

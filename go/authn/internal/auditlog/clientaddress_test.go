@@ -26,6 +26,7 @@ var recordKinds = map[string]func(r *Recorder, req *http.Request){
 	},
 	"refused sign-in": func(r *Recorder, req *http.Request) {
 		r.Refused(req, Attempt{Action: LoginAction("basic"), Cause: SignInBadPassword, Target: Target{Name: "alice"}})
+		r.Wait()
 	},
 	"exchange": func(r *Recorder, req *http.Request) {
 		r.Exchange(req, ExchangeRecord{Requester: "alice", Audience: "a", Outcome: audit.OutcomeSuccess})

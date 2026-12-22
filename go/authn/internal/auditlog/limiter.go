@@ -24,6 +24,8 @@ const (
 	LimitGroups = 4096
 
 	sweepEvery = LimitWindow / 6
+	// flushWait bounds the wait for hand-offs at shutdown.
+	flushWait = 5 * time.Second
 )
 
 // groupKey is what attempts have in common: everything a summary states is
@@ -67,8 +69,7 @@ func newLimiter(now func() time.Time, emit func(audit.Event)) *limiter {
 // returns the event to write and true, or false when the attempt is counted.
 // A group of the attempt whose window has ended is closed first, and its
 // summary written.
-func (l *limiter) admit(ev audit.Event) (audit.Event, bool) {
-	now := l.now()
+func (l *limiter) admit(ev audit.Event, now time.Time) (audit.Event, bool) {
 	key := groupKey{action: ev.Action, reason: ev.DenialReason, target: ev.AffectedUser}
 
 	var closed []audit.Event
@@ -195,6 +196,14 @@ func (r *Recorder) Run(ctx context.Context) {
 func (r *Recorder) FlushSummaries() {
 	if r == nil || r.lim == nil {
 		return
+	}
+	// Records still being handed off first, bounded: a stuck emit must not
+	// hold the shutdown.
+	done := make(chan struct{})
+	go func() { r.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(flushWait):
 	}
 	r.lim.flush()
 }

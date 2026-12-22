@@ -64,6 +64,8 @@ type Recorder struct {
 	naming  storage.Naming
 	// lim counts refused sign-ins of an unknown caller (limiter.go).
 	lim *limiter
+	// wg counts the refused-sign-in records still being handed off.
+	wg *sync.WaitGroup
 }
 
 // WithNaming returns a copy of the Recorder that names a checked username's
@@ -93,6 +95,7 @@ func New(lp log.LoggerProvider, preview PreviewSource) *Recorder {
 		preview: preview,
 	}
 	r.lim = newLimiter(time.Now, r.emitSummary)
+	r.wg = &sync.WaitGroup{}
 	return r
 }
 

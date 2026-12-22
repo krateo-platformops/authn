@@ -43,6 +43,7 @@ type fixture struct {
 	audits interface{ Records() []sdklog.Record }
 	rec    func() sdklog.Record
 	count  func() int
+	wait   func()
 }
 
 func newFixture(t *testing.T, tune func(*Options)) *fixture {
@@ -61,7 +62,7 @@ func newFixture(t *testing.T, tune func(*Options)) *fixture {
 	require.NoError(t, err)
 	return &fixture{t: t, key: key, route: r.Handler(), audits: audits,
 		rec:   func() sdklog.Record { return auditlogtest.OnlyAction(t, audits, auditlog.ActionTokenExchange) },
-		count: func() int { return len(audits.Records()) }}
+		count: func() int { return len(audits.Records()) }, wait: rec.Wait}
 }
 
 type tokenOpts struct {
@@ -124,6 +125,7 @@ func (f *fixture) do(bearer, contentType, body string) result {
 	req, logs := logtest.Request(req)
 	rec := httptest.NewRecorder()
 	auditlog.Middleware(f.route).ServeHTTP(rec, req)
+	f.wait()
 	res := result{code: rec.Code, logs: logs, headers: rec.Header()}
 	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &res.body), rec.Body.String())
 	if d, ok := res.body["details"].(map[string]any); ok {

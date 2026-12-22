@@ -21,6 +21,7 @@ const edgeTestHeader = "X-Krateo-Client-Address"
 type edgeRig struct {
 	public, internal, edge string // base URLs
 	rec                    *audittest.Recorder
+	wait                   func()
 }
 
 // newEdgeRig serves newListeners' servers over TCP, as main does, with edgeHeader
@@ -43,7 +44,7 @@ func newEdgeRig(t *testing.T, edgeHeader string, internalAPI bool) edgeRig {
 		t.Cleanup(func() { _ = s.Close() })
 		return "http://" + l.Addr().String()
 	}
-	return edgeRig{public: serve(pub), internal: serve(in), edge: serve(ed), rec: rec}
+	return edgeRig{public: serve(pub), internal: serve(in), edge: serve(ed), rec: rec, wait: ar.Wait}
 }
 
 // login is a successful basic login, which records an issuance.
@@ -194,6 +195,7 @@ func badLogin(t *testing.T, base string, header http.Header) *http.Response {
 func TestRefusedSignInCarriesTheClientAddressFromTheEdge(t *testing.T) {
 	rig := newEdgeRig(t, edgeTestHeader, false)
 	require.Equal(t, http.StatusForbidden, badLogin(t, rig.edge, h("203.0.113.7")).StatusCode)
+	rig.wait()
 	got := recordOf(t, rig.rec, "authn.login.basic")
 	assert.Equal(t, "bad_credentials", auditlogtest.String(got, "krateo.audit.denial_reason"))
 	addr, ok := clientAddress(got)
@@ -202,6 +204,7 @@ func TestRefusedSignInCarriesTheClientAddressFromTheEdge(t *testing.T) {
 
 	rig = newEdgeRig(t, edgeTestHeader, false)
 	require.Equal(t, http.StatusForbidden, badLogin(t, rig.public, h("203.0.113.7")).StatusCode)
+	rig.wait()
 	_, ok = clientAddress(recordOf(t, rig.rec, "authn.login.basic"))
 	assert.False(t, ok, "the public listener ignores the header")
 }

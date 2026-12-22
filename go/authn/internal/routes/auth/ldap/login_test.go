@@ -249,6 +249,7 @@ func loginAs(t *testing.T, name string, configCode, secretCode int, srvLDAP *fak
 	req = req.WithContext(zerolog.New(&buf).WithContext(req.Context()))
 	rec := httptest.NewRecorder()
 	auditlog.Middleware(route.Handler()).ServeHTTP(rec, req)
+	audit.Wait()
 
 	// AUDIT-4: every issuance writes one conformant record, and a login refused
 	// before verification writes none.

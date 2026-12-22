@@ -155,7 +155,7 @@ func (r *Recorder) RefusedSubjectToken(req *http.Request, action string, err err
 // into one summary. A refusal of a known caller (the right password of a
 // disabled account) is always written.
 func (r *Recorder) Refused(req *http.Request, a Attempt) {
-	if r == nil || r.req == nil {
+	if r == nil || r.req == nil || r.lim == nil {
 		return
 	}
 	reason, ok := signInDenialReasons[a.Cause]
@@ -196,11 +196,29 @@ func (r *Recorder) Refused(req *http.Request, a Attempt) {
 	}
 	r.request(req, &ev, keep)
 
-	if limited(reason) && r.lim != nil {
-		var write bool
-		if ev, write = r.lim.admit(ev); !write {
-			return // counted into the group's summary
+	// The same cheap work on every path; what is left (the flood limit and the
+	// emit) runs after the handler has returned, so nothing of it delays the
+	// answer. Nothing of req is read from here on.
+	at := r.lim.now()
+	limit := limited(reason) && r.lim != nil
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		if limit {
+			var write bool
+			if ev, write = r.lim.admit(ev, at); !write {
+				return // counted into the group's summary
+			}
 		}
+		r.req.Emit(ctx, ev)
+	}()
+}
+
+// Wait blocks until every record handed off by Refused is written or counted.
+// Tests call it; FlushSummaries does, bounded.
+func (r *Recorder) Wait() {
+	if r == nil || r.wg == nil {
+		return
 	}
-	r.req.Emit(ctx, ev)
+	r.wg.Wait()
 }

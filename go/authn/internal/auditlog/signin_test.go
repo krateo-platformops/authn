@@ -126,7 +126,7 @@ func TestRefusedRecords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, rec, _ := limited1(t)
 			req := typed("/x")
-			r.Refused(req, tc.a)
+			refuse(r, req, tc.a)
 			got := rec.Only(t)
 			// audit v0.26.0-rc.1 lists only five reasons as "caller unknown":
 			// a token that did not verify is not one of them, so its record
@@ -161,10 +161,10 @@ func TestRefusedRecords(t *testing.T) {
 // a record; the config name of the other logins does.
 func TestRefusedKeepsOnlyWhatTheRouteVerified(t *testing.T) {
 	r, rec, _ := limited1(t)
-	r.Refused(typed("/basic/login"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInUnknownAccount})
+	refuse(r, typed("/basic/login"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInUnknownAccount})
 	assert.Equal(t, "/basic/login", str(t, rec.Only(t), audit.KeyRequestURI))
 	rec.Reset()
-	r.Refused(typed("/oidc/login"), Attempt{Action: LoginAction(storage.StrategyOIDC), Cause: SignInCodeRefused})
+	refuse(r, typed("/oidc/login"), Attempt{Action: LoginAction(storage.StrategyOIDC), Cause: SignInCodeRefused})
 	got := rec.Only(t)
 	assert.Equal(t, "/oidc/login?name=cfg", str(t, got, audit.KeyRequestURI))
 	nothingTyped(t, got)
@@ -175,7 +175,7 @@ func TestRefusedCarriesTheClientAddress(t *testing.T) {
 	r, rec, _ := limited1(t)
 	req := typed("/basic/login")
 	req = req.WithContext(context.WithValue(req.Context(), clientAddressKey{}, "198.51.100.9"))
-	r.Refused(req, Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInBadPassword, Target: Target{Name: "alice"}})
+	refuse(r, req, Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInBadPassword, Target: Target{Name: "alice"}})
 	got := rec.Only(t)
 	audittest.AssertConformant(t, audit.WriterRequest, got)
 	assert.Equal(t, "198.51.100.9", str(t, got, audit.KeyClientAddress))
@@ -196,7 +196,7 @@ func TestRefusedSurvivesTheCallersDisconnect(t *testing.T) {
 	ctx, cancel := context.WithCancel(req.Context())
 	req = req.WithContext(ctx)
 	cancel() // the caller disconnected before the record
-	r.Refused(req, Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInUnknownAccount})
+	refuse(r, req, Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInUnknownAccount})
 	assert.Equal(t, int32(1), probe.emitted.Load())
 	assert.Zero(t, probe.cancelled.Load(), "the record is written on a context that is not cancelled")
 	_ = rec.Only(t)
@@ -205,7 +205,7 @@ func TestRefusedSurvivesTheCallersDisconnect(t *testing.T) {
 // A reason is written only for a cause that has one.
 func TestRefusedUnknownCauseWritesNothing(t *testing.T) {
 	r, rec, _ := limited1(t)
-	r.Refused(typed("/x"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: "nope"})
+	refuse(r, typed("/x"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: "nope"})
 	assert.Empty(t, rec.Records())
 }
 
@@ -213,7 +213,7 @@ func TestRefusedByReadsTheMarkAndTheAnswersCause(t *testing.T) {
 	r, rec, _ := limited1(t)
 	// Marked: the cause and target of the mark.
 	err := Refusing(status.Refused("InvalidCredentials", errors.New("invalid credentials")), SignInBadPassword, Target{Name: "alice", UID: "u"})
-	r.RefusedBy(typed("/x"), LoginAction(storage.StrategyBasic), err)
+	refuseBy(r, typed("/x"), LoginAction(storage.StrategyBasic), err)
 	assert.Equal(t, "alice", str(t, rec.Only(t), audit.KeyAffectedUser))
 	assert.Equal(t, "invalid credentials", err.Error(), "a mark changes no answer")
 	var ce status.CauseError
@@ -224,14 +224,14 @@ func TestRefusedByReadsTheMarkAndTheAnswersCause(t *testing.T) {
 		"AudienceMismatch": "id_token_rejected", "TokenExpired": "id_token_rejected",
 	} {
 		rec.Reset()
-		r.RefusedBy(typed("/x"), LoginAction(storage.StrategyOIDC), status.Refused(cause, errors.New("x")))
+		refuseBy(r, typed("/x"), LoginAction(storage.StrategyOIDC), status.Refused(cause, errors.New("x")))
 		assert.Equal(t, want, str(t, rec.Only(t), audit.KeyDenialReason), string(cause))
 	}
 	// Not a sign-in refusal: nothing.
 	rec.Reset()
 	for _, e := range []error{status.BadRequest(status.CauseMissingConfigName, errors.New("x")),
 		status.Failed("TokenExchangeFailed", errors.New("x")), errors.New("plain")} {
-		r.RefusedBy(typed("/x"), LoginAction(storage.StrategyOIDC), e)
+		refuseBy(r, typed("/x"), LoginAction(storage.StrategyOIDC), e)
 	}
 	assert.Empty(t, rec.Records())
 }
@@ -245,11 +245,11 @@ func TestRefusedSubjectToken(t *testing.T) {
 		errors.New("anything else"): "subject_token_invalid",
 	} {
 		rec.Reset()
-		r.RefusedSubjectToken(typed("/exchange"), ActionTokenExchange, err)
+		refuseToken(r, typed("/exchange"), ActionTokenExchange, err)
 		assert.Equal(t, want, str(t, rec.Only(t), audit.KeyDenialReason))
 	}
 	rec.Reset()
-	r.RefusedSubjectToken(typed("/exchange"), ActionTokenExchange, fmt.Errorf("x: %w", jwtutil.ErrKeyUnavailable))
+	refuseToken(r, typed("/exchange"), ActionTokenExchange, fmt.Errorf("x: %w", jwtutil.ErrKeyUnavailable))
 	assert.Empty(t, rec.Records(), "authn's own failure is no refused sign-in")
 }
 
@@ -321,7 +321,7 @@ func TestPasswordMethodOnKnownCallers(t *testing.T) {
 // ---- the flood limit ----
 
 func attempt(r *Recorder, cause SignInCause, target string) {
-	r.Refused(typed("/basic/login"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: cause, Target: Target{Name: target}})
+	refuse(r, typed("/basic/login"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: cause, Target: Target{Name: target}})
 }
 
 func summaries(rec *audittest.Recorder) []sdklog.Record {
@@ -385,7 +385,7 @@ func TestFloodGroups(t *testing.T) {
 		attempt(r, SignInBadPassword, "bob")
 		attempt(r, SignInUnknownAccount, "")
 		// Another action is another group.
-		r.Refused(typed("/ldap/login"), Attempt{Action: LoginAction(storage.StrategyLDAP), Cause: SignInUnknownAccount})
+		refuse(r, typed("/ldap/login"), Attempt{Action: LoginAction(storage.StrategyLDAP), Cause: SignInUnknownAccount})
 	}
 	assert.Len(t, rec.Records(), 4*5)
 	c.Add(time.Minute)
@@ -476,7 +476,7 @@ func TestFloodCap(t *testing.T) {
 func TestFloodSparesKnownCallersAndSuccesses(t *testing.T) {
 	r, rec, _ := limited1(t)
 	for i := 0; i < 20; i++ {
-		r.Refused(typed("/basic/login"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInAccountDisabled, User: "bob"})
+		refuse(r, typed("/basic/login"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInAccountDisabled, User: "bob"})
 		r.Issuance(typed("/basic/login"), LoginAction(storage.StrategyBasic), alice(), jwtutil.PrincipalHuman, created(), nil)
 	}
 	assert.Len(t, rec.Records(), 40)
@@ -504,11 +504,12 @@ func TestFloodConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 50; i++ {
-				attempt(r, SignInBadPassword, "alice")
+				r.Refused(typed("/basic/login"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInBadPassword, Target: Target{Name: "alice"}})
 			}
 		}()
 	}
 	wg.Wait()
+	r.Wait()
 	c.Add(time.Minute)
 	r.lim.sweep()
 	s := summaries(rec)
@@ -552,4 +553,68 @@ func TestRunStopsWithItsContext(t *testing.T) {
 	go func() { r.Run(ctx); close(done) }()
 	cancel()
 	<-done
+}
+
+func refuse(r *Recorder, req *http.Request, a Attempt) { r.Refused(req, a); r.Wait() }
+func refuseBy(r *Recorder, req *http.Request, action string, err error) {
+	r.RefusedBy(req, action, err)
+	r.Wait()
+}
+func refuseToken(r *Recorder, req *http.Request, action string, err error) {
+	r.RefusedSubjectToken(req, action, err)
+	r.Wait()
+}
+
+// A blocked exporter delays no answer: the record is handed off after the
+// handler returns, and the limiter and the emit run on their own.
+type gateLogger struct {
+	log.Logger
+	gate chan struct{}
+}
+
+func (g *gateLogger) Emit(ctx context.Context, rec log.Record) {
+	<-g.gate
+	g.Logger.Emit(ctx, rec)
+}
+
+func TestRefusedNeverDelaysTheAnswer(t *testing.T) {
+	r, rec, _ := limited1(t)
+	gate := make(chan struct{})
+	r.req = audit.New(&gateLogger{Logger: rec.Logger(ScopeRequest), gate: gate}, audit.WithWriter(audit.WriterRequest))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("no"))
+		r.Refused(req, Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInBadPassword, Target: Target{Name: "alice"}})
+	}))
+	defer srv.Close()
+	res, err := http.Get(srv.URL) // returns while Emit is still blocked
+	require.NoError(t, err)
+	_ = res.Body.Close()
+	assert.Equal(t, http.StatusForbidden, res.StatusCode)
+	assert.Empty(t, rec.Records(), "the record is still being written")
+	close(gate)
+	r.Wait()
+	assert.Len(t, rec.Records(), 1)
+}
+
+// Shutdown waits for the hand-offs, then writes the summaries; a stuck emit
+// does not hold it past the bound.
+func TestFlushWaitsForHandOffs(t *testing.T) {
+	r, rec, _ := limited1(t)
+	gate := make(chan struct{})
+	r.req = audit.New(&gateLogger{Logger: rec.Logger(ScopeRequest), gate: gate}, audit.WithWriter(audit.WriterRequest))
+	for i := 0; i < 7; i++ {
+		r.Refused(typed("/basic/login"), Attempt{Action: LoginAction(storage.StrategyBasic), Cause: SignInUnknownAccount})
+	}
+	done := make(chan struct{})
+	go func() { r.FlushSummaries(); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("the flush did not wait for the hand-offs")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(gate)
+	<-done
+	assert.Len(t, summaries(rec), 1)
+	assert.Len(t, rec.Records(), 6)
 }

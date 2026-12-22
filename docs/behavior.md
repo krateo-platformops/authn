@@ -1066,8 +1066,10 @@ its short form), which authn records only when a trusted edge proxy established 
   schema (v0.26.0-rc.1) lists those reasons as a known caller, so the record carries the gap markers for both.
   What was typed is never written: not the username, not a hash or a length of it, not the password, the code, the
   verifier or the token; the query of a basic login is not kept at all. The answer is the same as before, byte for
-  byte, whether or not a record is written and whether the account exists: the record is written after the answer,
-  on a context that survives the caller's disconnect. An admission policy's refusal is a refusal only when the
+  byte, whether or not a record is written and whether the account exists: the handler builds the same event on
+  every path, and hands the flood limit and the write to a goroutine that runs after the handler has returned, on a
+  context that survives the caller's disconnect, so neither delays the answer. A graceful shutdown waits for those
+  hand-offs (at most 5 seconds) before it writes the summaries. An admission policy's refusal is a refusal only when the
   policy declared a valid code (`[krateo:<code>]` in its message); the policy's text never reaches the record, and
   without a declared code the record stays a `failure` with the apiserver's status, since a missing permission of
   authn's own looks the same. The delegated credential's action (`authn.delegate.credential`) is not one the audit
@@ -1088,8 +1090,8 @@ its short form), which authn records only when a trusted edge proxy established 
   none), so nothing is lost and memory stays bounded. Pending summaries are written on a graceful shutdown, before the
   audit pipeline is flushed; a crash loses the count not yet written. The count is per process: a reader adds the
   summaries of every replica to the single records. **A summary makes a flood visible, it doesn't stop one.** A
-  successful sign-in always has its own record and never enters the limit; neither does `account_disabled` or
-  `policy_refused`, whose caller is known.
+  successful sign-in always has its own record and never enters the limit; neither does `account_disabled`, which
+  is unlimited because the caller proved the password, or `policy_refused`, whose caller is a verified identity.
 
   **Equal work for known and unknown users (LDAP).** A known user costs a second bind with the typed password; an
   unknown user now makes one too, as an entry that cannot exist under `baseDN` (a random RDN, never derived from the

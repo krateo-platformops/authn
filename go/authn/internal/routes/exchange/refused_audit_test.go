@@ -33,6 +33,7 @@ func (f *fixture) post(bearer string) *httptest.ResponseRecorder {
 	req.RemoteAddr = "10.0.0.9:51234"
 	rec := httptest.NewRecorder()
 	auditlog.Middleware(f.route).ServeHTTP(rec, req)
+	f.wait()
 	return rec
 }
 
@@ -97,6 +98,7 @@ func TestRefusedTokenSurvivesTheCallersDisconnect(t *testing.T) {
 	ctx, cancel := context.WithCancel(req.Context())
 	cancel()
 	auditlog.Middleware(f.route).ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+	f.wait()
 	assert.Len(t, f.audits.Records(), 1)
 }
 
