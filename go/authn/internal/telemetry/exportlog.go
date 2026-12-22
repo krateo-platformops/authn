@@ -107,16 +107,17 @@ func (r *Reporter) Fail(signal Signal, err error, lost int) {
 		return
 	}
 	class := Class(err)
+	lostRecords := int64(lost)
 	rejected, partial := Rejected(err)
 	if partial {
 		// Only the rejected ones are lost, not the whole batch.
-		lost = int(min(rejected, 1<<31))
+		lostRecords = rejected
 	}
 	r.mu.Lock()
 	o := r.outageOf(signal)
 	now := r.now()
 	o.failures++
-	o.lost += int64(lost)
+	o.lost += lostRecords
 	o.class = class
 	say := false
 	if !o.failing {
