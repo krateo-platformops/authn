@@ -1,17 +1,20 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// The schema's two conditional rules are written as anyOf (authn#267), which a
-// CRD generated from the chart keeps, where it drops if/then. For every
-// combination of the keys they read, the schema must accept and refuse what the
-// template's own checks accept and refuse (the old if/then did): the same chart
-// rendered with the schema and without it must end the same way.
-func TestChartConditionalRulesAreAnyOf(t *testing.T) {
+// The schema's two conditional rules (if/then, which helm reads) accept and
+// refuse, for every combination of the keys they read, what the template's own
+// checks do: the same chart rendered with the schema and without it must end
+// the same way.
+func TestChartConditionalRules(t *testing.T) {
 	peers := `{"namespaceSelector":{"matchLabels":{"a":"b"}}}`
 	for _, tc := range []struct {
 		name string
@@ -63,36 +66,38 @@ func TestChartConditionalRulesAreAnyOf(t *testing.T) {
 	}
 }
 
-// The schema alone, without the chart's defaults: a key set to null is removed
-// before the schema sees the values, so what a generated CRD without defaults
-// would see (a missing block, a missing key) is seen here. In a JSON schema
-// "properties" is satisfied by a missing key, so each branch that must not pass
-// when the key is missing says so with "required" (authn#267).
-func TestChartConditionalRulesWithoutDefaults(t *testing.T) {
-	peers := `[{"namespaceSelector":{"matchLabels":{"a":"b"}}}]`
-	for _, tc := range []struct {
-		name  string
-		flags []string
-		sets  []string
-		// schemaRefuses: helm says the schema refuses it (not only the template).
-		schemaRefuses bool
-	}{
-		{"edge on, no networkPolicy block", nil, []string{"edge.clientAddress.enabled=true", "edge.networkPolicy=null"}, true},
-		{"edge on, no managedExternally, no peers", nil, []string{"edge.clientAddress.enabled=true", "edge.networkPolicy.managedExternally=null"}, true},
-		{"edge on, no managedExternally, peers", []string{"--set-json", "edge.networkPolicy.from=" + peers}, []string{"edge.clientAddress.enabled=true", "edge.networkPolicy.managedExternally=null"}, false},
-		{"edge on, managed", nil, []string{"edge.clientAddress.enabled=true", "edge.networkPolicy.managedExternally=true"}, false},
-		{"edge switch missing", nil, []string{"edge.clientAddress.enabled=null", "edge.networkPolicy=null"}, false},
-		{"sa not created, name missing", nil, []string{"serviceAccount.create=false", "serviceAccount.name=null"}, true},
-		{"sa not created, named", nil, []string{"serviceAccount.create=false", "serviceAccount.name=x"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out, err := renderChartWith(t, tc.flags, tc.sets...)
-			if tc.schemaRefuses {
-				assert.Error(t, err, out)
-				assert.Contains(t, out, "schema", "the schema refuses it, not only the template: %s", out)
-			} else {
-				assert.NotContains(t, out, "specifications of the schema", "the schema accepts it: %s", out)
+// A CRD generated from the schema drops if/then (authn#267), so every object of
+// the schema that has one must also state its rule as x-kubernetes-validations,
+// with a message. hack/chart-crd tries the rules on a real apiserver.
+func TestChartConditionalRulesReachTheGeneratedCRD(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "helm", "authn", "values.schema.json"))
+	require.NoError(t, err)
+	var schema any
+	require.NoError(t, json.Unmarshal(b, &schema))
+	found := 0
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		switch n := v.(type) {
+		case map[string]any:
+			if _, ok := n["if"]; ok {
+				found++
+				rules, _ := n["x-kubernetes-validations"].([]any)
+				require.NotEmpty(t, rules, "%s has an if/then and no x-kubernetes-validations", path)
+				for _, r := range rules {
+					rule, _ := r.(map[string]any)
+					assert.NotEmpty(t, rule["rule"], path)
+					assert.NotEmpty(t, rule["message"], path)
+				}
 			}
-		})
+			for k, c := range n {
+				walk(path+"/"+k, c)
+			}
+		case []any:
+			for _, c := range n {
+				walk(path, c)
+			}
+		}
 	}
+	walk("", schema)
+	assert.Equal(t, 2, found, "the edge rule and the ServiceAccount rule")
 }

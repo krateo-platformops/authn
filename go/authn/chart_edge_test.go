@@ -109,7 +109,7 @@ func TestChartEdgeDefaults(t *testing.T) {
 func TestChartEdgeSwitchOnNeedsPeers(t *testing.T) {
 	out, err := renderChart(t, edgeOn)
 	require.Error(t, err, "enabled without `from` must not render:\n%s", out)
-	assert.Contains(t, out, "edge", "the schema refuses it, naming edge (an anyOf, whose message names the object, not the field)")
+	assert.Contains(t, out, "networkPolicy/from", "the schema refuses it")
 
 	for _, empty := range []string{"edge.networkPolicy.from=null", "edge.networkPolicy.from={}"} {
 		out, err = renderChart(t, edgeOn, empty)

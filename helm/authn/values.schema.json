@@ -83,24 +83,31 @@
           "type": "string"
         }
       },
-      "description": "The ServiceAccount authn runs as, which its RBAC is bound to. With create false, name is required (authn#164): the chart never binds authn's RBAC to the namespace's default ServiceAccount.",
-      "anyOf": [
-        {
-          "properties": {
-            "create": {
-              "const": true
-            }
+      "if": {
+        "properties": {
+          "create": {
+            "const": false
           }
         },
-        {
-          "required": [
-            "name"
-          ],
-          "properties": {
-            "name": {
-              "minLength": 1
-            }
+        "required": [
+          "create"
+        ]
+      },
+      "then": {
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1
           }
+        }
+      },
+      "description": "The ServiceAccount authn runs as, which its RBAC is bound to. With create false, name is required (authn#164): the chart never binds authn's RBAC to the namespace's default ServiceAccount.",
+      "x-kubernetes-validations": [
+        {
+          "rule": "!has(self.create) || self.create || (has(self.name) && size(self.name) > 0)",
+          "message": "serviceAccount.create false needs serviceAccount.name"
         }
       ]
     },
@@ -283,51 +290,52 @@
           }
         }
       },
-      "anyOf": [
-        {
-          "properties": {
-            "clientAddress": {
-              "properties": {
-                "enabled": {
-                  "const": false
-                }
+      "if": {
+        "required": [
+          "clientAddress",
+          "networkPolicy"
+        ],
+        "properties": {
+          "clientAddress": {
+            "required": [
+              "enabled"
+            ],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "networkPolicy": {
+            "required": [
+              "managedExternally"
+            ],
+            "properties": {
+              "managedExternally": {
+                "const": false
               }
             }
           }
-        },
-        {
-          "required": [
-            "networkPolicy"
-          ],
-          "properties": {
-            "networkPolicy": {
-              "required": [
-                "managedExternally"
-              ],
-              "properties": {
-                "managedExternally": {
-                  "const": true
-                }
+        }
+      },
+      "then": {
+        "properties": {
+          "networkPolicy": {
+            "required": [
+              "from"
+            ],
+            "properties": {
+              "from": {
+                "minItems": 1
               }
             }
           }
-        },
+        }
+      },
+      "x-kubernetes-validations": [
         {
-          "required": [
-            "networkPolicy"
-          ],
-          "properties": {
-            "networkPolicy": {
-              "required": [
-                "from"
-              ],
-              "properties": {
-                "from": {
-                  "minItems": 1
-                }
-              }
-            }
-          }
+          "rule": "!(has(self.clientAddress) && has(self.clientAddress.enabled) && self.clientAddress.enabled) || (has(self.networkPolicy) && ((has(self.networkPolicy.managedExternally) && self.networkPolicy.managedExternally) || (has(self.networkPolicy.from) && size(self.networkPolicy.from) > 0)))",
+          "message": "edge.clientAddress.enabled needs at least one peer in edge.networkPolicy.from, or edge.networkPolicy.managedExternally: true"
         }
       ]
     },

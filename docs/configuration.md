@@ -137,16 +137,16 @@ no list and off, and the ConfigMap gains two keys, so upgrading rolls the pod on
 ### Rules the chart's schema states, and the CRD generated from it
 
 Where authn is installed as a composition, its `values.schema.json` becomes a CRD, and a CRD generated from
-a schema drops `if`/`then`: a value that breaks such a rule is accepted by the API and refused only when the
-chart renders. The schema therefore writes its conditional rules as `anyOf`, which the CRD keeps:
+a schema can't carry `if`/`then` (nor an `anyOf` over nested properties, for which the converter gives up
+checking the whole block). The schema therefore states its two conditional rules twice: as `if`/`then`, which
+helm reads, and as `x-kubernetes-validations`, which helm ignores and the CRD keeps:
 
 - `edge.clientAddress.enabled: true` needs `edge.networkPolicy.from` with at least one peer, or
   `edge.networkPolicy.managedExternally: true`;
 - `serviceAccount.create: false` needs a non-empty `serviceAccount.name`.
 
-The schema has no other `if`/`then`. The template's own `fail` checks stay as the second guard where the
-schema is skipped. An `anyOf` failure names the object (`edge`, `serviceAccount`), not the missing field, in
-helm's message; the template's message says what to set.
+So the API refuses such an object at once, with a message that says what to set. A new conditional rule needs
+both forms; `hack/chart-crd` tries them on a real apiserver.
 
 ## Turning on the second factor (authn#255)
 

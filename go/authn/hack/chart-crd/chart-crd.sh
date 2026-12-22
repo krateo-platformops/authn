@@ -55,9 +55,10 @@ try refuse groups-reserved-lone-colon '{"groups":{"reserved":["viewers",":"]}}'
 try refuse groups-reserved-leading-space '{"groups":{"reserved":[" x"]}}'
 try refuse edge-header-xff '{"edge":{"clientAddress":{"header":"x-forwarded-for"}}}'
 try refuse edge-port-out-of-range '{"edge":{"port":70000}}'
-# The schema's rules are written as anyOf, not if/then, because the converter drops if/then: an object that breaks one
-# would be accepted here and only refused when helm renders the chart (authn#267). Each rule is tried both ways.
-echo "== the edge rule: the switch on needs peers, or managedExternally (anyOf)"
+# The converter drops the schema's if/then, so each conditional rule is stated a second time as x-kubernetes-validations,
+# which it keeps (authn#267). Each is tried both ways. An anyOf over nested properties is no way out: the converter then
+# stops checking the whole block.
+echo "== the edge rule: the switch on needs peers, or managedExternally (CEL)"
 try refuse edge-on-empty-peers '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"from":[],"managedExternally":false}}}'
 try refuse edge-on-no-peers-key '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"managedExternally":false}}}'
 try refuse edge-on-no-networkpolicy-block '{"edge":{"clientAddress":{"enabled":true}}}'
@@ -66,7 +67,7 @@ try accept edge-off-no-peers '{"edge":{"clientAddress":{"enabled":false},"networ
 try accept edge-off-managed-and-peers "{\"edge\":{\"clientAddress\":{\"enabled\":false},\"networkPolicy\":{\"from\":$PEERS,\"managedExternally\":true}}}"
 try accept edge-on-managed-no-peers '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"from":[],"managedExternally":true}}}'
 try accept edge-on-peers-not-managed "{\"edge\":{\"clientAddress\":{\"enabled\":true},\"networkPolicy\":{\"from\":$PEERS,\"managedExternally\":false}}}"
-echo "== the ServiceAccount rule: create false needs a name (anyOf)"
+echo "== the ServiceAccount rule: create false needs a name (CEL)"
 try refuse sa-not-created-no-name '{"serviceAccount":{"create":false}}'
 try refuse sa-not-created-empty-name '{"serviceAccount":{"create":false,"name":""}}'
 try accept sa-not-created-named '{"serviceAccount":{"create":false,"name":"preexisting"}}'
@@ -81,8 +82,10 @@ if helm template authn "$T/chart" --set edge.clientAddress.enabled=true >/dev/nu
 elif grep -q 'edge' "$T/helm.err"; then echo "  ok: helm refuses the switch without peers, naming edge"
 else echo "  FAILED: helm refuses the switch without peers for another reason: $(head -c 300 "$T/helm.err")"; FAILED=1; fi
 # Where the schema is skipped, the template still says what to do.
-if helm template authn "$T/chart" --skip-schema-validation --set edge.clientAddress.enabled=true 2>&1 >/dev/null | grep -q 'edge.networkPolicy.from must list at least one peer'; then echo "  ok: the template refuses it too, with its own message"
-else echo "  FAILED: the template does not refuse the switch without peers"; FAILED=1; fi
+# (Not a pipe: with pipefail, helm's own failure would be the pipe's, whatever grep finds.)
+helm template authn "$T/chart" --skip-schema-validation --set edge.clientAddress.enabled=true >/dev/null 2>"$T/helm-noschema.err"
+if grep -q 'edge.networkPolicy.from must list at least one peer' "$T/helm-noschema.err"; then echo "  ok: the template refuses it too, with its own message"
+else echo "  FAILED: the template does not refuse the switch without peers: $(head -c 300 "$T/helm-noschema.err")"; FAILED=1; fi
 echo "== what is stored"
 GOT=$(kubectl get "authns.$GROUP" edge-on -o json | jq -cS .spec.edge.networkPolicy.from)
 if [[ $GOT == "$(jq -cS . <<<"$PEERS")" ]]; then echo "  ok: the NetworkPolicy peers are stored whole"; else echo "  FAILED: the peers are stored as $GOT"; FAILED=1; fi

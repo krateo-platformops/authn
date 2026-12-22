@@ -24,14 +24,15 @@ for, and for audit records the number lost), one line when it works again with h
 at most one line a minute. No record's content, no error text and no credentials are in any line, and
 a failing export never blocks or fails a sign-in. A collector that rejects some records of a batch (OTLP partial success) is a line with class `rejected` and the number rejected. The start-up line names each enabled signal's endpoint (`localhost:4318 (default)` when none is set).
 
-## 2026-12-22 (unreleased) — the chart's conditional rules as `anyOf`, and one start line for the group rules
+## 2026-12-22 (unreleased) — the chart's conditional rules reach the generated CRD, and one start line for the group rules
 
 `edge.clientAddress.enabled` needing peers (or `managedExternally`) and `serviceAccount.create: false`
-needing a name were `if`/`then` in `values.schema.json`, which a CRD generated from the chart drops: the API
-accepted a value the chart then refused. Both are `anyOf` now, with the same accepted and refused values, so
-the generated CRD refuses them at once (the schema has no other `if`/`then`). authn also writes one line at
-start, `group name rules`: the number of `groups.reserved` entries, whether `requireFullPath` is on, the number
-of `secondFactor.requiredGroups` entries; never a name.
+needing a name are `if`/`then` in `values.schema.json`, which a CRD generated from the chart drops: the API
+accepted a value the chart then refused. Both are now also stated as `x-kubernetes-validations`, which the
+CRD keeps. An `anyOf` was tried first: over nested properties the converter degrades the whole block to
+"preserve unknown fields", which checks less than before; `hack/chart-crd` showed it. authn also writes one
+line at start, `group name rules`: the number of `groups.reserved` entries, whether `requireFullPath` is on,
+the number of `secondFactor.requiredGroups` entries; never a name.
 
 ## 2026-12-22 (unreleased) — `OIDCConfig.spec.onlyAllowedGroups` issues only the admitted groups
 
