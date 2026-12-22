@@ -8,7 +8,7 @@
 # accepted and values that must be refused. The converter's warnings (constraints it could not carry over) are printed.
 #
 # It runs in CI (chart-tests.yaml) and refuses to run elsewhere: it creates and deletes the kind cluster chart-crd.
-# Needs git, go, kind, kubectl, jq.
+# Needs git, go, helm, kind, kubectl, jq.
 set -uo pipefail
 [[ ${CI:-} == true ]] || { echo "chart-crd.sh runs in CI only" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -49,9 +49,19 @@ try accept edge-defaults '{"edge":{"port":8092,"clientAddress":{"enabled":false,
 try accept edge-on "{\"edge\":{\"clientAddress\":{\"enabled\":true},\"networkPolicy\":{\"from\":$PEERS}}}"
 try accept edge-managed-externally '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"managedExternally":true}}}'
 echo "== values that must be refused"
-try refuse edge-on-without-peers '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"from":[],"managedExternally":false}}}'
 try refuse edge-header-xff '{"edge":{"clientAddress":{"header":"x-forwarded-for"}}}'
 try refuse edge-port-out-of-range '{"edge":{"port":70000}}'
+# The converter cannot carry the schema's if/then ("the switch on needs peers") and says so in its warnings: the CRD
+# accepts such a spec, and the refusal comes one step later, when helm validates and renders the chart. Both halves are
+# checked, so that a converter that learns it, or a chart that forgets it, is noticed.
+echo "== refused by helm, not by the CRD"
+try accept edge-on-without-peers '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"from":[],"managedExternally":false}}}'
+# helm refuses the placeholder versions of Chart.yaml by themselves, which would pass here for the wrong reason.
+cp -R "$CHART" "$T/chart" && sed -i 's/CHART_VERSION/0.0.0/; s/APP_VERSION/0.0.0/' "$T/chart/Chart.yaml"
+if helm template authn "$T/chart" >/dev/null 2>"$T/helm.err"; then echo "  ok: helm renders the defaults (control)"; else echo "  FAILED: helm refuses the defaults: $(head -c 300 "$T/helm.err")"; FAILED=1; fi
+if helm template authn "$T/chart" --set edge.clientAddress.enabled=true >/dev/null 2>"$T/helm.err"; then echo "  FAILED: helm renders the switch without peers"; FAILED=1
+elif grep -q 'networkPolicy.from' < <(tr '/' '.' < "$T/helm.err"); then echo "  ok: helm refuses the switch without peers, for its empty peers"
+else echo "  FAILED: helm refuses the switch without peers for another reason: $(head -c 300 "$T/helm.err")"; FAILED=1; fi
 echo "== what is stored"
 GOT=$(kubectl get "authns.$GROUP" edge-on -o json | jq -cS .spec.edge.networkPolicy.from)
 if [[ $GOT == "$(jq -cS . <<<"$PEERS")" ]]; then echo "  ok: the NetworkPolicy peers are stored whole"; else echo "  FAILED: the peers are stored as $GOT"; FAILED=1; fi

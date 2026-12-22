@@ -85,6 +85,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go/authn/go.mod
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
       - name: Install kind
         env:
           KIND_VERSION: v0.33.0
