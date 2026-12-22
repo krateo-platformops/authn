@@ -151,6 +151,8 @@ github.com/krateo-platformops/audit v0.20.0 h1:MA1Gn/ndJZgq4UfwbJThVb7Voobvmtrty
 github.com/krateo-platformops/audit v0.20.0/go.mod h1:Om2j4/3Vallf2vZVE9jTPMfMJtNZd9u3QiLADDxn8Lc=
 github.com/krateo-platformops/audit v0.24.0 h1:Z2PDuQeaFfk+JCE5C/+XaEzVv1RN5JgQelruhSYq0Jc=
 github.com/krateo-platformops/audit v0.24.0/go.mod h1:Om2j4/3Vallf2vZVE9jTPMfMJtNZd9u3QiLADDxn8Lc=
+github.com/krateo-platformops/audit v0.26.0-rc.1 h1:7F2p9zuDPqPEDwY83W/Nx2ORFBep9pmMOLMagKEe0yY=
+github.com/krateo-platformops/audit v0.26.0-rc.1/go.mod h1:Om2j4/3Vallf2vZVE9jTPMfMJtNZd9u3QiLADDxn8Lc=
 github.com/krateo-platformops/plumbing v1.145.0 h1:LBADVUWFnrH4LRdiaj6eB7ptiHfEHuSQZ/2Y8V1uyuY=
 github.com/krateo-platformops/plumbing v1.145.0/go.mod h1:b7xpAyb1YxtYHUq59r6eIY3flgl7hHYvTqymSkItDxE=
 github.com/krateo-platformops/plumbing v1.146.4 h1:TgWfTa8xVXzNbi+duRmof1eS9iKOsO5PxkrOzwmnls0=

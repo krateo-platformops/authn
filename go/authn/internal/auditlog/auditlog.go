@@ -17,6 +17,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
+	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"go.opentelemetry.io/otel/log"
 )
@@ -61,6 +62,8 @@ type Recorder struct {
 	req     *audit.Emitter
 	preview PreviewSource
 	naming  storage.Naming
+	// lim counts refused sign-ins of an unknown caller (limiter.go).
+	lim *limiter
 }
 
 // WithNaming returns a copy of the Recorder that names a checked username's
@@ -85,10 +88,12 @@ func New(lp log.LoggerProvider, preview PreviewSource) *Recorder {
 	if lp == nil {
 		return &Recorder{}
 	}
-	return &Recorder{
+	r := &Recorder{
 		req:     audit.New(lp.Logger(ScopeRequest), audit.WithWriter(audit.WriterRequest)),
 		preview: preview,
 	}
+	r.lim = newLimiter(time.Now, r.emitSummary)
+	return r
 }
 
 // Issuance records one verified identity's credential write: the Secret
@@ -123,8 +128,18 @@ func (r *Recorder) Issuance(req *http.Request, action string, user userinfo.Info
 		// schema v1 is the authority's answer.
 		ev.Outcome, ev.Message = audit.OutcomeDenied, msgRefused
 		ev.DenialReason = denialReasons[config.RefusalOf(err)]
+	case policyCodeOf(action, err) != "":
+		// A cluster admission policy refused the write of the Secret, and the
+		// policy declared a code (authn#254): a refusal, not a fault.
+		ev.Outcome, ev.Message = audit.OutcomeDenied, msgRefused
+		ev.DenialReason = audit.DenialReasonPolicyRefused
+		ev.PolicyCode = policyCodeOf(action, err)
 	default:
 		ev.Outcome, ev.Message = audit.OutcomeFailure, msgFailed
+	}
+	if passwordLogin(action) {
+		// The caller is known here: the account's password was checked.
+		ev.AuthenticationMethods = []string{methodPassword}
 	}
 	r.secretTarget(ctx, &ev, issued.Secret, ev.Outcome != audit.OutcomeDenied)
 	r.request(req, &ev, queryParams[action])
@@ -296,10 +311,7 @@ var denialReasons = map[config.Refusal]string{
 	config.RefusalSystemGroup:     audit.DenialReasonSystemGroup,
 	config.RefusalGroupNotAllowed: audit.DenialReasonGroupNotAllowed,
 	config.RefusalPlatformGroup:   audit.DenialReasonPlatformGroup,
-	// The audit library (v0.24.0) has no reason of its own for a group name the
-	// installation reserves yet: platform_group is the nearest. Move to
-	// reserved_group when the library has it.
-	config.RefusalReservedGroup: audit.DenialReasonPlatformGroup,
+	config.RefusalReservedGroup:   audit.DenialReasonReservedGroup,
 	// A step-up the verified ID token doesn't prove (authn#132, audit v0.8.0).
 	config.RefusalStepUpNotEnabled:      audit.DenialReasonStepupNotEnabled,
 	config.RefusalInsufficientAssurance: audit.DenialReasonInsufficientAssurance,
@@ -307,4 +319,59 @@ var denialReasons = map[config.Refusal]string{
 	// A token exchange whose subject never signed in (authn#155, audit
 	// v0.15.0). No login refuses with it; /delegate's records map it too.
 	config.RefusalNotSignedIn: audit.DenialReasonSubjectNotSignedIn,
+}
+
+// SignInCause is why authn refused a sign-in before, or instead of, writing a
+// credential (authn#254). Every cause maps to a closed-set denial reason in
+// signInDenialReasons, and to nothing else: the one place that decides it.
+type SignInCause string
+
+const (
+	// SignInUnknownAccount: no such account. The record names nothing: what
+	// was typed is never written.
+	SignInUnknownAccount SignInCause = "unknown_account"
+	// SignInBadPassword: the account exists and its secret did not match. The
+	// only cause whose record names an account, as stored, as the target.
+	SignInBadPassword SignInCause = "bad_password"
+	// SignInAmbiguousAccount: more than one directory entry matched.
+	SignInAmbiguousAccount SignInCause = "ambiguous_account"
+	// SignInCodeRefused: the provider refused the authorization code or the
+	// PKCE verifier.
+	SignInCodeRefused SignInCause = "code_refused"
+	// SignInIDTokenRejected: the ID token did not validate (invalid, expired,
+	// wrong issuer or audience).
+	SignInIDTokenRejected SignInCause = "id_token_rejected"
+	// SignInSubjectTokenInvalid and SignInSubjectTokenExpired: the token
+	// presented to /exchange or /pam/exchange did not verify, or had expired.
+	SignInSubjectTokenInvalid SignInCause = "subject_token_invalid"
+	SignInSubjectTokenExpired SignInCause = "subject_token_expired"
+	// SignInAccountDisabled: the right password of a disabled account. The
+	// caller is known.
+	SignInAccountDisabled SignInCause = "account_disabled"
+)
+
+// signInDenialReasons maps each cause to the schema's denial reason. It is
+// spelled out, so a cause added without a reason fails
+// TestEverySignInCauseHasADenialReason.
+var signInDenialReasons = map[SignInCause]string{
+	SignInUnknownAccount:      audit.DenialReasonUnknownAccount,
+	SignInBadPassword:         audit.DenialReasonBadCredentials,
+	SignInAmbiguousAccount:    audit.DenialReasonAmbiguousAccount,
+	SignInCodeRefused:         audit.DenialReasonCodeRejected,
+	SignInIDTokenRejected:     audit.DenialReasonIdTokenRejected,
+	SignInSubjectTokenInvalid: audit.DenialReasonSubjectTokenInvalid,
+	SignInSubjectTokenExpired: audit.DenialReasonSubjectTokenExpired,
+	SignInAccountDisabled:     audit.DenialReasonAccountDisabled,
+}
+
+// statusCauses maps the cause a route answers with (details.causes[0].reason)
+// to the sign-in cause it is, for the refusals that need no more than the
+// answer says. The strings are the routes' own constants; each route's tests
+// pin them.
+var statusCauses = map[status.CauseType]SignInCause{
+	"AuthorizationCodeRejected": SignInCodeRefused,
+	"IDTokenInvalid":            SignInIDTokenRejected,
+	"IssuerMismatch":            SignInIDTokenRejected,
+	"AudienceMismatch":          SignInIDTokenRejected,
+	"TokenExpired":              SignInIDTokenRejected,
 }
