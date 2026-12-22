@@ -62,6 +62,16 @@ make_cluster() { # name [config file]
   if [[ $1 != nonp && $1 != cilium ]]; then
     kubectl --kubeconfig "$T/$1.kc" --context "kind-$1" wait --for=condition=Ready node --all --timeout=180s >/dev/null \
       || { bad "the nodes of $1 did not become Ready"; return 1; }
+    # A node turns Ready before the node lifecycle controller takes its startup taint
+    # (node.kubernetes.io/not-ready) away, and the check rightly counts a tainted node as
+    # accepting no ordinary pod. The control plane's own taint has another prefix and stays.
+    local taints
+    for _ in $(seq 1 60); do
+      taints=$(kubectl --kubeconfig "$T/$1.kc" --context "kind-$1" get nodes -o jsonpath='{.items[*].spec.taints[*].key}') \
+        && [[ $taints != *node.kubernetes.io/* ]] && return 0
+      sleep 1
+    done
+    bad "the nodes of $1 kept a startup taint for 60s: ${taints:-could not read the nodes}"; return 1
   fi
 }
 
