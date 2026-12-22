@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,6 +31,15 @@ func keycloakMapping(t *testing.T) *kubeconfig.SecondFactorMapping {
 	})
 	require.NoError(t, err)
 	return m
+}
+
+// seventeen is 17 valid entries (the first proves one).
+func seventeen() []kubeconfig.MethodMapping {
+	out := []kubeconfig.MethodMapping{{Value: "v0", Method: "otp"}}
+	for i := 1; i < 17; i++ {
+		out = append(out, kubeconfig.MethodMapping{Value: fmt.Sprintf("v%d", i), Method: "password"})
+	}
+	return out
 }
 
 func amr(values ...any) map[string]any { return map[string]any{"amr": values} }
@@ -120,7 +130,10 @@ func TestSecondFactorMappingValidation(t *testing.T) {
 		"a value with a space":   {methods: []kubeconfig.MethodMapping{{Value: "o tp", Method: "otp"}}},
 		"a value with a tab":     {methods: []kubeconfig.MethodMapping{{Value: "o\ttp", Method: "otp"}}},
 		"a control character":    {methods: []kubeconfig.MethodMapping{{Value: "o\x07", Method: "otp"}}},
-		"a value of 17":          {methods: []kubeconfig.MethodMapping{{Value: strings.Repeat("a", 17), Method: "otp"}}},
+		"a value of 257":         {methods: []kubeconfig.MethodMapping{{Value: strings.Repeat("a", 257), Method: "otp"}}},
+		"17 entries":             {methods: seventeen()},
+		"only a password":        {methods: []kubeconfig.MethodMapping{{Value: "pwd", Method: "password"}}},
+		"no proving method":      {methods: []kubeconfig.MethodMapping{{Value: "pwd", Method: "password"}, {Value: "b", Method: "external_idp"}}},
 		"a value twice":          {methods: []kubeconfig.MethodMapping{{Value: "otp", Method: "otp"}, {Value: "otp", Method: "password"}}},
 		"an unknown method":      {methods: []kubeconfig.MethodMapping{{Value: "otp", Method: "hardware_key"}}},
 		"an empty method":        {methods: []kubeconfig.MethodMapping{{Value: "otp"}}},
@@ -134,15 +147,20 @@ func TestSecondFactorMappingValidation(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "entry 2")
 	assert.NotContains(t, err.Error(), "bad value", "an error names a position, not a value")
-	// Sixteen characters, and the longest of the unicode kind, are accepted.
-	_, err = kubeconfig.NewSecondFactorMapping("", []kubeconfig.MethodMapping{{Value: strings.Repeat("a", 16), Method: "otp"}})
+	// 256 characters and a URN (ADFS sends one) are accepted, as are 16 entries.
+	_, err = kubeconfig.NewSecondFactorMapping("", []kubeconfig.MethodMapping{{Value: strings.Repeat("a", 256), Method: "otp"}})
 	assert.NoError(t, err)
+	_, err = kubeconfig.NewSecondFactorMapping("", []kubeconfig.MethodMapping{
+		{Value: "http://schemas.microsoft.com/claims/multipleauthn", Method: "external_second_factor"}})
+	assert.NoError(t, err)
+	_, err = kubeconfig.NewSecondFactorMapping("", seventeen()[:16])
+	assert.NoError(t, err)
+	_, err = kubeconfig.NewSecondFactorMapping("", []kubeconfig.MethodMapping{{Value: "pwd", Method: "password"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "proves a second factor", "a block that can never prove one is invalid")
 
 	t.Run("can it prove", func(t *testing.T) {
 		assert.True(t, keycloakMapping(t).CanProve())
-		onlyPwd, err := kubeconfig.NewSecondFactorMapping("", []kubeconfig.MethodMapping{{Value: "pwd", Method: "password"}, {Value: "b", Method: "external_idp"}})
-		require.NoError(t, err)
-		assert.False(t, onlyPwd.CanProve())
 		var none *kubeconfig.SecondFactorMapping
 		assert.False(t, none.CanProve())
 	})

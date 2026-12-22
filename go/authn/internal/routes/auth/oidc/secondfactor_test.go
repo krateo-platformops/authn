@@ -198,6 +198,7 @@ func TestLoginRefusesABadSecondFactorSpec(t *testing.T) {
 		"a value twice":      `"secondFactor":{"methods":[{"value":"otp","method":"otp"},{"value":"otp","method":"password"}]}`,
 		"unknown method":     `"secondFactor":{"methods":[{"value":"otp","method":"hardware"}]}`,
 		"no methods":         `"secondFactor":{"methods":[]}`,
+		"only a password":    `"secondFactor":{"methods":[{"value":"pwd","method":"password"},{"value":"b","method":"external_idp"}]}`,
 		"value with a space": `"secondFactor":{"methods":[{"value":"o tp","method":"otp"}]}`,
 	} {
 		real := realgen.NewWith(t, kubeconfig.GroupNames{})

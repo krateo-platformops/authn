@@ -623,8 +623,8 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   renewed).
 - `spec.issuer` (optional) — the ID token's expected `iss`. Required without
   `discoveryURL`; with it, must equal the discovered issuer or be left empty.
-- `spec.secondFactor` (optional, authn#255) — `claim` (default `amr`) and `methods`, a list (1 to 32) of `{value, method}`: `value` is what the provider sends
-  (unique, 1 to 16 characters, no whitespace), `method` one of `password`, `otp`, `security_key`, `external_idp`, `external_second_factor`. Without it the
+- `spec.secondFactor` (optional, authn#255) — `claim` (default `amr`) and `methods`, a list (1 to 16 entries, at least one of them `otp`, `security_key` or `external_second_factor`: a block that can never prove a factor is refused by the CRD and is `OIDCConfigInvalid` in code) of `{value, method}`: `value` is what the provider sends
+  (unique, 1 to 256 characters, no whitespace: some providers send URNs), `method` one of `password`, `otp`, `security_key`, `external_idp`, `external_second_factor`. Without it the
   OIDCConfig proves nothing; with it step-up also needs a proving value. See [the second factor](#the-second-factor-secondfactorrequiredgroups-authn255).
 - `spec.restActionRef` (optional `ObjectRef` — enrich the identity via snowplow).
 - `spec.graphics` (optional).
@@ -1423,7 +1423,7 @@ then the name guard: a person who may not sign in at all isn't sent off for a fa
 - **Audit**: `krateo.audit.authentication.methods` on `authn.login.*` and `authn.stepup.oidc` from the mapping (each method once, in the mapping's order;
   `password` for basic and LDAP); left out when the provider says nothing the mapping knows. A value the mapping doesn't list is never recorded or logged.
   Reasons: `insufficient_assurance` (a provider that could prove it and didn't; on `/delegate` for both refusals) and `sign_in_method_not_allowed`.
-- **At start** authn logs a warning when the list is set and no OIDCConfig can prove a factor (none with `spec.secondFactor` naming a proving method).
+- **At start** authn logs a warning when the list is set and no OIDCConfig can prove a factor (none has a valid `spec.secondFactor`, which always names a proving method).
 
 ### Group names the installation reserves
 A group name goes into the certificate's `O=` and the token as it is, and a cluster grants

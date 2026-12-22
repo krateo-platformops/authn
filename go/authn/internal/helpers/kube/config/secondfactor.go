@@ -38,9 +38,14 @@ func provesSecondFactor(method string) bool {
 // reads when it names none: the ID token's amr (RFC 8176).
 const DefaultSecondFactorClaim = "amr"
 
-// MaxMethodValueLength bounds one value of an OIDCConfig's
-// spec.secondFactor.methods (the CRD says the same).
-const MaxMethodValueLength = 16
+// The bounds of an OIDCConfig's spec.secondFactor.methods (the CRD says the
+// same): a value is 1 to MaxMethodValueLength characters, because a provider may
+// send a URN (ADFS's http://schemas.microsoft.com/claims/multipleauthn), and
+// the list holds at most MaxMethods entries.
+const (
+	MaxMethodValueLength = 256
+	MaxMethods           = 16
+)
 
 // MethodMapping is one entry of an OIDCConfig's spec.secondFactor.methods:
 // what the provider sends in the claim, and the method it stands for.
@@ -58,9 +63,11 @@ type SecondFactorMapping struct {
 }
 
 // NewSecondFactorMapping validates a spec.secondFactor: a claim (empty reads
-// DefaultSecondFactorClaim), at least one value, each value unique, 1 to
+// DefaultSecondFactorClaim), 1 to MaxMethods entries, each value unique, 1 to
 // MaxMethodValueLength characters without whitespace or control characters,
-// each method one of Methods. The error never names a value from the provider
+// each method one of Methods, and at least one entry whose method proves a
+// second factor (otp, security_key, external_second_factor): a block that can
+// never prove one would send every person round for a proof that can't come. The error never names a value from the provider
 // (the values are the operator's own configuration, so it may name a position).
 func NewSecondFactorMapping(claim string, methods []MethodMapping) (*SecondFactorMapping, error) {
 	if claim == "" {
@@ -69,8 +76,8 @@ func NewSecondFactorMapping(claim string, methods []MethodMapping) (*SecondFacto
 	if strings.TrimSpace(claim) != claim || strings.IndexFunc(claim, unicode.IsControl) >= 0 {
 		return nil, errors.New("spec.secondFactor.claim has whitespace at its start or end, or a control character")
 	}
-	if len(methods) == 0 {
-		return nil, errors.New("spec.secondFactor.methods lists no value, so no sign-in could prove a second factor")
+	if len(methods) == 0 || len(methods) > MaxMethods {
+		return nil, fmt.Errorf("spec.secondFactor.methods must list 1 to %d entries", MaxMethods)
 	}
 	m := &SecondFactorMapping{claim: claim}
 	seen := map[string]bool{}
@@ -87,6 +94,9 @@ func NewSecondFactorMapping(claim string, methods []MethodMapping) (*SecondFacto
 		}
 		seen[e.Value] = true
 		m.values = append(m.values, e)
+	}
+	if !slices.ContainsFunc(m.values, func(e MethodMapping) bool { return provesSecondFactor(e.Method) }) {
+		return nil, errors.New("spec.secondFactor.methods names no method that proves a second factor (otp, security_key or external_second_factor), so no sign-in could")
 	}
 	return m, nil
 }
@@ -106,15 +116,11 @@ func SecondFactorFromSpec(spec *oidcv1alpha1.OIDCSecondFactor) (*SecondFactorMap
 	return NewSecondFactorMapping(spec.Claim, methods)
 }
 
-// CanProve says whether the mapping names at least one value that proves a
-// second factor: only then can a sign-in through the OIDCConfig be offered a
-// way to satisfy secondFactor.requiredGroups.
-func (m *SecondFactorMapping) CanProve() bool {
-	if m == nil {
-		return false
-	}
-	return slices.ContainsFunc(m.values, func(e MethodMapping) bool { return provesSecondFactor(e.Method) })
-}
+// CanProve says whether the OIDCConfig has a mapping: a valid one always names
+// a value that proves a second factor (NewSecondFactorMapping refuses one that
+// doesn't), so only then can a sign-in through it satisfy
+// secondFactor.requiredGroups.
+func (m *SecondFactorMapping) CanProve() bool { return m != nil }
 
 // SecondFactorProof is what one sign-in's validated token says about how the
 // person signed in. The zero value is a sign-in that can't say anything (a

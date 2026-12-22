@@ -74,7 +74,7 @@ func TestWarnIfNoSecondFactorProof(t *testing.T) {
 
 	assert.Contains(t, run(t, 200, ""), "no OIDCConfig can prove a second factor", "none at all")
 	assert.Contains(t, run(t, 200, cfg("")), "no OIDCConfig can prove", "one without the block")
-	assert.Contains(t, run(t, 200, cfg(pwd)), "no OIDCConfig can prove", "a block that names no proving method")
+	assert.Contains(t, run(t, 200, cfg(pwd)), "no OIDCConfig can prove", "a block that names no proving method is invalid")
 	assert.Contains(t, run(t, 200, cfg(bad)), "no OIDCConfig can prove", "an invalid block proves nothing")
 	assert.Empty(t, run(t, 200, cfg(otp)), "one can")
 	assert.Empty(t, run(t, 200, cfg("")+","+cfg(otp)), "one of two can")

@@ -172,9 +172,10 @@ spec:
                     type: string
                   methods:
                     description: |-
-                      Methods say what each value the provider sends stands for. A value the
-                      list doesn't name is ignored and never recorded. Only otp, security_key
-                      and external_second_factor prove a second factor.
+                      Methods say what each value the provider sends stands for (1 to 16
+                      entries). A value the list doesn't name is ignored and never recorded.
+                      Only otp, security_key and external_second_factor prove a second factor,
+                      and at least one entry must be one of them.
                     items:
                       description: |-
                         OIDCSecondFactorMethod is one value of the claim and the method it stands
@@ -195,9 +196,9 @@ spec:
                           type: string
                         value:
                           description: |-
-                            Value is what the provider sends in the claim: 1 to 16 characters, no
-                            whitespace, unique in the list.
-                          maxLength: 16
+                            Value is what the provider sends in the claim: 1 to 256 characters (a
+                            provider may send a URN), no whitespace, unique in the list.
+                          maxLength: 256
                           minLength: 1
                           pattern: ^\S+$
                           type: string
@@ -205,7 +206,7 @@ spec:
                       - method
                       - value
                       type: object
-                    maxItems: 32
+                    maxItems: 16
                     minItems: 1
                     type: array
                     x-kubernetes-list-map-keys:
@@ -214,6 +215,10 @@ spec:
                 required:
                 - methods
                 type: object
+                x-kubernetes-validations:
+                - message: 'at least one method must be otp, security_key or external_second_factor:
+                    a block that can never prove a second factor refuses everybody'
+                  rule: self.methods.exists(m, m.method in ['otp', 'security_key', 'external_second_factor'])
               stepUp:
                 description: |-
                   StepUp enables POST /oidc/stepup for this provider: a login that proves

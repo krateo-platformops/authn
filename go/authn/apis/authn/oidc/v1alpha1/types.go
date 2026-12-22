@@ -134,7 +134,9 @@ func (s OIDCStepUp) IsSendMaxAge() bool {
 }
 
 // OIDCSecondFactor maps the values of a token claim to the methods a person
-// signed in with (authn#255).
+// signed in with (authn#255). At least one entry must name a method that proves
+// a second factor: a block that can't prove one would refuse everybody.
+// +kubebuilder:validation:XValidation:rule="self.methods.exists(m, m.method in ['otp', 'security_key', 'external_second_factor'])",message="at least one method must be otp, security_key or external_second_factor: a block that can never prove a second factor refuses everybody"
 type OIDCSecondFactor struct {
 	// Claim is the token claim that lists the methods the person gave in
 	// their session, a list of strings (RFC 8176's amr). It is read from the
@@ -145,11 +147,12 @@ type OIDCSecondFactor struct {
 	// +kubebuilder:validation:MinLength=1
 	Claim string `json:"claim,omitempty"`
 
-	// Methods say what each value the provider sends stands for. A value the
-	// list doesn't name is ignored and never recorded. Only otp, security_key
-	// and external_second_factor prove a second factor.
+	// Methods say what each value the provider sends stands for (1 to 16
+	// entries). A value the list doesn't name is ignored and never recorded.
+	// Only otp, security_key and external_second_factor prove a second factor,
+	// and at least one entry must be one of them.
 	// +kubebuilder:validation:MinItems=1
-	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:MaxItems=16
 	// +listType=map
 	// +listMapKey=value
 	Methods []OIDCSecondFactorMethod `json:"methods"`
@@ -158,10 +161,10 @@ type OIDCSecondFactor struct {
 // OIDCSecondFactorMethod is one value of the claim and the method it stands
 // for.
 type OIDCSecondFactorMethod struct {
-	// Value is what the provider sends in the claim: 1 to 16 characters, no
-	// whitespace, unique in the list.
+	// Value is what the provider sends in the claim: 1 to 256 characters (a
+	// provider may send a URN), no whitespace, unique in the list.
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=16
+	// +kubebuilder:validation:MaxLength=256
 	// +kubebuilder:validation:Pattern=`^\S+$`
 	Value string `json:"value"`
 
