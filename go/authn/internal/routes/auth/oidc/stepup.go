@@ -51,6 +51,10 @@ const (
 	CauseStepUpNotEnabled      status.CauseType = "StepUpNotEnabled"
 	CauseInsufficientAssurance status.CauseType = "InsufficientAssurance"
 	CauseStaleAuthentication   status.CauseType = "StaleAuthentication"
+	// CauseSecondFactorRequired: the OIDCConfig has spec.secondFactor and the
+	// step-up's ID token reached the level without a value that proves a second
+	// factor (authn#255). The person confirms once more.
+	CauseSecondFactorRequired = status.CauseSecondFactorRequired
 
 	// Failures of authn or its configuration (500).
 	CauseStepUpMisconfigured status.CauseType = "StepUpMisconfigured"
@@ -139,6 +143,15 @@ func checkStepUp(cfg *stepUpConfig, tok idToken, now time.Time) error {
 		return kubeconfig.Refused(kubeconfig.RefusalStaleAuthentication,
 			status.Refused(CauseStaleAuthentication, fmt.Errorf("authenticated %s ago, more than the %s step-up allows", age.Truncate(time.Second), cfg.maxAge)))
 	}
+	// The level says which step was reached, not what was given in it: where
+	// the OIDCConfig reads the provider's methods (spec.secondFactor), the
+	// token must also hold a value that proves a second factor, for everybody
+	// and not only for listed groups (authn#255). Without the block, step-up
+	// is as it was.
+	if tok.proof.Stated() && !tok.proof.Proven() {
+		return kubeconfig.Refused(kubeconfig.RefusalInsufficientAssurance,
+			status.Refused(CauseSecondFactorRequired, errors.New("the ID token reached the level without a value that proves a second factor (spec.secondFactor)")))
+	}
 	return nil
 }
 
@@ -151,7 +164,7 @@ func isStepUpCheck(err error) bool {
 		return false
 	}
 	switch ce.Cause {
-	case CauseStepUpNotEnabled, CauseInsufficientAssurance, CauseStaleAuthentication, CauseStepUpMisconfigured:
+	case CauseStepUpNotEnabled, CauseInsufficientAssurance, CauseStaleAuthentication, CauseStepUpMisconfigured, CauseSecondFactorRequired:
 		return true
 	}
 	return false
@@ -223,6 +236,39 @@ func StepUpExtensions(spec *oidcv1alpha1.OIDCStepUp, authCodeURL string) (map[st
 	return ext, nil
 }
 
+// ExtSecondFactorAuthCodeURL is the authorization request that asks the
+// provider for the higher level in the person's existing session, so only the
+// second factor is asked of someone who just signed in with a password
+// (authn#255): the sign-in address with the step-up's acr_values and no
+// max_age. The portal redirects to it as it does for an ordinary sign-in, and
+// sends the code to /oidc/login. It is offered where both spec.secondFactor
+// and spec.stepUp are set, and is what a 403 SecondFactorRequired points to.
+const ExtSecondFactorAuthCodeURL = "secondFactorAuthCodeURL"
+
+// SecondFactorExtensions returns the /strategies extension for an OIDCConfig
+// with spec.secondFactor and spec.stepUp: nil when either is unset, an error
+// when the step-up is misconfigured or authCodeURL can't be parsed.
+func SecondFactorExtensions(sf *oidcv1alpha1.OIDCSecondFactor, spec *oidcv1alpha1.OIDCStepUp, authCodeURL string) (map[string]string, error) {
+	cfg := resolveStepUp(spec)
+	if sf == nil || cfg == nil {
+		return nil, nil
+	}
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(authCodeURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("authCodeURL %q is not an absolute URL: %v", authCodeURL, err)
+	}
+	q := u.Query()
+	q.Set("acr_values", strings.Join(cfg.acrValues, " "))
+	// No max_age: the person is in a session whose password they gave a moment
+	// ago, and only the factor is wanted.
+	q.Del("max_age")
+	u.RawQuery = q.Encode()
+	return map[string]string{ExtSecondFactorAuthCodeURL: u.String()}, nil
+}
+
 type StepUpOptions struct {
 	KubeconfigGenerator kubeconfig.Generator
 	// Audit records each verified identity\'s credential write (AUDIT-4). Nil records nothing.
@@ -279,7 +325,7 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 		}
 		up := userinfo.NewStepUpUser(nfo, StepUpLevel)
 		issued, err := r.gen.GenerateStepUp(storage.StrategyOIDC, up, ttl,
-			admitGroups(cfg, nfo), admitStepUp(cfg.StepUp, tok, time.Now()), kubeconfig.Logger(log))
+			admitGroups(cfg, nfo), admitStepUp(cfg.StepUp, tok, time.Now()), kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
 		r.audit.Issuance(req, auditlog.ActionStepUp, up, jwtutil.PrincipalHuman, issued, err)
 		notAfter := issued.NotAfter
 		if err != nil {

@@ -52,6 +52,36 @@ next_otp() { # sets OTP
 # login, stepup and the probe's token exchange send the VERIFIER of the last
 # authorize, which produced the CODE they use.
 pkce_challenge() { printf '%s' "$1" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+# totp_setup <jar> <body> <hdr> <action>: the page that asks a person with no authenticator to register one. Nothing
+# is assumed about its fields beyond the ones the script must use: every hidden input is sent as it comes, the
+# code goes in "totp", and the seed is its hidden "totpSecret" (the text the page shows in its manual mode must be the same).
+# A missing field stops the script with its name. Sets NEW_TOTP_SEED (the raw key, as TOTP_SEED is).
+totp_setup() {
+  local jar=$1 body=$2 hdr=$3 action=$4 f shown tag n v hidden="" saved args=()
+  for f in 'name="totp"' 'name="totpSecret"'; do
+    grep -q "$f" "$body" || { echo "  the authenticator set-up page has no field $f"; return 1; }
+  done
+  while IFS= read -r tag; do
+    n=$(sed -nE 's/.*name="([^"]*)".*/\1/p' <<<"$tag"); v=$(sed -nE 's/.*value="([^"]*)".*/\1/p' <<<"$tag" | sed 's/&amp;/\&/g; s/&#61;/=/g; s/&quot;/"/g')
+    [[ -n "$n" ]] || continue
+    [[ "$n" == totpSecret ]] && hidden=$v
+    args+=(--data-urlencode "$n=$v")
+  done < <(grep -oE '<input[^>]*type="hidden"[^>]*>' "$body")
+  [[ -n "$hidden" ]] || { echo "  the hidden totpSecret is empty"; return 1; }
+  # The page shows the secret as text (base32) only in its manual mode; then it must be the hidden one.
+  shown=$(grep -oE 'id="kc-totp-secret-key"[^>]*>[^<]+' "$body" | head -1 | sed -E 's/^[^>]*>//' | tr -d ' \n')
+  if [[ -n "$shown" && "$shown" != "$(printf '%s' "$hidden" | base32 | tr -d '=\n')" ]]; then
+    echo "  the hidden totpSecret is not the secret the page shows"; return 1
+  fi
+  while IFS= read -r tag; do # a named submit is sent as a browser would
+    n=$(sed -nE 's/.*name="([^"]*)".*/\1/p' <<<"$tag"); v=$(sed -nE 's/.*value="([^"]*)".*/\1/p' <<<"$tag")
+    [[ -n "$n" ]] && args+=(--data-urlencode "$n=$v")
+  done < <(grep -oE '<(input|button)[^>]*type="submit"[^>]*>' "$body")
+  grep -q 'name="userLabel"' "$body" && args+=(--data-urlencode userLabel=e2e)
+  NEW_TOTP_SEED=$hidden
+  saved=$TOTP_SEED; TOTP_SEED=$hidden; next_otp; TOTP_SEED=$saved
+  kc -b "$jar" -c "$jar" -D "$hdr" -o "$body" "${args[@]}" --data-urlencode "totp=$OTP" "$action"
+}
 authorize() {
   local jar=$1 n=0 hdr=$W/h.txt body=$W/b.html loc action page url=$2
   CODE=""; PAGES=""
@@ -71,7 +101,11 @@ authorize() {
       kc -b "$jar" -c "$jar" -D "$hdr" -o "$body" "$loc"; continue
     fi
     action=$(grep -oE '<form[^>]*action="[^"]*"' "$body" | head -1 | sed -E 's/.*action="([^"]*)".*/\1/; s/&amp;/\&/g')
-    if grep -q 'name="otp"' "$body"; then page=otp
+    if grep -q 'name="totp"' "$body"; then
+      PAGES="${PAGES:+$PAGES,}totp-setup"
+      totp_setup "$jar" "$body" "$hdr" "$action" || return 1
+      continue
+    elif grep -q 'name="otp"' "$body"; then page=otp
     elif grep -q 'name="password"' "$body"; then page=password
     else
       echo "  unexpected page ($(head -1 "$hdr" | tr -d '\r')): $(grep -oE '<title>[^<]*' "$body" | head -1)"

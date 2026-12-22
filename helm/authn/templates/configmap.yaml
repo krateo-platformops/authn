@@ -80,6 +80,13 @@ data:
   {{- end }}
   AUTHN_RESERVED_GROUPS: {{ ((.Values.groups).reserved | default list) | toJson | quote }}
   AUTHN_REQUIRE_FULL_PATH: {{ (.Values.groups).requireFullPath | default false | quote }}
+  # The groups whose holders must prove a second factor: see values.yaml, secondFactor.
+  {{- if hasKey ($.Values.env | default dict) "AUTHN_SECOND_FACTOR_REQUIRED_GROUPS" }}
+  {{- fail "env.AUTHN_SECOND_FACTOR_REQUIRED_GROUPS is set: set secondFactor.requiredGroups instead, which renders it (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if (.Values.secondFactor).requiredGroups }}
+  AUTHN_SECOND_FACTOR_REQUIRED_GROUPS: {{ (.Values.secondFactor).requiredGroups | toJson | quote }}
+  {{- end }}
   # The break-glass exchange of POST /pam/exchange: see values.yaml, pam.
   {{- range $k := list "AUTHN_PAM_CREDENTIALS_NAMESPACE" "AUTHN_PAM_CERT_SUBJECT_PREFIX" "AUTHN_PAM_CERT_GROUP_PREFIX" "AUTHN_PAM_STEPUP_MAX_AGE" "AUTHN_PAM_TOKEN_TTL" }}
   {{- if hasKey ($.Values.env | default dict) $k }}

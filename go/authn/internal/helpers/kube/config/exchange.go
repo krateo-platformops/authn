@@ -20,6 +20,9 @@ import (
 //     an identity source, and the installation's rule about group names
 //     (GroupNames);
 //   - opts' admission checks (an OIDCConfig's allowedGroups);
+//   - secondFactor.requiredGroups: the identity provider's access token must
+//     prove a second factor (WithSecondFactorProof), checked after the
+//     provider's allowedGroups and before the name;
 //   - the username: present, not reserved, and, with exact naming, one its
 //     Secret can be named after;
 //   - the claim-first rule (Diego, 2026-11-13). An exchange writes no
@@ -46,7 +49,11 @@ func VouchForExchange(ctx context.Context, lookup NameLookup, naming storage.Nam
 	if err := refuseGroups(names, strategy, user); err != nil {
 		return "", err
 	}
-	if err := NewIssueOptions(opts...).CheckAdmit(user); err != nil {
+	o := NewIssueOptions(opts...)
+	if err := o.CheckAdmit(user); err != nil {
+		return "", err
+	}
+	if err := names.checkSecondFactor(strategy, user, o.Proof); err != nil {
 		return "", err
 	}
 

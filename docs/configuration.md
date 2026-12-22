@@ -134,6 +134,33 @@ A basic `User`, a ServiceAccount mapping or an OAuth client may still carry a `k
 `groups.reserved` lists `kubeadm:`. The new chart keys (`groups.reserved`, `groups.requireFullPath`) default to
 no list and off, and the ConfigMap gains two keys, so upgrading rolls the pod once.
 
+## Turning on the second factor (authn#255)
+
+`secondFactor.requiredGroups` (default empty, rendered as `AUTHN_SECOND_FACTOR_REQUIRED_GROUPS` only when set, so the default rolls nothing) lists the
+groups whose holders must prove a second factor; see [behavior](./behavior.md#the-second-factor-secondfactorrequiredgroups-authn255). Entries are verbatim:
+list the form your identity source sends (`/admins` from a full-path group mapper). The schema and authn both refuse an empty entry, whitespace at an end,
+a control character, `/`, a trailing `/`, and a `system:` or `krateo:` start. An installation should fill it and the alert on administrator sign-ins
+without a proven factor from one value.
+
+**Order on an installation**, each step before the next:
+1. authn with the field (this version), and the CRDs chart (`spec.secondFactor`);
+2. the provider sends the values: its flow writes them into the tokens' claim (`amr`), for as long as its sessions live.
+   Check it with a real step-up before going on;
+3. a portal that knows `SecondFactorRequired`, at sign-in and at step-up, and `extensions.secondFactorAuthCodeURL`;
+4. each OIDCConfig's `spec.secondFactor`. From here on **every** step-up through it needs a proving value, for everybody and
+   not only for listed groups: without steps 2 and 3 nobody could complete one;
+5. a real administrator's sign-in, whose audit record shows the method (`krateo.audit.authentication.methods`);
+6. then `secondFactor.requiredGroups`.
+
+To go back, undo it in the reverse order: the list, then the block, then the provider's values.
+
+Switching it on stops **new** sign-ins. Tokens and certificates issued before live to their own end, also when the provider's sessions are ended
+([certificate renewal](./certificate-renewal.md)), so it is fully effective one credential lifetime later. A factor given at the provider's session start
+counts for every sign-in until that session ends; step-up always asks for its own confirmation. A sign-in made shortly before the provider's session
+ends has a credential lifetime of its own: access can last the session's longest life plus `AUTHN_KUBECONFIG_CRT_EXPIRES_IN` after the factor was given.
+Which groups and persons hold administrator rights through role bindings is outside authn: compare them with the list, once before switching on and then
+regularly. authn warns at start when the list is set and no OIDCConfig can prove a factor.
+
 ## The CRDs chart
 
 `authn-crds` ([`helm/authn-crds/`](../helm/authn-crds/)) has no configuration: it

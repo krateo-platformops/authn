@@ -623,6 +623,9 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   renewed).
 - `spec.issuer` (optional) — the ID token's expected `iss`. Required without
   `discoveryURL`; with it, must equal the discovered issuer or be left empty.
+- `spec.secondFactor` (optional, authn#255) — `claim` (default `amr`) and `methods`, a list (1 to 16 entries, at least one of them `otp`, `security_key` or `external_second_factor`: a block that can never prove a factor is refused by the CRD and is `OIDCConfigInvalid` in code) of `{value, method}`: `value` is what the provider sends
+  (unique, 1 to 256 characters, no whitespace: some providers send URNs), `method` one of `password`, `otp`, `security_key`, `external_idp`, `external_second_factor`. Without it the
+  OIDCConfig proves nothing; with it step-up also needs a proving value. See [the second factor](#the-second-factor-secondfactorrequiredgroups-authn255).
 - `spec.restActionRef` (optional `ObjectRef` — enrich the identity via snowplow).
 - `spec.graphics` (optional).
 
@@ -1391,6 +1394,36 @@ anything is minted, and a `denied` audit record. Those groups (`krateo:services`
 `krateo:cdc:*`) carry platform rights, and only identities an administrator
 provisions (basic Users, ServiceAccount mappings) may carry them. authn's own
 step-up group, `krateo:loa:2`, and the human marker below are authn's and don't count.
+
+### The second factor (`secondFactor.requiredGroups`, authn#255)
+A person with a group in `secondFactor.requiredGroups` gets a credential only when the sign-in **proved** a second factor.
+One check, `GroupNames.checkSecondFactor`, beside `refuseGroups`, on the final groups (after a RESTAction), on every path that issues a credential from a
+sign-in, and only once the password or token was verified. Order: the group-name rules, then the OIDCConfig's `allowedGroups`, then the second factor,
+then the name guard: a person who may not sign in at all isn't sent off for a factor first.
+
+- **Entries** are compared verbatim, as `groups.reserved` is: `/admins` covers `/admins` and `/admins/x` (the groups below it, by whole segment), not
+  `/admins2` and not `admins`. authn refuses to start with an empty entry, whitespace at either end, a control character, `/` alone, a trailing `/`, or a
+  `system:` / `krateo:` start. authn's own markers (`krateo:loa:`, the human marker) never count as a listed group.
+- **The proof** is the claim of the **validated** token (the ID token on `/oidc/login` and `/oidc/stepup`, the access token on `/delegate`), named by
+  the OIDCConfig's `spec.secondFactor.claim` (default `amr`) and read as a **set** of strings: order and duplicates don't matter (a step-up can list a value
+  twice). `spec.secondFactor.methods` maps each value the provider sends to `password`, `otp`, `security_key`, `external_idp` or `external_second_factor`;
+  only `otp`, `security_key` and `external_second_factor` prove one. A claim that is missing, null, empty, one string, a list holding a non-string, or
+  holds only unmapped values proves nothing; it never fails the sign-in by itself. A RESTAction can't supply it.
+- **Without `spec.secondFactor`** an OIDCConfig proves nothing: listed groups are refused there, `SignInMethodNotAllowed`. Basic, LDAP and OAuth can't prove
+  one either, so a listed person is refused `SignInMethodNotAllowed` there too (the audit record of a basic or LDAP refusal carries `password`).
+  A ServiceAccount mapping is a machine identity, not a sign-in, and is not checked.
+- **Answers**: `SecondFactorRequired` where the provider could prove it and didn't (an OIDC sign-in with the block), `SignInMethodNotAllowed` otherwise.
+  `GET /strategies` offers `extensions.secondFactorAuthCodeURL` where an OIDCConfig has both `spec.secondFactor` and `spec.stepUp`: the sign-in address with the
+  step-up's `acr_values` and no `max_age`; the code goes to `/oidc/login` as for any sign-in, and authn reads the claim again.
+- **Step-up**: where the OIDCConfig has `spec.secondFactor`, `POST /oidc/stepup` also requires a proving value, for everybody (after `acr` and `auth_time`).
+  Without the block step-up is as it was.
+- **`POST /delegate`** with an identity provider's access token is checked the same way (the OIDCConfig of the actor's subject-token source supplies the
+  mapping). authn's **own** session token on `/delegate`, `/exchange` and `/pam/exchange` carries no proof and is **not** checked again: the check happened
+  when its session was issued. Sessions issued before the list was set live to their end (`docs/certificate-renewal.md`).
+- **Audit**: `krateo.audit.authentication.methods` on `authn.login.*` and `authn.stepup.oidc` from the mapping (each method once, in the mapping's order;
+  `password` for basic and LDAP); left out when the provider says nothing the mapping knows. A value the mapping doesn't list is never recorded or logged.
+  Reasons: `insufficient_assurance` (a provider that could prove it and didn't; on `/delegate` for both refusals) and `sign_in_method_not_allowed`.
+- **At start** authn logs a warning when the list is set and no OIDCConfig can prove a factor (none has a valid `spec.secondFactor`, which always names a proving method).
 
 ### Group names the installation reserves
 A group name goes into the certificate's `O=` and the token as it is, and a cluster grants

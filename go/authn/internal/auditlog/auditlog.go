@@ -143,6 +143,12 @@ func (r *Recorder) Issuance(req *http.Request, action string, user userinfo.Info
 	if passwordLogin(action) {
 		// The caller is known here: the account's password was checked.
 		ev.AuthenticationMethods = []string{methodPassword}
+	} else if len(issued.Methods) > 0 {
+		// An OIDC sign-in's methods, from its OIDCConfig's own mapping of the
+		// validated token's claim (authn#255): only mapped values, each once,
+		// so an unknown one is never recorded. Left out when the provider says
+		// nothing the mapping knows.
+		ev.AuthenticationMethods = issued.Methods
 	}
 	r.secretTarget(ctx, &ev, issued.Secret, ev.Outcome != audit.OutcomeDenied)
 	r.request(req, &ev, queryParams[action])
@@ -322,6 +328,10 @@ var denialReasons = map[config.Refusal]string{
 	// A token exchange whose subject never signed in (authn#155, audit
 	// v0.15.0). No login refuses with it; /delegate's records map it too.
 	config.RefusalNotSignedIn: audit.DenialReasonSubjectNotSignedIn,
+
+	// authn#255: a sign-in by a method that can't prove the second factor its
+	// groups need. (One that could and didn't is RefusalInsufficientAssurance.)
+	config.RefusalSignInMethodNotAllowed: audit.DenialReasonSignInMethodNotAllowed,
 }
 
 // SignInCause is why authn refused a sign-in before, or instead of, writing a

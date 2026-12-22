@@ -43,8 +43,10 @@ func TestMain(m *testing.M) {
 		envfuncs.CreateCluster(kind.NewProvider(), clusterName),
 		envfuncs.SetupCRDs("../../crds", "serviceaccount.authn.krateo.io_serviceaccounts.yaml"),
 		envfuncs.SetupCRDs("../../crds", "ldap.authn.krateo.io_ldapconfigs.yaml"),
+		envfuncs.SetupCRDs("../../crds", "oidc.authn.krateo.io_oidcconfigs.yaml"),
 		waitServed(mappings),
 		waitServed(ldapConfigs),
+		waitServed(oidcConfigs),
 		e2e.CreateNamespace(namespace),
 	).Finish(
 		envfuncs.DeleteNamespace(namespace),

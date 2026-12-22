@@ -62,7 +62,17 @@ const (
 // provider's subject the exchange verified (config.VouchForExchange,
 // authn#155): the same reason a sign-in refusing that identity records, from
 // one map, so the two can't drift.
-func DelegationRefusal(r config.Refusal) DelegationDenial { return DelegationDenial(denialReasons[r]) }
+//
+// One refusal is recorded under another reason here: sign_in_method_not_allowed
+// belongs to sign-in actions only (audit.SignInActions), and a delegation isn't
+// one, so a provider whose token can't prove a second factor is recorded as
+// insufficient_assurance, which any action may carry.
+func DelegationRefusal(r config.Refusal) DelegationDenial {
+	if r == config.RefusalSignInMethodNotAllowed {
+		r = config.RefusalInsufficientAssurance
+	}
+	return DelegationDenial(denialReasons[r])
+}
 
 // Delegation records one /delegate decision about an authenticated actor
 // (AUDIT-4): a delegated token issued, refused (the actor's mapping doesn't

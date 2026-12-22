@@ -451,6 +451,34 @@ groups:
   reserved: []
   requireFullPath: false
 
+# The second factor (authn#255). A person with a group listed here gets a credential only when
+# their sign-in PROVED a second factor: the claim of the identity provider's validated token (the
+# OIDCConfig's spec.secondFactor.claim, default amr), read as a set, holds a value that
+# spec.secondFactor.methods maps to otp, security_key or external_second_factor. A password, or a
+# provider that says nothing, is not a proof.
+#   requiredGroups: group names, compared VERBATIM with the person's groups like groups.reserved:
+#                   "/admins" covers "/admins" and the groups below it ("/admins/x"), not "/admins2"
+#                   and not "admins" (Kubernetes compares names exactly, so list the form your
+#                   identity source sends, with or without the leading "/"). An entry that is empty,
+#                   has whitespace at its start or end, has a control character, is only "/", ends
+#                   in "/", or starts with system: or krateo: (also after a "/") is refused by the
+#                   schema, and authn refuses to start with one. authn's own markers never count.
+#                   Empty by default: nothing changes until you list a group.
+# What a listed person gets without a proof: 403 SecondFactorRequired on an OIDC sign-in whose
+# OIDCConfig has spec.secondFactor (GET /strategies then offers
+# extensions.secondFactorAuthCodeURL when it also has spec.stepUp), 403 SignInMethodNotAllowed on
+# basic, LDAP, OAuth and on an OIDCConfig without spec.secondFactor. A ServiceAccount mapping is a
+# machine identity and is not checked. POST /delegate with an identity provider's access token is
+# checked too; authn's own session token is not (the check happened when it was issued).
+# Order on an installation (docs/configuration.md): authn with the field, the provider's flow and
+# the OIDCConfigs' spec.secondFactor, a portal that knows SecondFactorRequired, a real
+# administrator's sign-in whose audit record shows the method, then this list. Sessions begun
+# before it is set live to their end (docs/certificate-renewal.md): it is fully effective one
+# credential lifetime later. Set this value, never env.AUTHN_SECOND_FACTOR_REQUIRED_GROUPS: the
+# chart refuses it. Unset, the chart renders nothing, so upgrading does not roll the pod.
+secondFactor:
+  requiredGroups: []
+
 ingress:
   enabled: false
   className: ""

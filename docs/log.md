@@ -14,6 +14,17 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-22 (unreleased) — a second factor for the groups that need one (authn#255)
+
+New chart value `secondFactor.requiredGroups` (default empty: nothing changes) and OIDCConfig `spec.secondFactor` (`claim`, default `amr`, and `methods`,
+both CRD copies). A person in a listed group (or one below it) gets a credential only when the validated token's claim, read as a set, holds a value mapped
+to `otp`, `security_key` or `external_second_factor`: `403 SecondFactorRequired` on an OIDC sign-in whose provider could prove it, `403
+SignInMethodNotAllowed` on basic, LDAP, OAuth and an OIDCConfig without the block. `POST /oidc/stepup` also needs a proving value where the OIDCConfig has
+the block, for everybody. `POST /delegate` with an identity provider's access token is checked; authn's own token is not. `GET /strategies` offers
+`extensions.secondFactorAuthCodeURL` where both `spec.secondFactor` and `spec.stepUp` are set. Records carry `authentication.methods` from the mapping and the
+reasons `insufficient_assurance` and `sign_in_method_not_allowed`. authn warns at start when the list is set and no OIDCConfig can prove a factor. Order on an
+installation and what it does not do: [configuration](./configuration.md#turning-on-the-second-factor-authn255). audit v0.26.0.
+
 ## 2026-12-22 (unreleased) — a name held for one identity before its first sign-in (authn#261)
 
 An operator who binds rights to a person who has never signed in had to write the person's session Secret by

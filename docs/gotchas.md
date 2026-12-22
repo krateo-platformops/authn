@@ -188,6 +188,18 @@ the client-authenticated code exchange, which OIDC Core §3.1.3.7 allows. A
 hand-configured OIDCConfig (no `discoveryURL`) must set `spec.issuer`, or every login
 is refused with `IssuerUnknown`.
 
+## A password-only sign-in is refused for a listed group, and so is every method that can't say otherwise
+
+With `secondFactor.requiredGroups` set (authn#255), a person in a listed group is refused on basic, LDAP and OAuth (`SignInMethodNotAllowed`), and on an
+OIDCConfig without `spec.secondFactor`: those can't prove a factor, so they don't. That includes a **basic `admin` user whose group is listed**: keep a
+way in that doesn't depend on it before you list the group. A ServiceAccount mapping is not checked. Five more things:
+- `amr` is read from the **validated token as a set**. A claim that is one string, or holds anything but strings, proves nothing, and after the methods'
+  maximum age at the provider it is an empty list. A session without a second factor says `[pwd]` only and is refused `SecondFactorRequired`; a later sign-in with the code is admitted.
+- An entry covers `/admins` and `/admins/x`, never `admins` or `/admins2`; list both forms if your sources send both.
+- authn's own session token on `/delegate`, `/exchange` and the pam exchange is not re-checked: sessions issued before the list was set live to their end.
+- An offline token from an identity provider doesn't pick up a proof given later: after `SecondFactorRequired` on `/delegate` the agent is connected again.
+- The provider's values must stay in its tokens for as long as its session can live, or a long session turns into a refusal at the next sign-in.
+
 ## `krateo:loa:*` groups are dropped from every identity source
 Groups prefixed `krateo:loa:` are reserved: they record a step-up login's assurance
 level (#49), and admission policies trust them. If an IdP groups claim, a RESTAction, a
