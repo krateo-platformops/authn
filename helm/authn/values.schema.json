@@ -453,6 +453,11 @@
           "description": "The namespace for the Person objects. A DNS-1123 label; empty writes none.",
           "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
           "maxLength": 63
+        },
+        "includeGroups": {
+          "type": "boolean",
+          "title": "Include groups",
+          "description": "Also write status.issuedGroups: the groups issued with the last session credential, without authn's own marks, at most 256 of at most 256 characters. As issued at the last sign-in, valid at most until credentialUntil; not what the identity provider says today. Off: not written, and an existing list is removed at the next write. Rendered as AUTHN_PEOPLE_INCLUDE_GROUPS."
         }
       }
     },

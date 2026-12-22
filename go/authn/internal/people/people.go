@@ -4,8 +4,10 @@
 //
 // It is a copy, written by authn alone, and nothing may be granted from it. A
 // missing object means "unknown", never "has not signed in": nothing is
-// backfilled, and an object appears at the person's next sign-in. It holds no
-// credential, no identity provider id, no address and no groups.
+// written ahead of the person's next sign-in: the leader reconciles the objects
+// from the session Secrets (Reconcile), so a person who signed in before the
+// upgrade gets one too. It holds no credential, no identity provider id and no
+// address, and the groups only when the chart asks for them (IssuedGroups).
 //
 // The object's name is "person-" and the first 16 hex characters of the SHA-256
 // of the exact username (the derivation the sign-in times use, which a
@@ -26,10 +28,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -98,9 +102,41 @@ type Person struct {
 	CredentialUntil, StepUpUntil string
 	// ValidAfter is kept as found: step 1 never sets it.
 	ValidAfter string
+	// IssuedGroups are the groups of the last session credential, as issued,
+	// without authn's marks; empty unless the option is on.
+	IssuedGroups []string
 
 	// UID and ResourceVersion are those of the object read; empty for a new one.
 	UID, ResourceVersion string
+}
+
+// The bounds of IssuedGroups, which the CRD declares too.
+const (
+	MaxGroups   = 256
+	MaxGroupLen = 256
+)
+
+// IsMark reports whether group is one of authn's own marks (the principal and
+// the assurance level), which are not a group the person was given.
+func IsMark(group string) bool {
+	return strings.HasPrefix(group, "krateo:principal:") || strings.HasPrefix(group, userinfo.ReservedGroupPrefix)
+}
+
+// IssuedGroups is the list the object keeps for groups: authn's marks left
+// out, a group longer than MaxGroupLen left out, at most MaxGroups, in order. Nil
+// when nothing is left.
+func IssuedGroups(groups []string) []string {
+	var out []string
+	for _, g := range groups {
+		if g == "" || IsMark(g) || len(g) > MaxGroupLen {
+			continue
+		}
+		if len(out) == MaxGroups {
+			break
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 // Stamp is t as the object keeps a time: RFC 3339, UTC, whole seconds. The zero
@@ -132,6 +168,8 @@ type Store interface {
 	// with its uid and resourceVersion as preconditions. It reports whether it
 	// deleted; a missing, active or blocked object is left alone.
 	DeleteReserved(ctx context.Context, username string) (bool, error)
+	// ListReserved lists the Reserved objects, page by page.
+	ListReserved(ctx context.Context) ([]Person, error)
 }
 
 // NewStore is the Store of namespace, through client.
@@ -230,6 +268,28 @@ func (s *dynStore) DeleteReserved(ctx context.Context, username string) (bool, e
 	return false, kerr.Wrap("deleting the person", ErrChanged)
 }
 
+func (s *dynStore) ListReserved(ctx context.Context) ([]Person, error) {
+	var out []Person
+	opts := metav1.ListOptions{LabelSelector: StateLabel + "=" + string(Reserved), Limit: 500}
+	for {
+		list, err := s.res().List(ctx, opts)
+		if err != nil {
+			return nil, kerr.Wrap("listing the reserved people", err)
+		}
+		for i := range list.Items {
+			p, err := fromObject(&list.Items[i])
+			if err != nil || p.State != Reserved {
+				continue
+			}
+			out = append(out, *p)
+		}
+		if list.GetContinue() == "" {
+			return out, nil
+		}
+		opts.Continue = list.GetContinue()
+	}
+}
+
 // fromObject reads an object. A malformed one is an error that names nothing.
 func fromObject(u *unstructured.Unstructured) (*Person, error) {
 	str := func(path ...string) string {
@@ -247,6 +307,7 @@ func fromObject(u *unstructured.Unstructured) (*Person, error) {
 		UID:             string(u.GetUID()),
 		ResourceVersion: u.GetResourceVersion(),
 	}
+	p.IssuedGroups, _, _ = unstructured.NestedStringSlice(u.Object, "status", "issuedGroups")
 	if p.Username == "" {
 		return nil, kerr.Described("reading the person: the object has no username", errors.New("malformed person"))
 	}
@@ -282,6 +343,13 @@ func toObject(namespace, name string, p *Person, existing *unstructured.Unstruct
 		if v != "" {
 			status[k] = v
 		}
+	}
+	if len(p.IssuedGroups) > 0 {
+		gs := make([]any, len(p.IssuedGroups))
+		for i, g := range p.IssuedGroups {
+			gs[i] = g
+		}
+		status["issuedGroups"] = gs
 	}
 	u.Object["spec"] = map[string]any{"username": p.Username}
 	u.Object["status"] = status

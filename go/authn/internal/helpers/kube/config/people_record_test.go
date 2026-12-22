@@ -19,16 +19,17 @@ type personEvent struct {
 	username            string
 	strategy, principal string
 	until               time.Time
+	groups              []string
 }
 
 type personLog struct{ events []personEvent }
 
-func (l *personLog) SignedIn(_ context.Context, u, strategy, principal string, until time.Time) {
-	l.events = append(l.events, personEvent{"sign-in", u, strategy, principal, until})
+func (l *personLog) SignedIn(_ context.Context, u, strategy, principal string, until time.Time, groups []string) {
+	l.events = append(l.events, personEvent{"sign-in", u, strategy, principal, until, groups})
 }
 
 func (l *personLog) SteppedUp(_ context.Context, u, strategy, principal string, until time.Time) {
-	l.events = append(l.events, personEvent{"step-up", u, strategy, principal, until})
+	l.events = append(l.events, personEvent{"step-up", u, strategy, principal, until, nil})
 }
 
 func withPeople(t *testing.T, r PersonRecorder) *kubeconfigGenerator {
@@ -51,7 +52,7 @@ func TestEverySignInIsRecordedOnThePerson(t *testing.T) {
 			issued, err := withPeople(t, l).Generate(strategy, person("alice", strategy))
 			require.NoError(t, err)
 			require.Len(t, l.events, 1)
-			assert.Equal(t, personEvent{"sign-in", "alice", string(strategy), "human", issued.NotAfter}, l.events[0])
+			assert.Equal(t, personEvent{"sign-in", "alice", string(strategy), "human", issued.NotAfter, []string{"devs", userinfo.HumanGroup}}, l.events[0])
 			assert.False(t, issued.NotAfter.IsZero())
 		})
 	}
@@ -63,7 +64,7 @@ func TestStepUpIsRecordedOnThePerson(t *testing.T) {
 	issued, err := withPeople(t, l).GenerateStepUp(storage.StrategyOIDC, userinfo.NewStepUpUser(person("alice", storage.StrategyOIDC), 2), 15*time.Minute)
 	require.NoError(t, err)
 	require.Len(t, l.events, 1)
-	assert.Equal(t, personEvent{"step-up", "alice", "oidc", "human", issued.NotAfter}, l.events[0])
+	assert.Equal(t, personEvent{"step-up", "alice", "oidc", "human", issued.NotAfter, nil}, l.events[0])
 }
 
 // Only a person's issuance is recorded, only a successful one, and a generator

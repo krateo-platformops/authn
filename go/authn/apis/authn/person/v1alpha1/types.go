@@ -55,6 +55,18 @@ type PersonStatus struct {
 	// this person no longer counts.
 	//+optional
 	ValidAfter *metav1.Time `json:"validAfter,omitempty"`
+
+	// IssuedGroups are the groups issued with the last session credential, as
+	// authn issued them (after onlyAllowedGroups and every check, without
+	// authn's own marks). They are valid at most until credentialUntil and are
+	// NOT what the identity provider says today. Written only when the chart's
+	// people.includeGroups is true; with it off an existing value is removed at
+	// the next write. At most 256 groups of at most 256 characters each: a
+	// longer group is left out, and the 257th and later are cut.
+	//+optional
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MaxLength=256
+	IssuedGroups []string `json:"issuedGroups,omitempty"`
 }
 
 // +kubebuilder:object:root=true

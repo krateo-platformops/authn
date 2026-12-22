@@ -204,7 +204,7 @@ func LoginTimes(r LoginRecorder) GeneratorOption {
 // (internal/people): a sign-in, and a step-up. Neither may fail or delay the
 // issuance beyond the recorder's own deadline.
 type PersonRecorder interface {
-	SignedIn(ctx context.Context, username, strategy, principal string, credentialUntil time.Time)
+	SignedIn(ctx context.Context, username, strategy, principal string, credentialUntil time.Time, groups []string)
 	SteppedUp(ctx context.Context, username, strategy, principal string, stepUpUntil time.Time)
 }
 
@@ -466,7 +466,7 @@ func (g *kubeconfigGenerator) recordPerson(strategy storage.Strategy, user useri
 		g.people.SteppedUp(context.Background(), user.GetUserName(), string(strategy), principal, notAfter)
 		return
 	}
-	g.people.SignedIn(context.Background(), user.GetUserName(), string(strategy), principal, notAfter)
+	g.people.SignedIn(context.Background(), user.GetUserName(), string(strategy), principal, notAfter, user.GetGroups())
 }
 
 // recordLogin stamps a person's successful sign-in (LoginTimes). A failure is

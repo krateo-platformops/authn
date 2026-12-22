@@ -143,3 +143,26 @@ func TestChartPeopleValue(t *testing.T) {
 		assert.Error(t, err, "%q rendered:\n%s", bad, out)
 	}
 }
+
+// includeGroups renders one more key, only with the namespace set, and is
+// refused as an env key too.
+func TestChartPeopleIncludeGroups(t *testing.T) {
+	out, err := renderChart(t, "people.namespace=people")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "AUTHN_PEOPLE_INCLUDE_GROUPS", "off by default")
+
+	out, err = renderChart(t, "people.namespace=people", "people.includeGroups=true")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, `AUTHN_PEOPLE_INCLUDE_GROUPS: "true"`)
+
+	out, err = renderChart(t, "people.includeGroups=true")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "AUTHN_PEOPLE_INCLUDE_GROUPS", "nothing is written without the namespace")
+
+	out, err = renderChart(t, "people.namespace=people", "env.AUTHN_PEOPLE_INCLUDE_GROUPS=yes")
+	require.Error(t, err, out)
+	assert.Contains(t, out, "set people.includeGroups instead")
+
+	out, err = renderChart(t, "people.namespace=people", "people.includeGroups=yes-please")
+	assert.Error(t, err, "the schema wants a boolean:\n%s", out)
+}

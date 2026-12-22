@@ -24,8 +24,15 @@ Curated history, newest first. Durable decisions live in
   step-up or a delegated token.
 - **Chart:** the namespace, authn's Role and RoleBinding, a reader Role bound to nobody, and a
   ValidatingAdmissionPolicy that lets only authn's ServiceAccount write a Person (Kubernetes 1.30 or later).
-- **Upgrade:** the `authn-crds` chart (a sixth CRD) first, then authn with `people.namespace`. Nothing is backfilled:
-  the object appears at the next sign-in, and a missing object means unknown.
+- **Added:** `people.includeGroups` (default false): `status.issuedGroups`, the groups issued with the last session
+  credential without authn's marks, at most 256 of 256 characters; as issued at the last sign-in, valid at most until
+  `credentialUntil`. Off, an existing list is removed at the next write.
+- **Reliable:** a failed write is retried in the process after about 5, 15 and 45 seconds with the newest state of
+  that person, and the leader reconciles the objects from the session Secrets at start and every 5 minutes (writes
+  only a difference, never touches `Blocked` or `validAfter`, deletes only a `Reserved` object whose reservation is
+  gone). Every sign-in changes the object: `credentialUntil` is new.
+- **Upgrade:** the `authn-crds` chart (a sixth CRD) first, then authn with `people.namespace`. The leader creates the
+  objects of people who signed in before, within one pass.
 - **Not here:** blocking, ending a person's credentials and the removal process come later.
 
 ## 2026-12-22 (unreleased) — a failed OTLP export is a line of authn's log

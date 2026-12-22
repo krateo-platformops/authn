@@ -263,9 +263,11 @@ loginTimes:
 # writes it at every successful sign-in of a person, at step-up (stepUpUntil), when a name is reserved, and deletes a
 # Reserved one when its name is released. The object carries labels authn.krateo.io/username-label and
 # authn.krateo.io/state, spec.username, and status: state, strategy, principal, credentialUntil, stepUpUntil. No
-# credential, no groups, no last sign-in, no identity provider id. It is a copy: nothing may be granted from it, and a
-# missing object means "unknown", never "has not signed in". Nothing is backfilled: the object appears at the person's
-# next sign-in. A failed write is logged (without a name, once a minute) and never fails or delays a sign-in beyond two seconds.
+# credential, no last sign-in, no identity provider id, and groups only with includeGroups. It is a copy: nothing may be
+# granted from it. A failed write is logged (without a name, once a minute), retried in the background after about 5, 15
+# and 45 seconds, and never fails or delays a sign-in beyond two seconds. The leader also reconciles the objects from the
+# session Secrets at start and every 5 minutes, so people who signed in before this value was set get one too, and a
+# missing object means "unknown" only until the next pass.
 # The chart creates the namespace (kept on uninstall), authn's Role in it (get, list, watch, create, update and delete on
 # people), a Role for readers bound to nobody, and a ValidatingAdmissionPolicy that lets only authn's ServiceAccount
 # create or update a person (it deletes only a Reserved one). That needs Kubernetes 1.30 or later. Install the
@@ -274,6 +276,12 @@ loginTimes:
 # the chart refuses both.
 people:
   namespace: ""
+  # Also write status.issuedGroups: the groups issued with the last session credential, as authn issued them (after
+  # onlyAllowedGroups and every check, without authn's own krateo:principal and krateo:loa marks), at most 256 groups of
+  # at most 256 characters. Valid at most until status.credentialUntil: not what the identity provider says today, and
+  # nothing may be granted from it. Off (the default): the list is not written, and an existing one is removed at the
+  # next write. Needs people.namespace.
+  includeGroups: false
 
 # Basic sign-in on GET /strategies. true (default): basic is listed whenever a
 # User exists. false: it is never listed, so a login page shows only the other

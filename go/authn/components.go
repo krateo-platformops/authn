@@ -48,6 +48,8 @@ type componentConfig struct {
 	// PeopleNamespace is where each person's Person object is written
 	// (internal/people); empty writes none.
 	PeopleNamespace string
+	// PeopleIncludeGroups writes status.issuedGroups on the Person object.
+	PeopleIncludeGroups bool
 
 	// authn's own identity's, for the renewer and the backfill.
 	SelfUsername        string
@@ -93,7 +95,7 @@ func newComponents(c componentConfig) components {
 		if cli, err := dynamic.NewForConfig(c.RestConfig); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
 		} else {
-			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log}
+			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups}
 			genOpts = append(genOpts, kubeconfig.People(recorder))
 		}
 	}

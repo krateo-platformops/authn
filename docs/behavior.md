@@ -1648,8 +1648,14 @@ name, in one place that a reader can list: `kubectl get people -n <namespace> -l
   signed in) or `Blocked` (written by a later step, never by a sign-in). `status.strategy`, `status.principal`,
   `status.credentialUntil` (when the credential of the last sign-in ends), `status.stepUpUntil` (when the last
   step-up's credential ends), `status.validAfter` (reserved for the removal process).
-- No groups, no last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no
-  credential, no address, no identity provider id.
+- `status.issuedGroups`, **only with `people.includeGroups: true`** (default false): exactly the groups issued with
+  the last session credential, after `onlyAllowedGroups` and every check, without authn's own `krateo:principal:*` and
+  `krateo:loa:*` marks. **They are as issued at the last sign-in, valid at most until `credentialUntil`, and not what
+  the identity provider says today.** At most 256 groups of at most 256 characters (a longer group is left out, the
+  257th and later are cut). A step-up never changes it. With the option off a value that is there is removed at the
+  next write.
+- No last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no credential, no
+  address, no identity provider id.
 - There is **no status subresource**: the label and the status are written in one update, so a reader never sees a
   label that says one thing and a status another.
 
@@ -1669,8 +1675,25 @@ refused or failed issuance write nothing.
 deadline of two seconds and up to 5 attempts on a conflict. A failure is logged (`person not recorded`, naming no
 one), at most once a minute.
 
-**Nothing is granted from the object, and a missing object means "unknown", not "has not signed in".** Nothing is
-backfilled: a person who signed in before `people.namespace` was set has no object until their next sign-in.
+**A failed write is not forgotten.** Consumers act on a change of the object (they create things for a new person), so:
+- The process retries it after about 5, 15 and 45 seconds, in the background, never in the way of the sign-in. Each
+  retry carries the newest state of that person: a later sign-in replaces an older pending one, a pending step-up is
+  kept beside it, a release replaces everything. At most 1024 people wait at once; after the last retry the write is
+  dropped with a log line (`person not recorded: the retries failed`).
+- The leader reconciles from the truth at start and about every 5 minutes (`people reconcile done` on the first pass and
+  whenever it wrote). It compares the session Secrets with the objects, reading only their annotations (username,
+  strategy, groups, `certificate-not-after`, claim) and, for a reservation, its shape. It creates or corrects what is
+  missing or wrong, **writes only a real difference, never touches a `Blocked` state or `validAfter`, never moves
+  `credentialUntil` back, and deletes nothing except a `Reserved` object whose reservation is gone.** The Secrets are
+  listed page by page. That also gives an object to every person who signed in **before** `people.namespace` was set
+  or before the upgrade, within one pass of the leader starting, and it heals a write that was lost with the process.
+
+**Every sign-in changes the object**, because `credentialUntil` is the new credential's end: a consumer that watches
+the objects sees each sign-in.
+
+**Nothing is granted from the object, and a missing object means "unknown", not "has not signed in".** It is
+written after the credential was issued, and until the leader's next pass a person may have none (the first pass runs
+when the leader starts).
 
 The chart (see [configuration](./configuration.md)) renders a ValidatingAdmissionPolicy that lets only authn's
 ServiceAccount create or update a Person, and delete one only when it is `Reserved`. A delete by anybody else is left

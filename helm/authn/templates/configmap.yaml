@@ -50,8 +50,14 @@ data:
   {{- if hasKey (.Values.env | default dict) "AUTHN_PEOPLE_NAMESPACE" }}
   {{- fail "env.AUTHN_PEOPLE_NAMESPACE is set: set people.namespace instead, which renders AUTHN_PEOPLE_NAMESPACE (a ConfigMap can't hold the key twice)" }}
   {{- end }}
+  {{- if hasKey (.Values.env | default dict) "AUTHN_PEOPLE_INCLUDE_GROUPS" }}
+  {{- fail "env.AUTHN_PEOPLE_INCLUDE_GROUPS is set: set people.includeGroups instead" }}
+  {{- end }}
   {{- if (.Values.people).namespace }}
   AUTHN_PEOPLE_NAMESPACE: {{ .Values.people.namespace | quote }}
+  {{- if (.Values.people).includeGroups }}
+  AUTHN_PEOPLE_INCLUDE_GROUPS: "true"
+  {{- end }}
   {{- end }}
   # The OAuth 2.0 clients of POST /token and the public URL of the discovery document: see values.yaml, oauthClients and publicURL.
   {{- range $k := list "AUTHN_OAUTH_CLIENTS_FILE" "AUTHN_PUBLIC_URL" }}

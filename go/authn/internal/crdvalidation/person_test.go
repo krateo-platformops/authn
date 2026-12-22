@@ -64,6 +64,18 @@ func TestPersonValidation(t *testing.T) {
 				})), "state %d %s", i, state)
 			}
 
+			// issuedGroups: at most 256 groups of at most 256 characters.
+			groupsOf := func(n, length int) []any {
+				out := make([]any, n)
+				for i := range out {
+					out[i] = strings.Repeat("g", length)
+				}
+				return out
+			}
+			require.NoError(t, create(person("p-groups", "gina", map[string]any{"state": "Active", "issuedGroups": groupsOf(256, 256)})), "the bounds themselves")
+			require.Error(t, create(person("p-toomany", "gus", map[string]any{"state": "Active", "issuedGroups": groupsOf(257, 1)})), "257 groups")
+			require.Error(t, create(person("p-toolong", "gwen", map[string]any{"state": "Active", "issuedGroups": groupsOf(1, 257)})), "a 257-character group")
+
 			noUsername := person("p-nouser", "x", nil)
 			unstructured.RemoveNestedField(noUsername.Object, "spec", "username")
 			require.Error(t, create(noUsername), "spec.username is required")
