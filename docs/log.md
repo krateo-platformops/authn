@@ -35,6 +35,11 @@ Curated history, newest first. Durable decisions live in
   objects of people who signed in before, within one pass.
 - **Not here:** blocking, ending a person's credentials and the removal process come later.
 
+## 2026-12-22 (unreleased) — `authn.audit.export.failed` counts only what is lost
+
+When a collector takes a delivery of audit records and rejects some of them, the counter now adds the number
+rejected, as the log line does. It added the whole delivery.
+
 ## 2026-12-22 (unreleased) — a failed OTLP export is a line of authn's log
 
 A failed export of audit records, metrics or traces used to be the OpenTelemetry SDK's plain text on

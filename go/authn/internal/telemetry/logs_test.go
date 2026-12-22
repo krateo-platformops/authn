@@ -37,35 +37,49 @@ func TestLogsGate(t *testing.T) {
 	assert.NoError(t, shutdown(context.Background()))
 }
 
-type failingExporter struct{ sdklog.Exporter }
-
-func (failingExporter) Export(context.Context, []sdklog.Record) error {
-	return errors.New("collector down")
+type failingExporter struct {
+	sdklog.Exporter
+	err error
 }
 
-// A failed export counts the records it dropped, so a gap in the audit trail
-// shows up as a number.
+func (e failingExporter) Export(context.Context, []sdklog.Record) error { return e.err }
+
+// A failed export counts the records it lost, so a gap in the audit trail shows
+// up as a number: the whole delivery, or, when the collector took it and
+// rejected some, only those (as the log line does).
 func TestFailedExportsAreCounted(t *testing.T) {
-	reader := sdkmetric.NewManualReader()
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	e, err := countFailures(failingExporter{}, mp)
-	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int64
+	}{
+		{"the delivery failed", errors.New("collector down"), 3},
+		{"some were rejected", errors.New("OTLP partial success: too old (2 logs rejected)"), 2},
+		{"a message, none rejected", errors.New("OTLP partial success: a warning (0 logs rejected)"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := sdkmetric.NewManualReader()
+			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			e, err := countFailures(failingExporter{err: tc.err}, mp)
+			require.NoError(t, err)
 
-	require.Error(t, e.Export(context.Background(), make([]sdklog.Record, 3)))
+			require.Error(t, e.Export(context.Background(), make([]sdklog.Record, 3)))
 
-	var rm metricdata.ResourceMetrics
-	require.NoError(t, reader.Collect(context.Background(), &rm))
-	var total int64
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			if m.Name != MetricAuditExportFailed {
-				continue
+			var rm metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(context.Background(), &rm))
+			var total int64
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					if m.Name != MetricAuditExportFailed {
+						continue
+					}
+					for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+						total += dp.Value
+						assert.Zero(t, dp.Attributes.Len(), "no attribute, so no identity")
+					}
+				}
 			}
-			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
-				total += dp.Value
-				assert.Zero(t, dp.Attributes.Len(), "no attribute, so no identity")
-			}
-		}
+			assert.Equal(t, tc.want, total)
+		})
 	}
-	assert.Equal(t, int64(3), total)
 }
