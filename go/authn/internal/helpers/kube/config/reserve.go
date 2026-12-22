@@ -95,12 +95,10 @@ type Reservation struct {
 // (RefusalClaimed in each case: the name is held, and not by a reservation of
 // this identity's).
 var (
-	// ErrNotYours: the name's Secret carries another identity's claim, or none.
-	ErrNotYours = errors.New("the name is held by another identity")
 	// ErrInUse: the name's Secret carries this identity's claim but isn't a
 	// reservation: the identity signed in, and the Secret is its session.
 	ErrInUse = errors.New("the identity has signed in under the name")
-	// ErrChanged: the reservation changed between the read and the delete.
+	// ErrChanged: the reservation changed between the read and the delete (a failure, not an answer: the caller retries).
 	ErrChanged = errors.New("the reservation changed while it was released")
 )
 
@@ -251,8 +249,9 @@ func legacyRefusal(log zerolog.Logger, strategy storage.Strategy) error {
 // credential, no stripped marker). It is deleted with the Secret's uid and
 // resourceVersion as preconditions, so a sign-in that wrote it in between
 // wins. A session Secret is never deleted: one with who's claim that isn't a
-// reservation is ErrInUse, another claim or none ErrNotYours, a lost race
-// ErrChanged (each beside RefusalClaimed). Nothing there is Changed false.
+// reservation is ErrInUse (beside RefusalClaimed); another claim, none, or
+// nothing there is Changed false and nothing is revealed; a lost race is the
+// failure ErrChanged.
 func ReleaseUsername(ctx context.Context, lookup NameLookup, store ReservationStore, naming storage.Naming, username string, who Claimant) (Reservation, error) {
 	out := Reservation{Name: naming.SessionName(username)}
 	if ns, err := util.GetOperatorNamespace(); err == nil {
@@ -272,11 +271,15 @@ func ReleaseUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 	have := sec.GetAnnotations()[storage.ClaimAnnotation]
 	switch {
 	case !storage.SameClaim(have, who.Claim()):
-		return out, refused(RefusalClaimed, ErrNotYours)
+		// Another account's, or a pre-claims Secret: nothing of this account's
+		// to release, and nothing touched or revealed.
+		out.UID, out.ResourceVersion = "", ""
+		return out, nil
 	case !storage.IsReservation(sec):
 		return out, refused(RefusalClaimed, ErrInUse)
 	case !naming.Owns(sec, username):
-		return out, refused(RefusalClaimed, ErrNotYours)
+		out.UID, out.ResourceVersion = "", ""
+		return out, nil
 	}
 	if err := store.Delete(ctx, out.Name, string(sec.UID), sec.ResourceVersion); err != nil {
 		out.StatusCode = statusOf(err)
@@ -286,7 +289,7 @@ func ReleaseUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 			out.UID, out.ResourceVersion = "", ""
 			return out, nil
 		case apierrors.IsConflict(err):
-			return out, refused(RefusalClaimed, ErrChanged)
+			return out, ErrChanged
 		}
 		return out, kerr.Wrap("deleting the reservation", err)
 	}

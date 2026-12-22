@@ -169,8 +169,8 @@ platform CA (a trust-manager `Bundle`); without it, plain HTTP.
 |---|---|---|
 | POST | `/delegate/token` | The `/delegate` exchange for a service that authenticates with a **client assertion** (RFC 7523 `private_key_jwt`) instead of its ServiceAccount token, such as a gateway's built-in RFC 8693 token exchange. On the **internal** listener only, and only when it serves TLS (`internal.tls`); the public listener doesn't serve it. The same form as `/delegate`, plus `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, `client_assertion=<JWT>` and, optionally, `client_id` (the mapping's name), and no `Authorization` header. The assertion's `iss` and `sub` are the mapping's name, its `aud` is `authn` (`--serviceaccount-audience`), it expires at most 10 minutes ahead, has a `jti` of at most 256 bytes, and is signed (RS, PS or ES, 256 to 512) with the key whose certificate is in `tls.crt` of the Secret `spec.clientAssertion.certificateSecretName` names, in the mapping's namespace. Each is taken once by a replica. The Secret is read on every exchange, so a rotated key needs no restart. Everything after the authentication, the answer included, is `/delegate`'s. |
 | POST | `/usernames/check` | Whether a username could be given to a new identity (an access-request controller asks before creating one). `Authorization: Bearer <the service's projected SA token, audience authn>`; the service must be mapped with `spec.usernameCheck.allowed`. JSON body `{"username": "<name>"}`, the field required (an empty value is checked, and is `invalid`). `200` `{"available": true}` or `{"available": false, "reason": "<reason>"}`, reason one of `invalid` (not a name authn issues), `reserved`, `name_claimed`, `name_held_legacy`, `name_provisioned`, `name_bound`: the sign-in name guard's, in its order, but stricter: any existing `<username>-clientconfig` makes the name unavailable. With exact names on (`exactUsernames.enabled`, #140), `invalid` is a name whose Secret can't be named after it exactly (so `john.doe` can be available), and a Secret under either the exact or the legacy name makes the name unavailable. It issues nothing. The body may also carry `"claimant": {"strategy": "<basic|ldap|oauth|oidc|serviceaccount>", "issuer": "<iss>", "subject": "<id>"}`, the identity the caller expects to hold the name (for a Keycloak user: `oidc`, the realm's issuer exactly as in its ID tokens, the user's id). Then a `name_claimed` answer adds `"claimedBy": "you"` when the claim is that identity's, `"another"` otherwise; no answer ever names who holds a name. A claimant missing a field, or naming another strategy, is `400` `InvalidRequestBody`. |
-| POST | `/usernames/reserve` | Reserve a username for one identity before its first sign-in (an access-request controller does, after creating the account and before binding rights). `Authorization: Bearer <the service's projected SA token, audience authn>`; the service must be mapped with `spec.usernameReserve.allowed`. JSON body `{"username": "<name>", "claimant": {"strategy": "oidc"\|"ldap"\|"oauth", "issuer": "<iss>", "subject": "<id>"}}`, all required. Applies a first sign-in's name guard (reserved, not issuable, provisioned, held by another claim, a legacy Secret of somebody else, **already bound by a RoleBinding or ClusterRoleBinding**: each a `409` with its own cause, below), then creates the session Secret's shell (create only). `200` `{"changed": true}` when it wrote, `{"changed": false}` when the same identity already held the name. On the **internal** listener only. |
-| POST | `/usernames/release` | Release a reservation. Same authentication, opt-in and body. Deletes the shell only if it carries this claimant's claim and was never signed in under (with the Secret's uid and resourceVersion as preconditions): `200` `{"changed": true}`; nothing there is `{"changed": false}`; anything else is refused and nothing is deleted. On the **internal** listener only. |
+| POST | `/usernames/reserve` | Reserve a username for one identity before its first sign-in (an access-request controller does, after creating the account and before binding rights). `Authorization: Bearer <the service's projected SA token, audience authn>`; the service must be mapped with `spec.usernameReserve.allowed`. JSON body `{"username": "<name>", "claimant": {"strategy": "oidc"\|"ldap"\|"oauth", "issuer": "<iss>", "subject": "<id>"}}`, all required. Applies a first sign-in's name guard (reserved, not issuable, provisioned, held by another claim, a legacy Secret of somebody else, **already bound by a RoleBinding or ClusterRoleBinding**: each a `409` with its own cause, below), then creates the session Secret's shell (create only). `200` `{"reserved": true, "changed": true|false}` (answers in the table below). On the **internal** listener only. |
+| POST | `/usernames/release` | Release a reservation. Same authentication, opt-in and body. Deletes the shell only if it carries this claimant's claim and was never signed in under (with the Secret's uid and resourceVersion as preconditions): `200` `{"released": true|false}`; a session of this account is `409` `NameInUse`; nothing else is touched. On the **internal** listener only. |
 
 ### `/usernames/check` failures
 
@@ -186,26 +186,31 @@ availability. On top of those:
 
 A body that isn't a JSON object of at most 4 KiB is `400` `InvalidRequestBody`.
 
-### `/usernames/reserve` and `/usernames/release` failures
+### `/usernames/reserve` and `/usernames/release` answers
 
-The calling service authenticates as on `/usernames/check`; its causes apply with the same code. On top of those:
+A contract with the caller: the word is `details.causes[0].reason`, with the same status body as `/usernames/check`. The calling service authenticates as on `/usernames/check`; its causes apply with the same code.
 
-| `details.causes[0].reason` | Code | Meaning | Caller should |
+| Request | Answer | Meaning | Caller should |
 |---|---|---|---|
-| `UsernameReserveNotAllowed` | 403 | The mapping doesn't set `spec.usernameReserve.allowed: true` | Ask for access |
-| `MissingUsername` | 400 | The body has no `username` | Fix the client |
-| `InvalidRequestBody` | 400 | Not a JSON object of at most 4 KiB, no `claimant`, a claimant missing `strategy`, `issuer` or `subject`, or a strategy other than `oidc`, `ldap`, `oauth` | Fix the client |
-| `NameReserved` | 409 | Reserve: a reserved name or prefix | Choose another name |
-| `NameNotIssuable` | 409 | Reserve: not a name authn issues (with exact naming, one its Secret can't be named after exactly) | Choose another name |
-| `NameClaimed` | 409 | Reserve: another identity's claim holds the name | Choose another name |
-| `NameHeldLegacy` | 409 | Reserve: a Secret written before claims existed holds the name | An administrator decides ([unblocking a name](./behavior.md)) |
-| `NameProvisioned` | 409 | Reserve: an administrator provisioned the name as a basic User or ServiceAccount mapping | Choose another name |
-| `NameBound` | 409 | Reserve: a RoleBinding or ClusterRoleBinding already names the name; no override | Give the name away by hand, or choose another |
-| `ReservationNotYours` | 409 | Release: the Secret carries another claim, or none | Nothing: it isn't yours to release |
-| `ReservationInUse` | 409 | Release: the identity has signed in; the Secret is its session | Nothing: a session is never deleted by a release |
-| `ReservationChanged` | 409 | Release: the Secret changed between the read and the delete | Read the state and retry |
-| `UsernameReserveFailed` | 503 | authn could not complete a read or the write | Retry |
+| reserve | `200` `{"reserved": true, "changed": true}` | The shell was written | Go on: bind the rights |
+| reserve | `200` `{"reserved": true, "changed": false}` | The same account already held the name, signed in or not | Go on |
+| release | `200` `{"released": true}` | This account's never-used reservation was deleted | Go on |
+| release | `200` `{"released": false}` | Nothing to release: no Secret, or a claim of **another** account or none (nothing is touched or revealed) | Go on |
 
+| `details.causes[0].reason` | Code | Request | Meaning | Caller should |
+|---|---|---|---|---|
+| `NameClaimed` | 409 | reserve | Another account's claim holds the name | Choose another name |
+| `NameBound` | 409 | reserve | A RoleBinding or ClusterRoleBinding already names it; no override | Give the name away by hand, or choose another |
+| `NameProvisioned` | 409 | reserve | An administrator provisioned it as a basic User or ServiceAccount mapping | Choose another name |
+| `NameHeldLegacy` | 409 | reserve | A Secret written before claims existed holds it | An administrator decides |
+| `NameReserved` | 409 | reserve | A reserved name or prefix | Choose another name |
+| `NameInvalid` | 422 | reserve | Not a name authn issues, including one exact naming can't name its Secret after | Choose another name |
+| `NameInUse` | 409 | release | This account has signed in (a certificate, or no `reserved-at` marker): the Secret is its session and is never deleted | Nothing |
+| `UsernameReserveNotAllowed` | 403 | both | The mapping doesn't set `spec.usernameReserve.allowed: true` | Ask for access |
+| `InvalidRequestBody`, `MissingUsername` | 400 | both | Malformed: not a JSON object of at most 4 KiB, no `username`, no `claimant`, a claimant missing `strategy`, `issuer` or `subject`, or a strategy other than `oidc`, `ldap`, `oauth` | Fix the client |
+| `UsernameReserveFailed` | 503 | both | A read or the write couldn't be completed (a release that lost a race included): nothing was decided | Retry |
+
+The caller itself is refused with `401`/`403` exactly as on `/usernames/check`.
 ### The login response contract
 
 Every strategy returns the same shape:

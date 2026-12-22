@@ -1346,13 +1346,13 @@ the strategies are `oidc`, `ldap` and `oauth`, the identity sources whose names 
   (`nameGuard.admit`, never a copy of it): a reserved name, a name exact naming can't issue, a
   provisioned name, a name another claim holds, a legacy Secret of somebody else, and **a name a
   RoleBinding or ClusterRoleBinding already names**, each a `409` with a cause of its own (`NameReserved`,
-  `NameNotIssuable`, `NameProvisioned`, `NameClaimed`, `NameHeldLegacy`, `NameBound`). There is no
+  `NameProvisioned`, `NameClaimed`, `NameHeldLegacy`, `NameBound`; `422 NameInvalid` for a name that is not issuable). There is no
   override for the last one: giving away a name that is already bound stays a deliberate manual act (the
   case above). When the name is free it writes the session Secret's shell, **create only**: the name per
   the naming, type `Opaque`, no data, no labels, the annotations `authn.krateo.io/username`,
   `authn.krateo.io/claim` (authn's own compact form) and `authn.krateo.io/reserved-at` (RFC 3339, UTC),
-  and answers `200 {"changed": true}`. The **same identity again** writes nothing and answers
-  `{"changed": false}`, also after a binding was added (the name is already theirs) and when two callers
+  and answers `200 {"reserved": true, "changed": true}`. The **same identity again** writes nothing and answers
+  `"changed": false`, also after the account signed in or a binding was added (the name is already theirs) and when two callers
   race (the Secret that appears first is read again and decided). A name held by someone else, or by a
   pre-claims Secret, is never adopted by a reservation.
 - **First sign-in.** The reservation's claim is the identity's, so the first sign-in is admitted even
@@ -1360,10 +1360,10 @@ the strategies are `oidc`, `ldap` and `oauth`, the identity sources whose names 
   the claim is authn's form. Another identity is refused `name_claimed`, as before.
 - **Release** deletes the shell only if it carries **this** claimant's claim **and** was never used
   (`reserved-at` present, no certificate or other data, no stripped marker, no strategy), with the
-  Secret's uid and resourceVersion as preconditions: a sign-in that wrote it in between wins. Anything
-  else is refused and nothing is deleted: another claimant's or a pre-claims Secret `409
-  ReservationNotYours`, the identity's own session `409 ReservationInUse`, a race lost `409
-  ReservationChanged`. Nothing there is `200 {"changed": false}`. A person's session Secret is never
+  Secret's uid and resourceVersion as preconditions: a sign-in that wrote it in between wins. The
+  answer is `200 {"released": true}`; nothing there, or a claim of another account or none, is `200
+  {"released": false}` (nothing is touched or revealed); the identity's own session is `409
+  NameInUse`; a race lost is `503`. A person's session Secret is never
   deleted by it.
 - **What else touches the shell.** It has no strategy and no credential, so: the identity backfill counts
   it (`reserved`) and stamps nothing; the credential strip never scans it (no strategy, so no stripped

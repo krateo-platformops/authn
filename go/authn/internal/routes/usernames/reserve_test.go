@@ -62,8 +62,13 @@ func changed(t *testing.T, rec *httptest.ResponseRecorder) bool {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	assert.Equal(t, map[string]any{"changed": got["changed"]}, got, "nothing but changed is answered: no name, no claim")
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	if r, ok := got["released"]; ok {
+		assert.Equal(t, map[string]any{"released": r}, got, "a release answers released only: no name, no claim")
+		return r.(bool)
+	}
+	assert.Equal(t, true, got["reserved"], "a reserve that answers 200 reserved the name")
+	assert.Equal(t, map[string]any{"reserved": true, "changed": got["changed"]}, got)
 	c, ok := got["changed"].(bool)
 	require.True(t, ok, rec.Body.String())
 	return c
@@ -154,9 +159,9 @@ func TestReserveRefusals(t *testing.T) {
 	}{
 		{name: "a reserved name", user: "admin", cause: "NameReserved"},
 		{name: "a system: name", user: "system:admin", cause: "NameReserved"},
-		{name: "legacy naming: not a name authn issues", user: "Alice@Example", cause: "NameNotIssuable"},
-		{name: "exact naming: not issuable", naming: exactNaming, user: "Alice@Example", cause: "NameNotIssuable"},
-		{name: "exact naming: too long", naming: exactNaming, user: strings.Repeat("a", 300), cause: "NameNotIssuable"},
+		{name: "legacy naming: not a name authn issues", user: "Alice@Example", cause: "NameInvalid"},
+		{name: "exact naming: not issuable", naming: exactNaming, user: "Alice@Example", cause: "NameInvalid"},
+		{name: "exact naming: too long", naming: exactNaming, user: strings.Repeat("a", 300), cause: "NameInvalid"},
 		{name: "provisioned as a basic User", user: "alice", setup: func(c *cluster, _ storage.Naming) { c.users["alice"] = true }, cause: "NameProvisioned"},
 		{name: "a RoleBinding names it", user: "alice", setup: func(c *cluster, _ storage.Naming) { c.bound = []string{"alice"} }, cause: "NameBound"},
 		{name: "a ClusterRoleBinding names it", user: "alice", setup: func(c *cluster, _ storage.Naming) { c.clusterB = []string{"alice"} }, cause: "NameBound"},
@@ -185,9 +190,14 @@ func TestReserveRefusals(t *testing.T) {
 			}
 			before := len(c.secrets)
 			rec := reserve(t, rc, tc.naming, oidcBody(tc.user, "9f1"))
-			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			wantCode := http.StatusConflict
+			if tc.cause == "NameInvalid" {
+				wantCode = http.StatusUnprocessableEntity
+			}
+			require.Equal(t, wantCode, rec.Code, rec.Body.String())
 			assert.Equal(t, tc.cause, cause(t, rec))
 			assert.NotContains(t, rec.Body.String(), `"changed"`)
+			assert.NotContains(t, rec.Body.String(), `"reserved"`)
 			assert.Equal(t, 0, c.count("POST")+c.count("PUT")+c.count("DELETE"), "nothing written")
 			assert.Len(t, c.secrets, before)
 		})
@@ -401,26 +411,32 @@ func TestReleaseRefusals(t *testing.T) {
 		body  string
 		cause string
 	}{
-		{"another claimant", shell(storage.Naming{}, "alice", "9f1"), oidcBody("alice", "another"), "ReservationNotYours"},
-		{"another issuer", shell(storage.Naming{}, "alice", "9f1"), claimantBody("alice", "oidc", "https://other", "9f1"), "ReservationNotYours"},
-		{"another strategy", shell(storage.Naming{}, "alice", "9f1"), claimantBody("alice", "ldap", issuer, "9f1"), "ReservationNotYours"},
-		{"the person's session", session(nil), oidcBody("alice", "9f1"), "ReservationInUse"},
-		{"a session, in authn's own claim form", session(func(s *corev1.Secret) { s.Annotations[storage.ClaimAnnotation] = mine }), oidcBody("alice", "9f1"), "ReservationInUse"},
+		{"another claimant", shell(storage.Naming{}, "alice", "9f1"), oidcBody("alice", "another"), "NOTYOURS"},
+		{"another issuer", shell(storage.Naming{}, "alice", "9f1"), claimantBody("alice", "oidc", "https://other", "9f1"), "NOTYOURS"},
+		{"another strategy", shell(storage.Naming{}, "alice", "9f1"), claimantBody("alice", "ldap", issuer, "9f1"), "NOTYOURS"},
+		{"the person's session", session(nil), oidcBody("alice", "9f1"), "NameInUse"},
+		{"a session, in authn's own claim form", session(func(s *corev1.Secret) { s.Annotations[storage.ClaimAnnotation] = mine }), oidcBody("alice", "9f1"), "NameInUse"},
 		{"a session whose credential was stripped", session(func(s *corev1.Secret) {
 			s.Data = nil
 			s.Annotations[storage.CredentialStrippedAtAnnotation] = "2026-12-22T09:00:00Z"
-		}), oidcBody("alice", "9f1"), "ReservationInUse"},
+		}), oidcBody("alice", "9f1"), "NameInUse"},
 		{"a reservation that has a credential", session(func(s *corev1.Secret) {
 			s.Annotations[storage.ReservedAtAnnotation] = "2026-12-22T09:00:00Z"
-		}), oidcBody("alice", "9f1"), "ReservationInUse"},
+		}), oidcBody("alice", "9f1"), "NameInUse"},
 		{"a Secret from before claims", corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "alice-clientconfig",
-			Annotations: map[string]string{storage.UsernameAnnotation: "alice"}}}, oidcBody("alice", "9f1"), "ReservationNotYours"},
+			Annotations: map[string]string{storage.UsernameAnnotation: "alice"}}}, oidcBody("alice", "9f1"), "NOTYOURS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, rc := newCluster(t, optedInReserve, tc.sec)
 			rec := release(t, rc, storage.Naming{}, tc.body)
-			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
-			assert.Equal(t, tc.cause, cause(t, rec))
+			if tc.cause == "NOTYOURS" {
+				// Nothing of this account's: 200, released false, and nothing
+				// touched or revealed.
+				require.False(t, changed(t, rec), rec.Body.String())
+			} else {
+				require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+				assert.Equal(t, tc.cause, cause(t, rec))
+			}
 			assert.Equal(t, 0, c.count("DELETE"), "a Secret that isn't this claimant's reservation is never deleted")
 			got, there := c.secret("alice-clientconfig")
 			require.True(t, there)
@@ -438,8 +454,8 @@ func TestReleaseRefusals(t *testing.T) {
 			c.put(s) // a sign-in wrote it: a new resourceVersion
 		}
 		rec := release(t, rc, storage.Naming{}, oidcBody("alice", "9f1"))
-		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
-		assert.Equal(t, "ReservationChanged", cause(t, rec))
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+		assert.Equal(t, "UsernameReserveFailed", cause(t, rec))
 		got, there := c.secret("alice-clientconfig")
 		require.True(t, there, "the person's session survives")
 		assert.NotEmpty(t, got.Data)
@@ -454,7 +470,7 @@ func TestReleaseRefusals(t *testing.T) {
 			c.put(s)
 		}
 		rec := release(t, rc, storage.Naming{}, oidcBody("alice", "9f1"))
-		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 		got, there := c.secret("alice-clientconfig")
 		require.True(t, there)
 		assert.Contains(t, got.Annotations[storage.ClaimAnnotation], "intruder")

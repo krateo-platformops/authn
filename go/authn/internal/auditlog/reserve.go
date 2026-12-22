@@ -50,8 +50,7 @@ const (
 
 // ReservationDenialOf is the denial reason of a refused reserve or release:
 // the name guard's refusals' (denialReasons), and, for a release that finds
-// the name held by a session or by another identity (config.ErrInUse,
-// config.ErrNotYours, config.ErrChanged), name_claimed: the library has no
+// the name held by a session or by another identity (config.ErrInUse), name_claimed: the library has no
 // reason for "a reservation that can't be released" yet.
 func ReservationDenialOf(err error) ReservationDenial {
 	if err == nil {
@@ -60,7 +59,7 @@ func ReservationDenialOf(err error) ReservationDenial {
 	if why, ok := denialReasons[config.RefusalOf(err)]; ok {
 		return ReservationDenial(why)
 	}
-	if errors.Is(err, config.ErrInUse) || errors.Is(err, config.ErrNotYours) || errors.Is(err, config.ErrChanged) {
+	if errors.Is(err, config.ErrInUse) {
 		return ReservationDenial(audit.DenialReasonNameClaimed)
 	}
 	return NoReservationDenial

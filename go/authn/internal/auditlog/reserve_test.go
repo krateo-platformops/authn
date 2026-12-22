@@ -29,8 +29,6 @@ func TestReservationDenialOf(t *testing.T) {
 		{"provisioned", refused(config.RefusalProvisioned, errors.New("x")), audit.DenialReasonNameProvisioned},
 		{"bound", refused(config.RefusalBound, errors.New("x")), audit.DenialReasonNameBound},
 		{"in use", fmt.Errorf("wrapped: %w", refused(config.RefusalClaimed, config.ErrInUse)), audit.DenialReasonNameClaimed},
-		{"not yours", refused(config.RefusalClaimed, config.ErrNotYours), audit.DenialReasonNameClaimed},
-		{"changed", refused(config.RefusalClaimed, config.ErrChanged), audit.DenialReasonNameClaimed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, ReservationDenialOf(tc.err))

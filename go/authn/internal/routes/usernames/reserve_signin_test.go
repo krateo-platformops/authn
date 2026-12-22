@@ -102,7 +102,7 @@ func TestReleaseBeforeAndAfterUse(t *testing.T) {
 	require.NoError(t, signIn(t, rc, exactNaming, "alice", "9f1"))
 	rec := release(t, rc, exactNaming, oidcBody("alice", "9f1"))
 	require.Equal(t, http.StatusConflict, rec.Code, "after use: "+rec.Body.String())
-	assert.Equal(t, "ReservationInUse", cause(t, rec))
+	assert.Equal(t, "NameInUse", cause(t, rec))
 	got, ok := c.secret("alice-clientconfig")
 	require.True(t, ok, "the person's session survives")
 	assert.NotEmpty(t, got.Data[storage.ClientCertLabel])

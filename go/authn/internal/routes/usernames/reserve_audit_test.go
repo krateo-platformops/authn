@@ -64,7 +64,7 @@ func TestReservationRecords(t *testing.T) {
 			want: want{auditlog.ActionUsernameReserve, "create", audit.OutcomeDenied, audit.DenialReasonNameClaimed, 0, false}},
 		{name: "a reserved name", path: ReservePath, spec: optedInReserve, body: oidcBody("admin", "9f1"), http: 409,
 			want: want{auditlog.ActionUsernameReserve, "create", audit.OutcomeDenied, audit.DenialReasonNameReserved, 0, false}},
-		{name: "a name not issuable", path: ReservePath, spec: optedInReserve, body: oidcBody("Alice@Example", "9f1"), http: 409,
+		{name: "a name not issuable", path: ReservePath, spec: optedInReserve, body: oidcBody("Alice@Example", "9f1"), http: 422,
 			want: want{auditlog.ActionUsernameReserve, "create", audit.OutcomeDenied, audit.DenialReasonNameNotIssued, 0, false}},
 		{name: "a provisioned name", path: ReservePath, spec: optedInReserve, body: oidcBody("alice", "9f1"), setup: func(c *cluster) { c.users["alice"] = true }, http: 409,
 			want: want{auditlog.ActionUsernameReserve, "create", audit.OutcomeDenied, audit.DenialReasonNameProvisioned, 0, false}},
@@ -81,7 +81,14 @@ func TestReservationRecords(t *testing.T) {
 			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeSuccess, "", 200, true}},
 		{name: "nothing to release", path: ReleasePath, spec: optedInReserve, body: oidcBody("alice", "9f1"), http: 200,
 			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeSuccess, "", 0, false}},
-		{name: "a release of another's", path: ReleasePath, spec: optedInReserve, body: oidcBody("alice", "9f1"), secs: []corev1.Secret{other}, http: 409,
+		{name: "a release of another's", path: ReleasePath, spec: optedInReserve, body: oidcBody("alice", "9f1"), secs: []corev1.Secret{other}, http: 200,
+			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeSuccess, "", 0, false}},
+		{name: "a release of a session", path: ReleasePath, spec: optedInReserve, body: oidcBody("alice", "someone-else"),
+			secs: []corev1.Secret{func() corev1.Secret {
+				s := shell(exactNaming, "alice", "someone-else")
+				delete(s.Annotations, storage.ReservedAtAnnotation)
+				return s
+			}()}, http: 409,
 			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeDenied, audit.DenialReasonNameClaimed, 0, false}},
 		{name: "a release by a caller that didn't opt in", path: ReleasePath, spec: optedIn, body: oidcBody("alice", "9f1"), http: 403,
 			want: want{auditlog.ActionUsernameRelease, "delete", audit.OutcomeDenied, audit.DenialReasonUsernameCheckNotAllowed, 0, false}},
@@ -161,7 +168,7 @@ func TestReservationLogsNoIdentity(t *testing.T) {
 		}, 200},
 		{"a release of another's", ReleasePath, optedInReserve, claimantBody(user, "oidc", issuer, logtest.Marker+"-sub"), func(c *cluster) {
 			c.put(shell(storage.Naming{}, user, logtest.Marker+"-other"))
-		}, 409},
+		}, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, rc := newCluster(t, tc.spec)

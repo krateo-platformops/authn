@@ -27,35 +27,39 @@ const (
 	ReleasePath = "/usernames/release"
 )
 
-// Causes of a reserve or a release. A refusal of the name is a 409 with the
-// cause of its own, so a caller tells them apart; a caller that isn't opted in
-// is a 403, as at /usernames/check.
+// Causes of a reserve or a release (the contract with the caller). A refusal of
+// the name is a 409 with the cause of its own, a name that can't be one a 422,
+// a caller that isn't opted in a 403.
 const (
 	CauseUsernameReserveNotAllowed status.CauseType = "UsernameReserveNotAllowed" // 403
 	CauseUsernameReserveFailed     status.CauseType = "UsernameReserveFailed"     // 503
+	CauseNameInvalid               status.CauseType = "NameInvalid"               // 422: not a name authn issues
 	CauseNameReserved              status.CauseType = "NameReserved"              // 409: a reserved name
-	CauseNameNotIssuable           status.CauseType = "NameNotIssuable"           // 409: not a name authn issues
 	CauseNameClaimed               status.CauseType = "NameClaimed"               // 409: another identity's claim
 	CauseNameHeldLegacy            status.CauseType = "NameHeldLegacy"            // 409: a pre-claims Secret
 	CauseNameProvisioned           status.CauseType = "NameProvisioned"           // 409: an administrator's identity
 	CauseNameBound                 status.CauseType = "NameBound"                 // 409: a binding already names it
-	CauseReservationNotYours       status.CauseType = "ReservationNotYours"       // 409: release, another claim's
-	CauseReservationInUse          status.CauseType = "ReservationInUse"          // 409: release, the identity signed in
-	CauseReservationChanged        status.CauseType = "ReservationChanged"        // 409: release lost a race
+	CauseNameInUse                 status.CauseType = "NameInUse"                 // 409: release, the account has signed in
 )
 
-// ReservationResponse is the 200 answer of a reserve or a release.
-type ReservationResponse struct {
-	// Changed is whether a reservation was written (reserve) or deleted
-	// (release): false when the same identity already held the name, or there
-	// was nothing to release.
+// ReserveResponse is the 200 answer of a reserve.
+type ReserveResponse struct {
+	Reserved bool `json:"reserved"`
+	// Changed is whether a reservation was written: false when the same
+	// account already held the name, signed in or not.
 	Changed bool `json:"changed"`
+}
+
+// ReleaseResponse is the 200 answer of a release: false when there was
+// nothing of this account's to release, which says nothing about whose the
+// name is.
+type ReleaseResponse struct {
+	Released bool `json:"released"`
 }
 
 // refusalCauses are the causes of the name guard's refusals.
 var refusalCauses = map[kubeconfig.Refusal]status.CauseType{
 	kubeconfig.RefusalReserved:    CauseNameReserved,
-	kubeconfig.RefusalNotIssued:   CauseNameNotIssuable,
 	kubeconfig.RefusalClaimed:     CauseNameClaimed,
 	kubeconfig.RefusalHeldLegacy:  CauseNameHeldLegacy,
 	kubeconfig.RefusalProvisioned: CauseNameProvisioned,
@@ -168,10 +172,10 @@ func (r *reservation) Handler() http.HandlerFunc {
 			res, err = kubeconfig.ReserveUsername(req.Context(), lookup, store, r.opts.Naming, *log, username, who, now())
 		}
 		if err != nil {
-			if cause, refused := refusalCause(err); refused {
+			if cause, code, refused := refusalCause(err); refused {
 				record(username, audit.OutcomeDenied, res, auditlog.ReservationDenialOf(err))
 				// No identity in the log line: the audit record carries it.
-				failRequest(wri, req, status.CauseError{Code: http.StatusConflict, Cause: cause, Err: errors.New("the username can't be " + r.verb() + ": " + string(cause))}, what+" refused")
+				failRequest(wri, req, status.CauseError{Code: code, Cause: cause, Err: errors.New("the username can't be " + r.verb() + ": " + string(cause))}, what+" refused")
 				return
 			}
 			if res.StatusCode == 0 {
@@ -185,7 +189,11 @@ func (r *reservation) Handler() http.HandlerFunc {
 		log.Info().Bool("changed", res.Changed).Msg(what + " done")
 		wri.Header().Set("Content-Type", "application/json")
 		wri.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(wri).Encode(ReservationResponse{Changed: res.Changed})
+		if r.release() {
+			_ = json.NewEncoder(wri).Encode(ReleaseResponse{Released: res.Changed})
+		} else {
+			_ = json.NewEncoder(wri).Encode(ReserveResponse{Reserved: true, Changed: res.Changed})
+		}
 	}
 }
 
@@ -198,19 +206,18 @@ func (r *reservation) verb() string {
 
 // refusalCause is the 409 cause of a refusal of the name, whether the name
 // guard's (a Refusal) or a release's own.
-func refusalCause(err error) (status.CauseType, bool) {
-	switch {
-	case errors.Is(err, kubeconfig.ErrNotYours):
-		return CauseReservationNotYours, true
-	case errors.Is(err, kubeconfig.ErrInUse):
-		return CauseReservationInUse, true
-	case errors.Is(err, kubeconfig.ErrChanged):
-		return CauseReservationChanged, true
+func refusalCause(err error) (status.CauseType, int, bool) {
+	if errors.Is(err, kubeconfig.ErrInUse) {
+		return CauseNameInUse, http.StatusConflict, true
+	}
+	switch kubeconfig.RefusalOf(err) {
+	case kubeconfig.RefusalNotIssued, kubeconfig.RefusalNameMissing:
+		return CauseNameInvalid, http.StatusUnprocessableEntity, true
 	}
 	if c, ok := refusalCauses[kubeconfig.RefusalOf(err)]; ok {
-		return c, true
+		return c, http.StatusConflict, true
 	}
-	return "", false
+	return "", 0, false
 }
 
 // reserveFailed is a reserve or a release authn could not complete (503): the

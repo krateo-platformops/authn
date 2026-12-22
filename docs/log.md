@@ -25,7 +25,7 @@ name already bound by a RoleBinding or ClusterRoleBinding; no override for the l
 create only: Opaque, no data, no labels, the username and claim annotations and `authn.krateo.io/reserved-at`,
 which the first sign-in's write removes. The same identity again is `changed: false`; two callers racing are
 decided by the Secret that appears first. Release deletes the shell only for the claimant it carries and only
-while it was never used, with the Secret's uid and resourceVersion as preconditions, and never a session.
+while it was never used (the answers are a contract with the caller: docs/api.md), with the Secret's uid and resourceVersion as preconditions, and never a session.
 A claim is now compared as the three strings it holds (`storage.SameClaim`: a JSON array of exactly three
 strings, spacing and escaping free, order and anything else strict) by the guard, `Put`, `/usernames/check`
 and `/delegate`; authn still writes its own compact form. A reservation is no sign-in: the identity backfill

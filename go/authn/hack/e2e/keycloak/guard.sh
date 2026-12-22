@@ -194,7 +194,7 @@ if [[ "$(exact_state)" == true ]]; then
       "http://127.0.0.1:$IPORT/usernames/$1" \
       -d "$(jq -nc --arg u "$2" --arg i "$ISS" --arg s "$3" --arg st "${5:-oidc}" '{username:$u,claimant:{strategy:$st,issuer:$i,subject:$s}}')")
   }
-  changed() { jq -r '.changed' "$1"; }
+  changed() { jq -r '(.changed // .released)' "$1"; }
   kubectl delete ns "$RNS" --ignore-not-found --wait=true >/dev/null
   kubectl -n "$AUTHN_NAMESPACE" delete serviceaccounts.serviceaccount.authn.krateo.io guard-reserver --ignore-not-found >/dev/null 2>&1
   kubectl delete secret "$R-clientconfig" "$R2-clientconfig" "$R3-clientconfig" -n "$AUTHN_NAMESPACE" --ignore-not-found >/dev/null 2>&1
@@ -297,13 +297,13 @@ EOF
   internal reserve "$R3" "$SUB3" "$W/r-r8a.json"
   [[ "$C" == 200 && "$(changed "$W/r-r8a.json")" == true ]] && pass "r8: $R3 reserved" || fail "r8: reserve $C $(cat "$W/r-r8a.json")"
   internal release "$R3" "$SUB3-other" "$W/r-r8b.json"
-  [[ "$C" == 409 && "$(reason "$W/r-r8b.json")" == ReservationNotYours ]] && has_secret "$R3" && pass "r8: another claimant can't release it: 409 ReservationNotYours" || fail "r8: other $C $(cat "$W/r-r8b.json")"
+  [[ "$C" == 200 && "$(changed "$W/r-r8b.json")" == false ]] && has_secret "$R3" && pass "r8: another claimant releases nothing: 200 released false, the shell stays" || fail "r8: other $C $(cat "$W/r-r8b.json")"
   internal release "$R3" "$SUB3" "$W/r-r8c.json"
   [[ "$C" == 200 && "$(changed "$W/r-r8c.json")" == true ]] && ! has_secret "$R3" && pass "r8: released before use: 200 changed true, the Secret is gone" || fail "r8: release $C $(cat "$W/r-r8c.json")"
   internal release "$R3" "$SUB3" "$W/r-r8d.json"
   [[ "$C" == 200 && "$(changed "$W/r-r8d.json")" == false ]] && pass "r8: nothing there: 200 changed false" || fail "r8: again $C $(cat "$W/r-r8d.json")"
   internal release "$R2" "$SUB2" "$W/r-r8e.json"
-  [[ "$C" == 409 && "$(reason "$W/r-r8e.json")" == ReservationInUse ]] && has_secret "$R2" && pass "r8: after use: 409 ReservationInUse, the session stays" || fail "r8: used $C $(cat "$W/r-r8e.json")"
+  [[ "$C" == 409 && "$(reason "$W/r-r8e.json")" == NameInUse ]] && has_secret "$R2" && pass "r8: after use: 409 NameInUse, the session stays" || fail "r8: used $C $(cat "$W/r-r8e.json")"
   eventually_can "$R2" "$RNS" yes && pass "r8: and the person's credential still works" || fail "r8: $R2 lost access"
 
   step "r8b. a caller without the opt-in can't reserve"
