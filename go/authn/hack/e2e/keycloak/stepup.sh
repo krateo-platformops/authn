@@ -109,10 +109,12 @@ secret_data_hash() { kubectl -n "$AUTHN_NAMESPACE" get secret "$1" -o json | jq 
 not_after() { secret_cert "$1" | openssl x509 -noout -enddate | sed 's/^notAfter=//' | jq -Rr 'gsub(" +"; " ") | strptime("%b %d %H:%M:%S %Y GMT") | mktime'; }
 utc() { date -u -d "@$1" +%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%H:%M:%SZ; }
 sleep_until() { local d=$(( $1 - $(date +%s) )); echo "waiting ${d}s, until $(utc "$1"): $2"; (( d > 0 )) && sleep "$d"; return 0; }
-# swept <secret>: authn's "expired credential deleted" lines for it, from every authn pod.
+# swept <notAfter>: authn's "expired credential deleted" lines for a certificate that ended then (epoch seconds), from every
+# authn pod. authn's log lines name no person and no Secret, so the certificate's end is what tells two of them apart: the
+# scenario's people get theirs at least a minute apart.
 swept() {
   kubectl -n "$AUTHN_NAMESPACE" logs -l "$AUTHN_SELECTOR" --tail=-1 --max-log-requests=20 2>/dev/null \
-    | jq -Rc --arg s "$1" 'fromjson? | select(.message=="step-up sweep: expired credential deleted" and .secret==$s) | {time, namespace, secret, notAfter}'
+    | jq -Rc --argjson na "$1" 'fromjson? | select(.message=="step-up sweep: expired credential deleted" and .notAfter==$na) | {time, notAfter}'
 }
 dns1123() { tr '[:upper:]' '[:lower:]' <<<"$1" | sed -E 's/[^a-z0-9.-]+/-/g'; }
 SESSION_SECRET=$(dns1123 "$TEST_USER")-clientconfig
@@ -400,9 +402,9 @@ sweep_f() {
   done
   [[ -n "$gone" ]] && pass "f: $STEPUP_SECRET gone, seen at $(utc "$gone") (notAfter+$(( gone - na ))s)" \
     || fail "f: $STEPUP_SECRET still there at notAfter+$(( now - na ))s ($id)"
-  line=$(swept "$STEPUP_SECRET" | tail -1)
+  line=$(swept "$na" | tail -1)
   [[ -n "$line" ]] && pass "f: authn logged \"step-up sweep: expired credential deleted\" for $STEPUP_SECRET: $line" \
-    || fail "f: no \"step-up sweep: expired credential deleted\" line for $STEPUP_SECRET in the logs of pods $AUTHN_SELECTOR"
+    || fail "f: no \"step-up sweep: expired credential deleted\" line with $STEPUP_SECRET's notAfter ($na) in the logs of pods $AUTHN_SELECTOR"
   [[ -n "$line" ]] && t=$(jq -r '.time | if type=="number" then floor else (sub("\\.[0-9]+"; "") | fromdateiso8601) end' <<<"$line" 2>/dev/null)
   if [[ "$t" =~ ^[0-9]+$ ]]; then
     (( t >= na + GRACE )) && pass "f: deleted at $(utc "$t") = notAfter+$(( t - na ))s, after the ${GRACE}s grace" \
@@ -418,7 +420,7 @@ sweep_f() {
   now=$(date +%s); id=$(secret_id "$rw_secret")
   [[ "$id" == "$rw_id2" ]] && pass "f: rewrite: at $(utc "$now") (first notAfter+$(( now - rw_na1 ))s) $rw_secret is still there, as rewritten ($id)" \
     || fail "f: rewrite: at first notAfter+$(( now - rw_na1 ))s $rw_secret is '${id:-gone}', expected $rw_id2"
-  line=$(swept "$rw_secret")
+  line=$(swept "$rw_na1"; swept "$rw_na2")
   [[ -z "$line" ]] && pass "f: rewrite: no sweep deletion logged for $rw_secret" || fail "f: rewrite: the sweep deleted $rw_secret: $line"
   [[ "$t" =~ ^[0-9]+$ ]] && (( t >= rw_na1 + GRACE && t < rw_na2 + GRACE )) \
     && pass "f: rewrite: the sweep pass at $(utc "$t") ran with $rw's first cert past the grace (+$(( t - rw_na1 ))s) and kept the rewritten Secret" \
