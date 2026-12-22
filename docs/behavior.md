@@ -1237,7 +1237,7 @@ every issuance and by the `/delegate` exchange before anything is minted):
 | Rule | Applies to | Refused |
 |---|---|---|
 | `groups.reserved`: an exact name, or a prefix ending in `:` | every sign-in method and `/delegate` | `403 GroupNameNotAllowed` |
-| `kubeadm:` groups and the exact name `authn`, built in | identity sources (ldap, oauth, oidc); a basic User, a ServiceAccount mapping or an OAuth client may still carry one unless `groups.reserved` lists it. `authn` is the group of authn's own identity, which the chart binds to authn's rights: an LDAP group of that name would give its members them | `403 GroupNameNotAllowed` |
+| `kubeadm:` groups and the exact name `authn`, built in | identity sources (ldap, oauth, oidc); a basic User, a ServiceAccount mapping or an OAuth client may still carry one unless `groups.reserved` lists it. `authn` is the group of authn's own identity, which the chart lets read RESTActions: no identity source may assert it | `403 GroupNameNotAllowed` |
 | `groups.requireFullPath`: a group must start with `/` | identity sources, after a RESTAction has added its groups | `403 GroupNameNotAllowed` |
 
 Which method can carry what, when nothing is listed and the switch is off (default); `/delegate`

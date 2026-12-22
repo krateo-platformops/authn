@@ -17,10 +17,10 @@ import (
 // serviceaccount) may, unless GroupNames.Reserved lists it.
 const kubeadmGroupPrefix = "kubeadm:"
 
-// SelfGroup is the group of authn's own identity (its renewed certificate, the
-// ClusterRoleBinding the chart creates for it). Whoever holds it has authn's
-// rights on the cluster, so an identity source may never assert it: an LDAP
-// group of that name would give its members those rights. The chart binds the
+// SelfGroup is the group of authn's own identity (its renewed certificate), which
+// the chart lets read RESTActions (the ClusterRoleBinding to the ClusterRole
+// "<fullname>-group-<namespace>"). No identity source may assert it: an LDAP
+// group of that name would give its members that read access. The chart binds the
 // same name (TestChartBindsAuthnsOwnGroup pins it).
 const SelfGroup = "authn"
 

@@ -84,7 +84,7 @@ func TestChartGroupsRefuseTheEnvKeys(t *testing.T) {
 	}
 }
 
-// The group the chart binds to authn's own rights is the one an identity source
+// The group the chart binds for authn's own identity (read access to RESTActions) is the one an identity source
 // may never assert (kubeconfig.SelfGroup).
 func TestChartBindsAuthnsOwnGroup(t *testing.T) {
 	out, err := renderChart(t)
