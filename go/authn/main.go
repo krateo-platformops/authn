@@ -202,6 +202,12 @@ func main() {
 	if *otelTracingOn {
 		os.Setenv(telemetry.EnvTracingEnabled, "true")
 	}
+	// A failed export is a line of authn's own log (signal, endpoint's host and
+	// port, error class), not the SDK's plain text; installed only with a
+	// signal on, so the off path registers nothing globally.
+	if telemetry.TracingEnabled() || telemetry.MetricsEnabled() || telemetry.LogsEnabled() {
+		telemetry.Install(telemetry.NewReporter(log))
+	}
 	otelShutdown, err := telemetry.Setup(context.Background(), serviceName, Version)
 	if err != nil {
 		log.Fatal().Err(err).Msg("initializing OpenTelemetry")
@@ -217,6 +223,9 @@ func main() {
 			Bool("tracing", telemetry.TracingEnabled()).
 			Bool("metrics", telemetry.MetricsEnabled()).
 			Bool("auditLogs", telemetry.LogsEnabled()).
+			Str("tracesEndpoint", enabledEndpoint(telemetry.TracingEnabled(), telemetry.SignalTraces)).
+			Str("metricsEndpoint", enabledEndpoint(telemetry.MetricsEnabled(), telemetry.SignalMetrics)).
+			Str("auditEndpoint", enabledEndpoint(telemetry.LogsEnabled(), telemetry.SignalAudit)).
 			Msg("OpenTelemetry enabled")
 	}
 
@@ -591,6 +600,8 @@ func main() {
 	if err := auditShutdown(flushCtx); err != nil {
 		log.Err(err).Msg("flushing audit records")
 	}
+	// What the one-a-minute limit held back is not lost with the process.
+	telemetry.Current().Flush()
 	if shutdownErr != nil {
 		os.Exit(1)
 	}
@@ -729,4 +740,13 @@ func warnIfNoSecondFactorProof(ctx context.Context, cfg *rest.Config, log zerolo
 		return
 	}
 	log.Warn().Msg("secondFactor.requiredGroups is set and no OIDCConfig can prove a second factor (spec.secondFactor): every person in a listed group is refused until one can")
+}
+
+// enabledEndpoint is the host and port a signal's exporter sends to, "" when
+// the signal is off: the start-up line names it, so a wrong one is seen at once.
+func enabledEndpoint(on bool, signal telemetry.Signal) string {
+	if !on {
+		return ""
+	}
+	return telemetry.EndpointHostPort(signal)
 }

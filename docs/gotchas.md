@@ -311,7 +311,7 @@ agent's hostPort on the node authn's pod runs on, not a cluster Service. On a no
 agent pod is missing or not ready, the exports fail: audit records are retried, then
 dropped, and logins still succeed (export never blocks one). `authn.audit.export.failed`
 counts the dropped records, but it is exported to the same endpoint, so on that node the
-count is lost too. Check that the agent DaemonSet is ready on every node that runs authn
+count is lost too (authn's own log line, below, is not). Check that the agent DaemonSet is ready on every node that runs authn
 (on a test installation and a demo installation, `otel-collector-daemonset` is ready on all nodes as of 2026-11-11).
 
 ## A refusal's record can't tell you who typed the name
@@ -356,3 +356,24 @@ that has never signed in. `POST /usernames/check` answers `name_claimed` + `clai
 and its `signedIn` is what says whether they have (`false` for a reservation, `true` once there is a
 session, a stripped one included). A caller that took `claimedBy: you` for "has signed in" now has a
 field for it.
+
+## How to tell from authn's log whether telemetry leaves it
+A failed OTLP export (audit records, metrics or traces) is a line of authn's own JSON log, not the
+SDK's plain text, and so is the recovery. They carry the `signal` (`audit`, `traces`, `metrics`),
+the `endpoint`'s host and port (never a path, a query or credentials), and the `errorClass`: one of
+`dns`, `connect`, `network`, `timeout`, `tls`, `http_4xx`, `http_5xx`, `canceled`, `other`. Never an
+error's text, a record or an identity.
+
+| Line | Level | Fields |
+|---|---|---|
+| `OTLP export failed` | error | `signal`, `endpoint`, `errorClass`, `failures` (since the last line), and for `audit` `recordsLost` over the whole outage. The first failure is a line at once; repeats are at most one a minute per signal |
+| `OTLP export works again` | info | `signal`, `endpoint`, `downFor`, `failuresSinceLastLine`, and for `audit` `recordsLost` |
+| `audit records dropped: the export queue was full` | warn | `recordsDropped`: records the queue pushed out before an export took them (at most one line a minute, with the sum) |
+
+The start-up line `OpenTelemetry enabled` names `auditEndpoint`, `tracesEndpoint` and
+`metricsEndpoint` (empty for a signal that is off), so a wrong endpoint is seen at once. Records that
+can't be delivered are retried for about a minute and then lost, so a wrong endpoint loses every sign-in's
+record until it is corrected: no `OTLP export failed` line with `signal: audit` and a growing
+`recordsLost` is how you know they do leave. Counters are not exported with a count of their own:
+the SDK's own meters for its exporters are experimental and off, and `authn.audit.export.failed`
+already counts audit records.

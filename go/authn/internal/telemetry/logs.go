@@ -90,5 +90,5 @@ func (e failureCountingExporter) Export(ctx context.Context, records []sdklog.Re
 	if err != nil {
 		e.failed.Add(ctx, int64(len(records)))
 	}
-	return err
+	return reportLogs(err, records)
 }

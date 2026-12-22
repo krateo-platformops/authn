@@ -1280,7 +1280,9 @@ its short form), which authn records only when a trusted edge proxy established 
   authn's own Namespace only). Its body is a closed set of texts, never an
   error's. A request that wrote a record marks its Server span
   `krateo.audit.recorded=true`. A failed export never blocks a login: the SDK retries and
-  then drops, and `authn.audit.export.failed` counts the dropped records.
+  then drops, and `authn.audit.export.failed` counts the dropped records. A failed export of
+  audit records, metrics or traces is also a line of authn's own JSON log
+  ([gotchas](./gotchas.md#how-to-tell-from-authns-log-whether-telemetry-leaves-it)).
 
 ### Checking a username for a new identity
 

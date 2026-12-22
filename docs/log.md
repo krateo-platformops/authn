@@ -14,6 +14,16 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — a failed OTLP export is a line of authn's log
+
+A failed export of audit records, metrics or traces used to be the OpenTelemetry SDK's plain text on
+stderr, and records dropped from a full queue left nothing. Now each is a JSON line of authn's own logger:
+`OTLP export failed` (the signal, the endpoint's host and port, the error's class, the failures it stands
+for, and for audit records the number lost), one line when it works again with how long it was down, and
+`audit records dropped: the export queue was full` with the number. A signal that keeps failing is
+at most one line a minute. No record's content, no error text and no credentials are in any line, and
+a failing export never blocks or fails a sign-in. The start-up line names each enabled signal's endpoint.
+
 ## 2026-12-22 (unreleased) — `OIDCConfig.spec.onlyAllowedGroups` issues only the admitted groups
 
 A new optional boolean (default `false`). `true` gives the identity only those of the person's final
