@@ -134,6 +134,20 @@ A basic `User`, a ServiceAccount mapping or an OAuth client may still carry a `k
 `groups.reserved` lists `kubeadm:`. The new chart keys (`groups.reserved`, `groups.requireFullPath`) default to
 no list and off, and the ConfigMap gains two keys, so upgrading rolls the pod once.
 
+### Rules the chart's schema states, and the CRD generated from it
+
+Where authn is installed as a composition, its `values.schema.json` becomes a CRD, and a CRD generated from
+a schema can't carry `if`/`then` (nor an `anyOf` over nested properties, for which the converter gives up
+checking the whole block). The schema therefore states its two conditional rules twice: as `if`/`then`, which
+helm reads, and as `x-kubernetes-validations`, which helm ignores and the CRD keeps:
+
+- `edge.clientAddress.enabled: true` needs `edge.networkPolicy.from` with at least one peer, or
+  `edge.networkPolicy.managedExternally: true`;
+- `serviceAccount.create: false` needs a non-empty `serviceAccount.name`.
+
+So the API refuses such an object at once, with a message that says what to set. A new conditional rule needs
+both forms; `hack/chart-crd` tries them on a real apiserver.
+
 ## Turning on the second factor (authn#255)
 
 `secondFactor.requiredGroups` (default empty, rendered as `AUTHN_SECOND_FACTOR_REQUIRED_GROUPS` only when set, so the default rolls nothing) lists the

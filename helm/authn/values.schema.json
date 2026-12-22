@@ -103,7 +103,13 @@
           }
         }
       },
-      "description": "The ServiceAccount authn runs as, which its RBAC is bound to. With create false, name is required (authn#164): the chart never binds authn's RBAC to the namespace's default ServiceAccount."
+      "description": "The ServiceAccount authn runs as, which its RBAC is bound to. With create false, name is required (authn#164): the chart never binds authn's RBAC to the namespace's default ServiceAccount.",
+      "x-kubernetes-validations": [
+        {
+          "rule": "!has(self.create) || self.create || (has(self.name) && size(self.name) > 0)",
+          "message": "serviceAccount.create false needs serviceAccount.name"
+        }
+      ]
     },
     "podAnnotations": {
       "type": "object",
@@ -325,7 +331,13 @@
             }
           }
         }
-      }
+      },
+      "x-kubernetes-validations": [
+        {
+          "rule": "!(has(self.clientAddress) && has(self.clientAddress.enabled) && self.clientAddress.enabled) || (has(self.networkPolicy) && ((has(self.networkPolicy.managedExternally) && self.networkPolicy.managedExternally) || (has(self.networkPolicy.from) && size(self.networkPolicy.from) > 0)))",
+          "message": "edge.clientAddress.enabled needs at least one peer in edge.networkPolicy.from, or edge.networkPolicy.managedExternally: true"
+        }
+      ]
     },
     "exactUsernames": {
       "type": "object",

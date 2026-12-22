@@ -139,7 +139,7 @@ func setupTracing(ctx context.Context, res *resource.Resource) (func(context.Con
 	}
 
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
+		sdktrace.WithBatcher(reportingSpanExporter{exporter}),
 		sdktrace.WithResource(res),
 	)
 	otel.SetTracerProvider(tp)
@@ -155,7 +155,7 @@ func setupMetrics(ctx context.Context, res *resource.Resource) (func(context.Con
 
 	mp := sdkmetric.NewMeterProvider(
 		sdkmetric.WithResource(res),
-		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exporter,
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(reportingMetricExporter{exporter},
 			sdkmetric.WithInterval(30*time.Second),
 		)),
 	)

@@ -1280,7 +1280,9 @@ its short form), which authn records only when a trusted edge proxy established 
   authn's own Namespace only). Its body is a closed set of texts, never an
   error's. A request that wrote a record marks its Server span
   `krateo.audit.recorded=true`. A failed export never blocks a login: the SDK retries and
-  then drops, and `authn.audit.export.failed` counts the dropped records.
+  then drops, and `authn.audit.export.failed` counts the dropped records. A failed export of
+  audit records, metrics or traces is also a line of authn's own JSON log
+  ([gotchas](./gotchas.md#how-to-tell-from-authns-log-whether-telemetry-leaves-it)).
 
 ### Checking a username for a new identity
 
@@ -1509,6 +1511,10 @@ applies the rules of the strategy that signed the person in:
   pointless (already refused or exempt) but harmless.
 - **Full paths without a path.** LDAP groups carry none: set `spec.groupPrefix` (`/ldap/`) on the
   LDAPConfig before turning `requireFullPath` on, or its sign-ins are all refused.
+- **One line at start says the settings arrived.** authn writes `group name rules` with the number of
+  `groups.reserved` entries (`reservedGroups`), whether `requireFullPath` is on, and the number of
+  `secondFactor.requiredGroups` entries (`secondFactorRequiredGroups`): numbers and a switch, never a
+  name. All zero and off is the default; if you set a list and read 0, the setting did not reach the pod.
 
 ### The human marker
 `krateo:principal:human` (`userinfo.HumanGroup`) tells admission policies that a credential
