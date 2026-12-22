@@ -218,3 +218,23 @@ func TestChartEdgeRefusals(t *testing.T) {
 		})
 	}
 }
+
+// The container port's name is a contract: other charts select authn's pods
+// directly by the port named "edge", and the Service targets that name so a pod
+// from before the upgrade is no endpoint. The number may change, the name may
+// not.
+func TestChartEdgePortNameIsAContract(t *testing.T) {
+	for _, sets := range [][]string{nil, {"edge.port=9100"}} {
+		out, err := renderChart(t, sets...)
+		require.NoError(t, err, out)
+		port := "8092"
+		if len(sets) > 0 {
+			port = "9100"
+		}
+		assert.Contains(t, out, "- name: edge\n              containerPort: "+port+"\n              protocol: TCP",
+			"the container port is named edge")
+		svc := topLevelDoc(out, "Service", "authn-edge")
+		assert.Contains(t, svc, "- port: "+port+"\n      targetPort: edge\n", "the Service targets the name, not a number")
+		assert.Contains(t, svc, "name: edge")
+	}
+}

@@ -108,7 +108,9 @@ internal:
 # their own for the one proxy in front of authn that you trust to say who the
 # client is. It is always served, on its own ClusterIP Service,
 # <release>-edge (port name edge; the container port is named too, so pods from
-# before an upgrade are not picked as endpoints during a rollout). It serves
+# before an upgrade are not picked as endpoints during a rollout). The container
+# port NAME "edge" is a contract: other charts select authn's pods directly and
+# use that name, so it is never renamed (the number, edge.port, may change). It serves
 # exactly what the public port serves, with the same CORS.
 #
 # What it is for: authn's audit records say where a request came from in
@@ -127,7 +129,11 @@ internal:
 #      has none; a proxy that appends or passes the client's own value on makes
 #      the record say what the client wrote;
 #   3. turn edge.clientAddress.enabled on and set edge.networkPolicy.from.
-# Steps 2 and 3 may be done in either order.
+# Steps 2 and 3 may be done in either order. NetworkPolicies only ever add
+# permissions: after step 3, check from an ordinary pod in authn's namespace that
+# the edge port is refused (docs/configuration.md gives the command), because any
+# other policy there that already allows all ports to authn's pods makes this
+# chart's rule restrict nothing.
 #
 # The address is only recorded: nothing in authn decides anything by it, and it
 # is never put in a log line or a span (it is personal data). X-Forwarded-For
@@ -180,8 +186,12 @@ edge:
     # cluster. Because a policy that selects pods isolates every port it does
     # not list, that rule must also list the public port and, unless another
     # policy covers it, the internal one, as templates/networkpolicy-edge.yaml
-    # does here. Nothing checks it: test that a pod that is not the proxy cannot
-    # reach the edge port.
+    # does here. In a virtual cluster the policy may not be synced to the host at
+    # all, so the rule has to be made in the host cluster, on the pods where they
+    # really run. Whoever administers a virtual cluster can replace its authn, and
+    # so can write any address into that cluster's own audit records; the host
+    # cluster's records are not affected. Nothing checks the rule: test that a pod
+    # that is not the proxy cannot reach the edge port.
     managedExternally: false
 
 # Exact session-Secret names (authn#140). Off (the default), authn names a

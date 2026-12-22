@@ -25,6 +25,8 @@ fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 CHART_SRC=$(cd "$HERE/../../../../helm/authn" && pwd)
 IMAGE=${EDGE_PROOF_IMAGE:-registry.k8s.io/e2e-test-images/agnhost:2.68.0}
+CURL_IMAGE=${EDGE_PROOF_CURL_IMAGE:-docker.io/curlimages/curl:8.24.0}
+FORGED=203.0.113.9
 CLUSTER=edge-proof
 T=$(mktemp -d "${TMPDIR:-/tmp}/edge-proof.XXXXXX")
 KC=$T/kubeconfig
@@ -71,6 +73,11 @@ client() {
     --command -- /agnhost pause >/dev/null || bad "creating client $name"
 }
 
+forger() {
+  k -n "$1" run "$2" --image "$CURL_IMAGE" --labels "$3" --restart=Never \
+    --command -- sleep 3600 >/dev/null || bad "creating forger $2"
+}
+
 standin() {
   # authn's pod, as far as the policies can tell: its selector labels and its
   # three named container ports, each answering on its own port.
@@ -91,7 +98,14 @@ YAML
 }
 
 # reach <ns> <pod> <host:port> -> 0 connected, 1 not
-reach() { k -n "$1" exec "$2" -- /agnhost connect --timeout=3s "$3" >/dev/null 2>&1; }
+# The forger pods (curl) send the header an attacker would write, over HTTP; the
+# others only open the connection.
+reach() {
+  case $2 in
+    forger*) k -n "$1" exec "$2" -- curl -sS -m 3 -o /dev/null -H "X-Krateo-Client-Address: $FORGED" "http://$3/hostname" >/dev/null 2>&1 ;;
+    *) k -n "$1" exec "$2" -- /agnhost connect --timeout=3s "$3" >/dev/null 2>&1 ;;
+  esac
+}
 
 # expect_open <ns> <pod> <host:port> <what>: connects within 60s.
 expect_open() {
@@ -132,7 +146,10 @@ client "$PROXY_NS" proxy gateway.networking.k8s.io/gateway-name=gw
 # the same label in another namespace, and in authn's own: a pod label is not proof
 client "$OTHER_NS" label-elsewhere gateway.networking.k8s.io/gateway-name=gw
 client "$AUTHN_NS" label-same-ns gateway.networking.k8s.io/gateway-name=gw
-# not the proxy
+# not the proxy: an ordinary pod in authn's namespace, and one in another namespace,
+# both writing a forged address
+forger "$AUTHN_NS" forger app=forger
+forger "$OTHER_NS" forger-other app=forger
 client "$AUTHN_NS" plain app=plain
 # the internal port's default peer
 client "$AUTHN_NS" idl app.kubernetes.io/name=identity-lifecycle,app.kubernetes.io/instance=identity-lifecycle
@@ -146,6 +163,8 @@ EDGE_SVC=authn-edge.$AUTHN_NS.svc:8092
 
 step "control: with no policy every client reaches every port"
 for p in 8082 8090 8092; do expect_open "$AUTHN_NS" plain "$IP:$p" "plain -> $p, no policy"; done
+expect_open "$AUTHN_NS" forger "$IP:8092" "forger (same namespace) -> 8092, no policy"
+expect_open "$OTHER_NS" forger-other "$IP:8092" "forger-other (another namespace) -> 8092, no policy"
 expect_open "$PROXY_NS" proxy "$EDGE_SVC" "the proxy -> the edge Service (a named targetPort resolves)"
 
 step "default values: the edge port is open like the public one, the internal one is restricted"
@@ -153,12 +172,20 @@ render networkpolicy-internal.yaml | k -n "$AUTHN_NS" apply -f - >/dev/null || b
 expect_blocked "$AUTHN_NS" plain "$IP:8090" "plain -> 8090 is blocked (the policy is enforced)"
 expect_open "$AUTHN_NS" plain "$IP:8082" "plain -> 8082 (public) still connects"
 expect_open "$AUTHN_NS" plain "$IP:8092" "plain -> 8092 (edge) connects: the switch is off, so it is open like the public port"
+expect_open "$AUTHN_NS" forger "$IP:8092" "forger (same namespace) -> 8092 connects before the switch (control)"
+expect_open "$OTHER_NS" forger-other "$IP:8092" "forger-other (another namespace) -> 8092 connects before the switch (control)"
+expect_open "$AUTHN_NS" forger "$IP:8082" "forger -> 8082 (public) connects"
+expect_open "$OTHER_NS" forger-other "$IP:8082" "forger-other -> 8082 (public) connects"
 expect_open "$AUTHN_NS" idl "$IP:8090" "the internal peer -> 8090"
 
 step "switch on: edge.clientAddress.enabled with the proxy as the only peer"
 render networkpolicy-internal.yaml --set edge.clientAddress.enabled=true "${PROXY_PEERS[@]}" | k -n "$AUTHN_NS" apply -f - >/dev/null || bad "applying the internal policy"
 render networkpolicy-edge.yaml --set edge.clientAddress.enabled=true "${PROXY_PEERS[@]}" | k -n "$AUTHN_NS" apply -f - >/dev/null || bad "applying the edge policy"
 expect_blocked "$AUTHN_NS" plain "$IP:8092" "plain -> 8092 is now blocked (it connected before the switch)"
+expect_blocked "$AUTHN_NS" forger "$IP:8092" "forger (same namespace, forged header) -> 8092 is now blocked"
+expect_blocked "$OTHER_NS" forger-other "$IP:8092" "forger-other (another namespace, forged header) -> 8092 is now blocked"
+expect_open "$AUTHN_NS" forger "$IP:8082" "forger -> 8082 (public) still connects"
+expect_open "$OTHER_NS" forger-other "$IP:8082" "forger-other -> 8082 (public) still connects"
 expect_open "$AUTHN_NS" plain "$IP:8082" "plain -> 8082 (public) still connects"
 expect_open "$PROXY_NS" proxy "$IP:8092" "the proxy -> 8092 connects"
 expect_open "$PROXY_NS" proxy "$EDGE_SVC" "the proxy -> the edge Service connects"
@@ -170,6 +197,27 @@ expect_blocked "$AUTHN_NS" plain "$IP:8090" "plain -> 8090 is still blocked"
 expect_blocked "$PROXY_NS" proxy "$IP:8090" "the proxy -> 8090 is blocked: it is no internal peer"
 expect_open "$AUTHN_NS" idl "$IP:8090" "the internal peer -> 8090 still connects"
 expect_open "$PROXY_NS" proxy "$IP:8082" "the proxy -> 8082 (public) connects"
+
+step "the trap: another policy that allows every port to authn's pods makes the edge policy restrict nothing"
+cat <<YAML | k -n "$AUTHN_NS" apply -f - >/dev/null || bad "applying the allow-all policy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all-ports
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: authn
+      app.kubernetes.io/instance: authn
+  policyTypes: [Ingress]
+  ingress:
+    - {}
+YAML
+expect_open "$AUTHN_NS" forger "$IP:8092" "with an allow-all policy present, the ordinary pod DOES reach 8092 (the operator check would fail)"
+expect_open "$OTHER_NS" forger-other "$IP:8092" "with an allow-all policy present, the pod in another namespace reaches 8092 too"
+k -n "$AUTHN_NS" delete networkpolicy allow-all-ports >/dev/null || bad "deleting the allow-all policy"
+expect_blocked "$AUTHN_NS" forger "$IP:8092" "after removing it, the ordinary pod no longer reaches 8092 (the operator check passes)"
+expect_blocked "$OTHER_NS" forger-other "$IP:8092" "after removing it, the pod in another namespace no longer reaches 8092"
 
 step "internal policy off, switch on: the edge policy alone leaves the public and internal ports as they were"
 k -n "$AUTHN_NS" delete networkpolicy authn-internal >/dev/null || bad "deleting the internal policy"

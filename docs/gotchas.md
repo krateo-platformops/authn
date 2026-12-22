@@ -284,7 +284,7 @@ count is lost too. Check that the agent DaemonSet is ready on every node that ru
 leaves it out: a request through the public port, a proxy that had no address, a malformed or repeated value. So an
 absent field means "not established" and is not an error. `krateo.request.source_ips` is not a substitute: its first
 entries are whatever the client and every hop wrote in `X-Forwarded-For`. And the edge port is only as trustworthy as
-its NetworkPolicy: with it unenforced, or `from` naming pods anyone can create, any pod can forge the address.
+its NetworkPolicy: with it unenforced, or `from` naming pods anyone can create, any pod can forge the address. NetworkPolicies only add permissions: another policy that allows all ports to authn's pods defeats the edge rule (check from an ordinary pod, see [configuration](./configuration.md#turning-on-the-client-address-authn252)).
 
 ## Deleting a clientconfig Secret can delete a tenant
 A policy may generate objects from `<username>-clientconfig` (one installation's Kyverno
