@@ -41,7 +41,8 @@ jobs:
   # LOCAL_PEERCRED (the darwin peer-uid check) only runs on a real macOS host.
   kubectl-krateo-pam-macos:
     name: kubectl-krateo-pam / test (macos)
-    runs-on: macos-latest
+    # Intel: jobs for the arm64 runners (macos-latest) were cancelled for lack of capacity. The code under test is the same on both.
+    runs-on: macos-26-intel
     permissions:
       contents: read
     steps:
