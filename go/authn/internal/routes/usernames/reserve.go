@@ -128,19 +128,19 @@ func (r *reservation) Handler() http.HandlerFunc {
 			return
 		}
 		principal := serviceaccount.Principal(caller)
-		record := func(username, outcome string, res kubeconfig.Reservation, why auditlog.ReservationDenial) {
-			r.opts.Audit.UsernameReservation(req, r.action, caller, principal, username, outcome, res, why)
+		record := func(username string, who kubeconfig.Claimant, outcome string, res kubeconfig.Reservation, why auditlog.ReservationDenial) {
+			r.opts.Audit.UsernameReservation(req, r.action, caller, principal, username, outcome, res, why, claimOf(who))
 		}
 		if !allowedToReserve(caller) {
-			username, _, _ := readReservation(req)
-			record(username, audit.OutcomeDenied, kubeconfig.Reservation{}, auditlog.ReservationNotAllowed)
+			username, who, _ := readReservation(req)
+			record(username, who, audit.OutcomeDenied, kubeconfig.Reservation{}, auditlog.ReservationNotAllowed)
 			failRequest(wri, req, status.Refused(CauseUsernameReserveNotAllowed,
 				errors.New("the caller's ServiceAccount mapping doesn't set spec.usernameReserve.allowed")), what+" refused")
 			return
 		}
 		username, who, err := readReservation(req)
 		if err != nil {
-			record("", audit.OutcomeDenied, kubeconfig.Reservation{}, auditlog.ReservationInvalidRequest)
+			record("", kubeconfig.Claimant{}, audit.OutcomeDenied, kubeconfig.Reservation{}, auditlog.ReservationInvalidRequest)
 			failRequest(wri, req, err, what+" request refused")
 			return
 		}
@@ -148,14 +148,14 @@ func (r *reservation) Handler() http.HandlerFunc {
 		lookup, store := r.opts.Lookup, r.opts.Store
 		if lookup == nil {
 			if lookup, err = kubeconfig.NewNameLookup(r.rc); err != nil {
-				record(username, audit.OutcomeFailure, kubeconfig.Reservation{}, "")
+				record(username, who, audit.OutcomeFailure, kubeconfig.Reservation{}, "")
 				failRequest(wri, req, reserveFailed(kerr.Wrap("building the name lookup", err)), what+" failed")
 				return
 			}
 		}
 		if store == nil {
 			if store, err = kubeconfig.NewReservationStore(r.rc); err != nil {
-				record(username, audit.OutcomeFailure, kubeconfig.Reservation{}, "")
+				record(username, who, audit.OutcomeFailure, kubeconfig.Reservation{}, "")
 				failRequest(wri, req, reserveFailed(kerr.Wrap("building the reservation store", err)), what+" failed")
 				return
 			}
@@ -173,7 +173,7 @@ func (r *reservation) Handler() http.HandlerFunc {
 		}
 		if err != nil {
 			if cause, code, refused := refusalCause(err); refused {
-				record(username, audit.OutcomeDenied, res, auditlog.ReservationDenialOf(err))
+				record(username, who, audit.OutcomeDenied, res, auditlog.ReservationDenialOf(err))
 				// No identity in the log line: the audit record carries it.
 				failRequest(wri, req, status.CauseError{Code: code, Cause: cause, Err: errors.New("the username can't be " + r.verb() + ": " + string(cause))}, what+" refused")
 				return
@@ -181,11 +181,11 @@ func (r *reservation) Handler() http.HandlerFunc {
 			if res.StatusCode == 0 {
 				res.StatusCode = answeredCode(err)
 			}
-			record(username, audit.OutcomeFailure, res, "")
+			record(username, who, audit.OutcomeFailure, res, "")
 			failRequest(wri, req, reserveFailed(kerr.Wrap("the "+what, err)), what+" failed")
 			return
 		}
-		record(username, audit.OutcomeSuccess, res, "")
+		record(username, who, audit.OutcomeSuccess, res, "")
 		log.Info().Bool("changed", res.Changed).Msg(what + " done")
 		wri.Header().Set("Content-Type", "application/json")
 		wri.Header().Set("Cache-Control", "no-store")
@@ -247,4 +247,13 @@ func readReservation(req *http.Request) (string, kubeconfig.Claimant, error) {
 		return *r.Username, kubeconfig.Claimant{}, status.BadRequest(CauseInvalidRequestBody, err)
 	}
 	return *r.Username, who, nil
+}
+
+// claimOf is the claimant's claim in authn's form, "" when the request named
+// none that could be read.
+func claimOf(who kubeconfig.Claimant) string {
+	if who.Strategy == "" {
+		return ""
+	}
+	return storage.EncodeClaim(who.Strategy, who.Issuer, who.Subject)
 }

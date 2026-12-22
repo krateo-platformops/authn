@@ -11,8 +11,7 @@ import (
 )
 
 // Each refusal of a reserve or a release has the schema's denial reason that
-// fits it; a release the name refuses (a session, another's claim, a lost
-// race) is name_claimed until the library has a reason of its own.
+// fits it; a release of a name an account has signed in under is name_in_use.
 func TestReservationDenialOf(t *testing.T) {
 	refused := func(why config.Refusal, err error) error { return config.Refused(why, err) }
 	for _, tc := range []struct {
@@ -28,7 +27,7 @@ func TestReservationDenialOf(t *testing.T) {
 		{"held legacy", refused(config.RefusalHeldLegacy, errors.New("x")), audit.DenialReasonNameHeldLegacy},
 		{"provisioned", refused(config.RefusalProvisioned, errors.New("x")), audit.DenialReasonNameProvisioned},
 		{"bound", refused(config.RefusalBound, errors.New("x")), audit.DenialReasonNameBound},
-		{"in use", fmt.Errorf("wrapped: %w", refused(config.RefusalClaimed, config.ErrInUse)), audit.DenialReasonNameClaimed},
+		{"in use", fmt.Errorf("wrapped: %w", refused(config.RefusalClaimed, config.ErrInUse)), audit.DenialReasonNameInUse},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, ReservationDenialOf(tc.err))

@@ -1022,8 +1022,8 @@ or a log line.
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
 | `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent |
 | `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
-| `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with none) |
-| `/usernames/release` | `authn.username.release` | the same Secret | `delete` (same) |
+| `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create`, method `POST` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with `krateo.audit.no_change` and none of them) |
+| `/usernames/release` | `authn.username.release` | the same Secret | `delete`, method `DELETE` (same) |
 | step-up sweep (background) | `authn.stepup.expired` | the expired step-up Secret | `delete` |
 | sweep (background) | `authn.delegate.expired` | the expired delegated Secret | `delete` |
 | credential strip (background, `expiredCredentials.strip`) | `authn.credential.stripped` | a person's `<username>-clientconfig` Secret whose expired credential it removed | `update` (a refusal, a conflict or a failure is a `failure` with the apiserver's status) |
@@ -1222,13 +1222,18 @@ its short form), which authn records only when a trusted edge proxy established 
   as on `/usernames/check`; the target is the name's Secret, named as there (only when its name derives
   from the username unchanged). `success` when the request completed, a no-op included (no status code,
   no uid); `denied` with the schema's reason: the name guard's (`name_reserved`, `name_not_issued`,
-  `name_claimed`, `name_held_legacy`, `name_provisioned`, `name_bound`), `name_claimed` for a release
-  the name refuses (another's claim, a session, a lost race), `username_check_not_allowed` for a mapping
+  `name_claimed`, `name_held_legacy`, `name_provisioned`, `name_bound`), `name_in_use` for a release
+  of a name an account has signed in under, `username_reserve_not_allowed` for a mapping
   without `spec.usernameReserve.allowed` and `invalid_request` for a body authn can't read; `failure`
-  when the apiserver failed, with its status when it answered. **The library (v0.24.0) lacks**
-  `username_reserve_not_allowed` and a reason for "a reservation that can't be released", and has no key
-  for the identity a name was reserved for (the claimant is in the Secret only); the records use the nearest
-  existing reasons until it has them. `krateo.action` is not a closed set, so the two actions need nothing.
+  when the apiserver failed, with its status when it answered. The actions are the audit library's own
+  (v0.27.0). `krateo.audit.reserved_for.claim` is the account the request names, in authn's claim form: on
+  a reserve, the account the name was reserved for; on a release, the account the release was **asked
+  for**, never the one that holds the name, so a record of a name that belongs to somebody else or to
+  nobody does not say who holds it. It is on every `success` and every `name_*` refusal, and on the
+  others only when the body was read. `krateo.audit.no_change: true` says a `success` wrote nothing (the
+  same account reserves again; nothing to release, another's name included): then there is no status code and
+  no uid, and the verb and the method are still those of the Secret's write (`create`/`POST`,
+  `delete`/`DELETE`).
 - **Background.** The sweep's deletes and the writes of authn's own certificate (its first
   issue and every renewal) are `controller` rows from a second scope
   (`github.com/krateo-platformops/authn/audit/controller`), with authn's own

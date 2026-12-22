@@ -13,12 +13,11 @@ import (
 
 // The /usernames/reserve and /usernames/release actions: a username reserved
 // for an identity before its first sign-in, and the reservation released while
-// nobody has signed in under it. The audit library (v0.24.0) doesn't constrain
-// krateo.action to a closed set, so both are authn's literals; it has no
-// denial reason of their own either (see ReservationDenialOf).
+// nobody has signed in under it. They are the audit library's own constants
+// (v0.27.0).
 const (
-	ActionUsernameReserve = "authn.username.reserve"
-	ActionUsernameRelease = "authn.username.release"
+	ActionUsernameReserve = audit.ActionAuthnUsernameReserve
+	ActionUsernameRelease = audit.ActionAuthnUsernameRelease
 )
 
 // The record bodies.
@@ -39,10 +38,8 @@ const (
 	// NoReservationDenial: the outcome isn't denied.
 	NoReservationDenial ReservationDenial = ""
 	// ReservationNotAllowed: the caller's mapping doesn't set
-	// spec.usernameReserve.allowed. The library (v0.24.0) has no reason for it
-	// of its own: username_check_not_allowed, the sibling opt-in's, is the
-	// nearest. Move to a username_reserve_not_allowed when it has one.
-	ReservationNotAllowed ReservationDenial = audit.DenialReasonUsernameCheckNotAllowed
+	// spec.usernameReserve.allowed.
+	ReservationNotAllowed ReservationDenial = audit.DenialReasonUsernameReserveNotAllowed
 	// ReservationInvalidRequest: the body names no username or claimant, or
 	// isn't a JSON object within the bound.
 	ReservationInvalidRequest ReservationDenial = audit.DenialReasonInvalidRequest
@@ -50,17 +47,18 @@ const (
 
 // ReservationDenialOf is the denial reason of a refused reserve or release:
 // the name guard's refusals' (denialReasons), and, for a release that finds
-// the name held by a session or by another identity (config.ErrInUse), name_claimed: the library has no
-// reason for "a reservation that can't be released" yet.
+// the name held by a session the account signed in under (config.ErrInUse),
+// name_in_use: a reservation that can no longer be released.
 func ReservationDenialOf(err error) ReservationDenial {
 	if err == nil {
 		return NoReservationDenial
 	}
+	// ErrInUse travels inside a RefusalClaimed refusal: it is read first.
+	if errors.Is(err, config.ErrInUse) {
+		return ReservationDenial(audit.DenialReasonNameInUse)
+	}
 	if why, ok := denialReasons[config.RefusalOf(err)]; ok {
 		return ReservationDenial(why)
-	}
-	if errors.Is(err, config.ErrInUse) {
-		return ReservationDenial(audit.DenialReasonNameClaimed)
 	}
 	return NoReservationDenial
 }
@@ -74,13 +72,20 @@ func ReservationDenialOf(err error) ReservationDenial {
 //
 // The actor is the caller's mapping, as on /usernames/check. The target is the
 // name's session Secret, with the uid and resourceVersion written or deleted
-// when the request changed one. The record names no identity beyond that: the
-// username shows in the Secret's name, and the claimant only in the Secret.
+// when the request changed one. A success that wrote nothing says so
+// (krateo.audit.no_change) and carries neither a status code nor a uid.
+//
+// claim is the account the request names, in authn's claim form
+// (storage.EncodeClaim): krateo.audit.reserved_for.claim. It is the REQUESTED
+// account's, never the account that holds the name: a name that belongs to
+// somebody else, or to nobody, is answered without saying who. "" when the
+// request couldn't be read, and the key is then left out. The record names no
+// other identity: the username shows in the Secret's name.
 // res carries the Secret the request was about; a record with no Secret named
 // by the username (a refusal before any lookup, a name that doesn't derive its
 // Secret's) names the resource without a name, as /usernames/check does
 // (checkedSecret).
-func (r *Recorder) UsernameReservation(req *http.Request, action string, caller *sav1alpha1.ServiceAccount, principal jwtutil.Principal, username, outcome string, res config.Reservation, why ReservationDenial) {
+func (r *Recorder) UsernameReservation(req *http.Request, action string, caller *sav1alpha1.ServiceAccount, principal jwtutil.Principal, username, outcome string, res config.Reservation, why ReservationDenial, claim string) {
 	if r == nil || r.req == nil || caller == nil {
 		return
 	}
@@ -107,9 +112,11 @@ func (r *Recorder) UsernameReservation(req *http.Request, action string, caller 
 	if c, ok := audit.ParseClaim(string(principal)); ok {
 		ev.ActorClass = c
 	}
+	ev.ReservedForClaim = claim
 	switch outcome {
 	case audit.OutcomeSuccess:
 		ev.Message = done
+		ev.NoChange = !res.Changed
 		if res.Changed {
 			ev.StatusCode = res.StatusCode
 			ev.ObjectUID, ev.ObjectResourceVersion = res.UID, res.ResourceVersion

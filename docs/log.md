@@ -65,6 +65,13 @@ skips it, the strip, the sweep and the renewal never scan it, and an exchange of
 no change (authn's Role already has `delete` on Secrets in its namespace). The CRD gains one optional field
 (`spec.usernameReserve`, `allowed` required inside it), in both CRD copies.
 
+## 2026-12-22 (unreleased) — the audit records of reserved names follow audit v0.27.0
+
+The records of `POST /usernames/reserve` and `/release` use the library's own actions and reasons
+(`username_reserve_not_allowed`, `name_in_use` for a release after the first sign-in), name the
+account the request was for (`krateo.audit.reserved_for.claim`: the requested account's, never the holder's)
+and say `krateo.audit.no_change` when nothing was written (no status code, no uid).
+
 ## 2026-12-22 (unreleased) — refused sign-ins leave a record (authn#254)
 
 A sign-in authn refuses now leaves an audit record, also when nobody is identified: no such account, a wrong password

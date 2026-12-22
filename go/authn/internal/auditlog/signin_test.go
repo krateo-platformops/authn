@@ -139,11 +139,7 @@ func TestRefusedRecords(t *testing.T) {
 			assert.Equal(t, tc.a.Target.UID, str(t, got, audit.KeyAffectedUserUID))
 			assert.Equal(t, tc.methods, has(t, got, audit.KeyAuthenticationMethods))
 			assert.Equal(t, tc.user != "", has(t, got, audit.KeyActorClass), "an actor only when the caller is known")
-			if !strings.HasPrefix(tc.reason, "subject_token_") {
-				// (Removing krateo.action from an exchange record makes user.name
-				// required: a falsifier artifact, not a gap in the record.)
-				audittest.AssertRequiredKeysDetected(t, audit.WriterRequest, got)
-			}
+			audittest.AssertRequiredKeysDetected(t, audit.WriterRequest, got)
 			assert.False(t, has(t, got, "krateo.audit.incomplete"), "no gap marker: the caller is unknown, not missing")
 			assert.False(t, has(t, got, "krateo.audit.object_ref.name"), "no object: only the path")
 			assert.Equal(t, "/x", str(t, got, audit.KeyURLPath))
