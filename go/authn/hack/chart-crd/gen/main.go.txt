@@ -1,0 +1,36 @@
+// Generates a CRD from a chart's values.schema.json and values.yaml with plumbing's crdgen, as the
+// platform's chart controller does. chart-crd.sh builds it in a module of its own, so that crdgen's
+// dependencies stay out of authn's go.mod (hence the .txt name).
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/krateo-platformops/plumbing/crdgen"
+	"sigs.k8s.io/yaml"
+)
+
+func must(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ERROR:", err)
+		os.Exit(1)
+	}
+}
+
+func main() { // <schema> <values> <group> <out>
+	schema, err := os.ReadFile(os.Args[1])
+	must(err)
+	raw, err := os.ReadFile(os.Args[2])
+	must(err)
+	values := map[string]any{}
+	must(yaml.Unmarshal(raw, &values))
+	crd, warnings, err := crdgen.GenerateWithWarnings(crdgen.Options{
+		Group: os.Args[3], Version: "v1", Kind: "Authn", SpecSchema: schema, ValuesDefaults: values,
+	})
+	must(err)
+	for _, w := range warnings {
+		fmt.Println("WARN", w)
+	}
+	must(os.WriteFile(os.Args[4], crd, 0o644))
+}
