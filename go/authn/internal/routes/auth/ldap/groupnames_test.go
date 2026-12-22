@@ -59,7 +59,7 @@ func TestLoginRefusesAReservedGroupName(t *testing.T) {
 			assert.Empty(t, real.Stored())
 			require.NotNil(t, got.record, "one audit record")
 			assert.Equal(t, "denied", auditlogtest.String(*got.record, "krateo.audit.outcome"))
-			assert.Equal(t, "platform_group", auditlogtest.String(*got.record, "krateo.audit.denial_reason"))
+			assert.Equal(t, "reserved_group", auditlogtest.String(*got.record, "krateo.audit.denial_reason"))
 		})
 	}
 }

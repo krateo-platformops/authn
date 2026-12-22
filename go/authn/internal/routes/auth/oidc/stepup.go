@@ -262,7 +262,7 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 			Str("namespace", os.Getenv(util.NamespaceEnvVar)).
 			Logger()
 
-		cfg, tok, nfo, ok := authenticate(wri, req, r.ctx, r.rc, log)
+		cfg, tok, nfo, ok := authenticate(wri, req, r.ctx, r.rc, log, r.audit, auditlog.ActionStepUp)
 		if !ok {
 			return
 		}

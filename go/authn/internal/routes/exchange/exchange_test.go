@@ -14,6 +14,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/krateo-platformops/audit"
+	"github.com/krateo-platformops/audit/audittest"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
@@ -42,6 +43,7 @@ type fixture struct {
 	audits interface{ Records() []sdklog.Record }
 	rec    func() sdklog.Record
 	count  func() int
+	wait   func()
 }
 
 func newFixture(t *testing.T, tune func(*Options)) *fixture {
@@ -60,7 +62,7 @@ func newFixture(t *testing.T, tune func(*Options)) *fixture {
 	require.NoError(t, err)
 	return &fixture{t: t, key: key, route: r.Handler(), audits: audits,
 		rec:   func() sdklog.Record { return auditlogtest.OnlyAction(t, audits, auditlog.ActionTokenExchange) },
-		count: func() int { return len(audits.Records()) }}
+		count: func() int { return len(audits.Records()) }, wait: rec.Wait}
 }
 
 type tokenOpts struct {
@@ -123,6 +125,7 @@ func (f *fixture) do(bearer, contentType, body string) result {
 	req, logs := logtest.Request(req)
 	rec := httptest.NewRecorder()
 	auditlog.Middleware(f.route).ServeHTTP(rec, req)
+	f.wait()
 	res := result{code: rec.Code, logs: logs, headers: rec.Header()}
 	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &res.body), rec.Body.String())
 	if d, ok := res.body["details"].(map[string]any); ok {
@@ -302,7 +305,16 @@ func TestRefusalCauses(t *testing.T) {
 			if c.want == "token_missing" {
 				assert.Equal(t, `Bearer realm="krateo"`, res.headers.Get("WWW-Authenticate"))
 			}
-			if c.denial == "" {
+			if c.want == "token_invalid" {
+				// No one is established: a refused sign-in, with the token's
+				// verdict and nothing of the token (authn#254).
+				recs := f.audits.Records()
+				require.Len(t, recs, 1)
+				audittest.AssertConformant(t, audit.WriterRequest, recs[0])
+				assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(recs[0], "krateo.audit.outcome"))
+				assert.Equal(t, audit.DenialReasonSubjectTokenInvalid, auditlogtest.String(recs[0], "krateo.audit.denial_reason"))
+				assert.Empty(t, auditlogtest.String(recs[0], "user.name"))
+			} else if c.denial == "" {
 				assert.Zero(t, f.count(), "no verified requester, no record")
 			} else {
 				rec := f.rec()

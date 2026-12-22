@@ -416,6 +416,9 @@ func main() {
 	}...)
 	defer stop()
 
+	// The summaries of ended flood windows of refused sign-ins (authn#254).
+	go auditRec.Run(ctx)
+
 	// authn's own-identity work has a single writer: the replica holding the
 	// authn-cert-renewal Lease. That work is issuing and renewing
 	// authn-clientconfig (the identity snowplow presents for authn's
@@ -565,6 +568,9 @@ func main() {
 	if shutdownErr != nil {
 		log.Err(shutdownErr).Msg("server forced to shutdown")
 	}
+	// The pending summaries of refused sign-ins go first: they are records, and
+	// the audit pipeline is flushed below (authn#254).
+	auditRec.FlushSummaries()
 	// After the servers, so the requests they drained have written their spans,
 	// metrics and records; and on a context of their own, since a forced
 	// shutdown means ctx has expired, and a flush on it would export nothing.

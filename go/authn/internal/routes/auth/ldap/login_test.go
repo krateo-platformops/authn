@@ -80,13 +80,21 @@ type fakeLDAP struct {
 	searches  int
 	requests  []*ldap.SearchRequest // every search, in order
 	binds     []string              // every bind DN, in order
+	passwords []string              // every bind password, in order
+	ops       []string              // every operation, in order: "starttls", "bind", "search"
 	tlsConfig *tls.Config           // what StartTLS was called with
 }
 
-func (f *fakeLDAP) Close() error                 { return nil }
-func (f *fakeLDAP) StartTLS(c *tls.Config) error { f.tlsConfig = c; return f.startTLS }
+func (f *fakeLDAP) Close() error { return nil }
+func (f *fakeLDAP) StartTLS(c *tls.Config) error {
+	f.ops = append(f.ops, "starttls")
+	f.tlsConfig = c
+	return f.startTLS
+}
 func (f *fakeLDAP) Bind(dn, password string) error {
+	f.ops = append(f.ops, "bind")
 	f.binds = append(f.binds, dn)
+	f.passwords = append(f.passwords, password)
 	switch dn {
 	case adminDN:
 		return f.adminBind
@@ -104,6 +112,7 @@ func (f *fakeLDAP) user() string {
 }
 
 func (f *fakeLDAP) Search(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	f.ops = append(f.ops, "search")
 	f.searches++
 	f.requests = append(f.requests, req)
 	if f.search != nil {
@@ -240,10 +249,18 @@ func loginAs(t *testing.T, name string, configCode, secretCode int, srvLDAP *fak
 	req = req.WithContext(zerolog.New(&buf).WithContext(req.Context()))
 	rec := httptest.NewRecorder()
 	auditlog.Middleware(route.Handler()).ServeHTTP(rec, req)
+	audit.Wait()
 
 	// AUDIT-4: every issuance writes one conformant record, and a login refused
 	// before verification writes none.
-	require.Len(t, records.Records(), gen.calls, "one record per issuance")
+	refused := 0 // refused sign-ins (authn#254) are recorded apart, in refused_audit_test.go
+	for _, r := range records.Records() {
+		switch auditlogtest.String(r, "krateo.audit.denial_reason") {
+		case "unknown_account", "bad_credentials", "ambiguous_account":
+			refused++
+		}
+	}
+	require.Len(t, records.Records(), gen.calls+refused, "one record per issuance")
 	var record *sdklog.Record
 	if gen.calls == 1 {
 		r := auditlogtest.Only(t, records)

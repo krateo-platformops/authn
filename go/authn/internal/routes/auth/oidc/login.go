@@ -86,7 +86,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			Str("namespace", os.Getenv(util.NamespaceEnvVar)).
 			Logger()
 
-		cfg, _, nfo, ok := authenticate(wri, req, r.ctx, r.rc, log)
+		cfg, _, nfo, ok := authenticate(wri, req, r.ctx, r.rc, log, r.audit, auditlog.LoginAction(storage.StrategyOIDC))
 		if !ok {
 			return
 		}
@@ -124,7 +124,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 // /oidc/stepup share: resolve the OIDCConfig, exchange the code, validate the
 // ID token, enrich it through the RESTAction, and build the identity. On
 // failure it has already written the response, and ok is false.
-func authenticate(wri http.ResponseWriter, req *http.Request, base context.Context, rc *rest.Config, log zerolog.Logger) (cfg *oidcConfig, tok idToken, nfo userinfo.Info, ok bool) {
+func authenticate(wri http.ResponseWriter, req *http.Request, base context.Context, rc *rest.Config, log zerolog.Logger, rec *auditlog.Recorder, action string) (cfg *oidcConfig, tok idToken, nfo userinfo.Info, ok bool) {
 	name := req.URL.Query().Get("name")
 	if len(name) == 0 {
 		err := status.BadRequest(status.CauseMissingConfigName, errors.New("OIDCConfig 'name' must be specified"))
@@ -162,6 +162,8 @@ func authenticate(wri http.ResponseWriter, req *http.Request, base context.Conte
 		// is authn's (or its IdP's) failure, a 500.
 		status.LogFailure(log, err).Str("name", name).Msg("unable to complete login")
 		encode.Failure(wri, status.FromError(err))
+		// After the answer: a refused code or ID token, no one identified (authn#254).
+		rec.RefusedBy(req, action, err)
 		return nil, tok, nil, false
 	}
 

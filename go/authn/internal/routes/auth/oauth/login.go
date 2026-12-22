@@ -146,6 +146,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			err = classifyExchange(err)
 			status.LogFailure(log, err).Str("name", name).Msg("unable to exchange the authorization code")
 			encode.Failure(wri, status.FromError(err))
+			r.audit.RefusedBy(req, auditlog.LoginAction(storage.StrategyOAuth), err)
 			return
 		}
 

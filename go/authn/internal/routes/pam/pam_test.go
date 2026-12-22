@@ -59,6 +59,7 @@ type fixture struct {
 	dyn    *dynfake.FakeDynamicClient
 	route  http.HandlerFunc
 	audits *audittest.Recorder
+	rec    interface{ Wait() }
 
 	mu      sync.Mutex
 	updates []string // every update or patch of a Secret
@@ -135,6 +136,7 @@ func newFixtureWith(t *testing.T, grant *unstructured.Unstructured, tune func(*O
 
 	rec, audits := auditlogtest.New(t)
 	f.audits = audits
+	f.rec = rec
 	opts := Options{
 		Grants: GrantsOn(f.dyn), Store: store{kube}, Issuer: CSRIssuer{Client: kube},
 		PrivateKey: key, KeyID: kid, Audit: rec,
@@ -196,6 +198,7 @@ func (f *fixture) exchange(bearer, grant string) result {
 	req, logs := logtest.Request(req)
 	rec := httptest.NewRecorder()
 	auditlog.Middleware(f.route).ServeHTTP(rec, req)
+	f.rec.Wait()
 	res := result{code: rec.Code, logs: logs}
 	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &res.body), rec.Body.String())
 	if d, ok := res.body["details"].(map[string]any); ok {

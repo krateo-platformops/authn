@@ -123,6 +123,21 @@ func TestNoTokenWithoutItsCredential(t *testing.T) {
 		})
 	}
 
+	// A policy that declared a code refused the credential's write: the
+	// credential's record is a refusal with the code, through the real route.
+	t.Run("a policy's refusal", func(t *testing.T) {
+		k := newKeys(t)
+		rc, _ := apiserver(t, mapping(`{"allowed":true}`))
+		err := status.IssueFailure("clientconfig", status.PolicyRefused("trial-expired", errors.New("Forbidden (403)")))
+		h, records := k.withGenerator(t, rc, everyoneSignedIn{}, &fakeGenerator{err: err})
+		rec := exchange(h, "projected-sa-token", form(token(t, k.current, "current", time.Hour, nil)))
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		cred := auditlogtest.OnlyAction(t, records, auditlog.ActionDelegateCredential)
+		assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(cred, "krateo.audit.outcome"))
+		assert.Equal(t, "policy_refused", auditlogtest.String(cred, audit.KeyDenialReason))
+		assert.Equal(t, "trial-expired", auditlogtest.String(cred, audit.KeyPolicyCode))
+	})
+
 	// Without a generator, nothing is issued at all.
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(`{"allowed":true}`))

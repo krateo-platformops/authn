@@ -62,7 +62,7 @@ func TestLoginRefusesAReservedGroupName(t *testing.T) {
 			assert.Contains(t, rec.Body.String(), "GroupNameNotAllowed")
 			assert.Zero(t, real.CSRs())
 			assert.Empty(t, real.Stored())
-			auditlogtest.OnlyDenied(t, records, "authn.login.serviceaccount", "platform_group")
+			auditlogtest.OnlyDenied(t, records, "authn.login.serviceaccount", "reserved_group")
 		})
 	}
 }

@@ -56,7 +56,7 @@ func TestTokenRefusesAReservedGroupName(t *testing.T) {
 			rc := records.Records()[0]
 			assert.Equal(t, auditlog.LoginAction(storage.StrategyServiceAccount), auditlogtest.String(rc, "krateo.action"))
 			assert.Equal(t, "denied", auditlogtest.String(rc, "krateo.audit.outcome"))
-			assert.Equal(t, "platform_group", auditlogtest.String(rc, "krateo.audit.denial_reason"))
+			assert.Equal(t, "reserved_group", auditlogtest.String(rc, "krateo.audit.denial_reason"))
 		})
 	}
 }

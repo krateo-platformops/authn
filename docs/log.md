@@ -14,14 +14,24 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-22 (unreleased) — refused sign-ins leave a record (authn#254)
+
+A sign-in authn refuses now leaves an audit record, also when nobody is identified: no such account, a wrong password
+(naming the account as stored, never as typed), more than one LDAP entry, a code or an ID token the provider side
+refuses, a token that does not verify on the two exchanges; and, for a known caller, a disabled account and an
+admission policy's refusal with the code it declared (`policy_refused`). Basic and LDAP records of a known caller
+carry `authentication.methods` `[password]`. Repeated refusals are limited per process: the first five of a group in
+a minute are written, the rest summarized in one record. What was typed is never written, and the answer does not
+change; LDAP now makes equal work for known and unknown users. Details and the limits:
+[behavior](./behavior.md#audit-records). audit v0.26.0.
+
 ## 2026-12-22 (unreleased) — group names the cluster binds for itself (authn#258)
 
 A group name goes into the certificate and the token as it is, and a cluster grants whatever its bindings name:
 an identity source that sends a name the cluster binds for itself would give its people those rights by
 coincidence. `groups.reserved` (a list; an entry ending in `:` is a prefix, any other an exact name; empty by
 default, the names come from whoever runs the cluster) refuses an identity carrying one, in every sign-in method,
-on step-up and on `/delegate`, `403 GroupNameNotAllowed`, with a `denied` record (reason `platform_group` until audit
-has `reserved_group`). `kubeadm:` and the exact name `authn` (the group of authn's own identity, bound by the chart) are now reserved built in
+on step-up and on `/delegate`, `403 GroupNameNotAllowed`, with a `denied` record (reason `reserved_group`). `kubeadm:` and the exact name `authn` (the group of authn's own identity, bound by the chart) are now reserved built in
 for identity sources, beside `system:` and `krateo:`; this
 breaks an installation that maps people to one on purpose (upgrade note in
 [configuration](./configuration.md#upgrade-note-kubeadm-groups-from-an-identity-source-authn258)).
