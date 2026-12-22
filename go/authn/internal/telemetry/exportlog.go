@@ -269,7 +269,7 @@ const ClassRejected = "rejected"
 // success: <collector's message> (N logs rejected)"); their error type is
 // internal to the SDK, so the text is read, and only the number is kept, never
 // the collector's message.
-var partialSuccess = regexp.MustCompile(`OTLP partial success: .* \(([0-9]+) [a-z ]+ rejected\)`)
+var partialSuccess = regexp.MustCompile(`(?s)OTLP partial success: .* \(([0-9]+) [a-z ]+ rejected\)`)
 
 // Rejected is the number of records the collector rejected, when err says so.
 func Rejected(err error) (int64, bool) {
@@ -438,6 +438,12 @@ func report(signal Signal, err error, lost int) error {
 	if err == nil {
 		r.OK(signal)
 		return nil
+	}
+	if n, partial := Rejected(err); partial && n == 0 && r != nil {
+		// The collector took everything and has something to say: not a failure.
+		r.OK(signal)
+		r.sdkNote("OTLP collector sent a message without rejecting a record", "")
+		return &reported{err}
 	}
 	r.Fail(signal, err, lost)
 	return &reported{err}

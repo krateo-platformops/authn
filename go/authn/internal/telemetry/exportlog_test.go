@@ -329,6 +329,8 @@ func TestRejectedFromThePartialSuccessText(t *testing.T) {
 		ok   bool
 	}{
 		{"OTLP partial success: some (2 logs rejected)", 2, true},
+		{"OTLP partial success: two\nlines (5 logs rejected)", 5, true},
+		{"OTLP partial success: only a warning (0 logs rejected)", 0, true},
 		{"OTLP partial success: empty message (7 spans rejected)", 7, true},
 		{"OTLP partial success: (x) y (11 metric data points rejected)", 11, true},
 		{"failed to send logs to http://c: 503 Service Unavailable (body: x)", 0, false},
@@ -340,4 +342,18 @@ func TestRejectedFromThePartialSuccessText(t *testing.T) {
 	}
 	_, ok := Rejected(nil)
 	assert.False(t, ok)
+}
+
+// A message without a rejected record is no failure: nothing is lost, an outage
+// before it is over, and the collector's text stays out of the log.
+func TestAPartialSuccessWithoutRejectionsIsNoFailure(t *testing.T) {
+	r, buf, _ := newTestReporter(t)
+	current.Store(r)
+	t.Cleanup(func() { current.Store(nil) })
+
+	require.Error(t, reportLogs(errors.New("OTLP partial success: token=hunter2 is deprecated (0 logs rejected)"), make([]sdklog.Record, 3)))
+	for _, l := range lines(t, buf) {
+		assert.NotEqual(t, "OTLP export failed", l["message"])
+	}
+	assert.NotContains(t, buf.String(), "hunter2")
 }
