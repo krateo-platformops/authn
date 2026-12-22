@@ -70,7 +70,7 @@ func TestDelegationOfAnAuthnTokenRefusesAReservedGroupName(t *testing.T) {
 			for _, action := range []string{auditlog.ActionDelegate, auditlog.ActionDelegateCredential} {
 				r := auditlogtest.OnlyAction(t, records, action)
 				assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(r, "krateo.audit.outcome"), action)
-				assert.Equal(t, "platform_group", auditlogtest.String(r, audit.KeyDenialReason), action)
+				assert.Equal(t, "reserved_group", auditlogtest.String(r, audit.KeyDenialReason), action)
 			}
 		})
 	}
@@ -108,7 +108,7 @@ func TestDelegationOfAnIdentityProvidersTokenRefusesAReservedGroupName(t *testin
 			assert.Empty(t, real.Stored())
 			r := auditlogtest.OnlyAction(t, records, auditlog.ActionDelegate)
 			assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(r, "krateo.audit.outcome"))
-			assert.Equal(t, "platform_group", auditlogtest.String(r, audit.KeyDenialReason))
+			assert.Equal(t, "reserved_group", auditlogtest.String(r, audit.KeyDenialReason))
 			// Refused by the vouching check, before any credential was asked for.
 			for _, rc := range records.Records() {
 				assert.NotEqual(t, auditlog.ActionDelegateCredential, auditlogtest.String(rc, "krateo.action"))

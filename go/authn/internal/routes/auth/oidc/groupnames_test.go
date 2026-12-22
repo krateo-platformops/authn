@@ -51,7 +51,7 @@ func TestLoginRefusesAReservedGroupName(t *testing.T) {
 			assert.NotContains(t, rec.Body.String(), "accessToken")
 			assert.Zero(t, real.CSRs())
 			assert.Empty(t, real.Stored())
-			auditlogtest.OnlyDenied(t, records, "authn.login.oidc", "platform_group")
+			auditlogtest.OnlyDenied(t, records, "authn.login.oidc", "reserved_group")
 		})
 	}
 }
@@ -77,7 +77,7 @@ func TestStepUpRefusesAReservedGroupName(t *testing.T) {
 			assert.Contains(t, rec.Body.String(), "GroupNameNotAllowed")
 			assert.Zero(t, real.CSRs())
 			assert.Empty(t, real.Stored())
-			auditlogtest.OnlyDenied(t, gen.records, "authn.stepup.oidc", "platform_group")
+			auditlogtest.OnlyDenied(t, gen.records, "authn.stepup.oidc", "reserved_group")
 		})
 	}
 }

@@ -65,7 +65,7 @@ func TestLoginRefusesAReservedGroupName(t *testing.T) {
 			assert.NotContains(t, rec.Body.String(), "viewers")
 			assert.Zero(t, real.CSRs(), "no certificate was minted")
 			assert.Empty(t, real.Stored(), "no credential Secret was written")
-			auditlogtest.OnlyDenied(t, records, "authn.login.basic", "platform_group")
+			auditlogtest.OnlyDenied(t, records, "authn.login.basic", "reserved_group")
 		})
 	}
 }

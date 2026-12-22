@@ -148,6 +148,8 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		if err != nil {
 			status.LogFailure(log, err).Msg("basic auth failed")
 			encode.Failure(wri, status.FromError(err))
+			// After the answer, and only what authn established (authn#254).
+			r.audit.RefusedBy(req, auditlog.LoginAction(storage.StrategyBasic), err)
 			return
 		}
 		log.Debug().Int("groups", len(user.GetGroups())).Msg("basic auth succeded")
@@ -196,7 +198,8 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 func (r *loginRoute) validate(username, password string) (userinfo.Info, error) {
 	if len(rest.IsValidPathSegmentName(username)) > 0 || username == "" {
 		// No User can have this name; looking it up would fail client-side.
-		return nil, invalidCredentials(errors.New("the username is not a valid User name"))
+		return nil, auditlog.Refusing(invalidCredentials(errors.New("the username is not a valid User name")),
+			auditlog.SignInUnknownAccount, auditlog.Target{})
 	}
 
 	usr, err := resolvers.UserGet(r.rc, username)
@@ -206,7 +209,8 @@ func (r *loginRoute) validate(username, password string) (userinfo.Info, error) 
 		// the time taken doesn't tell a caller which users exist.
 		want, decoyErr := r.decoyPassword()
 		_ = comparePassword(password, want)
-		return nil, invalidCredentials(errors.Join(err, decoyErr))
+		return nil, auditlog.Refusing(invalidCredentials(errors.Join(err, decoyErr)),
+			auditlog.SignInUnknownAccount, auditlog.Target{})
 	case err != nil:
 		return nil, status.Failed(CauseUserLookupFailed, err)
 	}
@@ -230,13 +234,17 @@ func (r *loginRoute) validate(username, password string) (userinfo.Info, error) 
 	}
 
 	if !comparePassword(password, pwd) {
-		return nil, invalidCredentials(errors.New("wrong password"))
+		// The target is the User as stored, never the name as typed.
+		return nil, auditlog.Refusing(invalidCredentials(errors.New("wrong password")),
+			auditlog.SignInBadPassword, auditlog.Target{Name: usr.Name, UID: string(usr.UID)})
 	}
 
 	// Only a caller who proved the password learns the User is disabled, so
 	// the refusal doesn't tell anyone else which users exist or are disabled.
 	if usr.Spec.Disabled {
-		return nil, status.Refused(CauseUserDisabled, errUserDisabled)
+		// The caller is known: the record names the User as the caller.
+		return nil, auditlog.Refusing(status.Refused(CauseUserDisabled, errUserDisabled),
+			auditlog.SignInAccountDisabled, auditlog.Target{Name: usr.Name})
 	}
 
 	exts := userinfo.Extensions{}

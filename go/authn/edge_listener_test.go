@@ -172,3 +172,36 @@ func TestEdgeListenerClientAddressForms(t *testing.T) {
 	_, ok = run(nil)
 	assert.False(t, ok, "no header: not established")
 }
+
+// badLogin is a basic login with a wrong password, which records a refusal.
+func badLogin(t *testing.T, base string, header http.Header) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, base+"/basic/login", nil)
+	require.NoError(t, err)
+	req.SetBasicAuth("admin", "not-"+canarySecret)
+	for k, vs := range header {
+		req.Header[k] = vs
+	}
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_, _ = io.Copy(io.Discard, res.Body)
+	_ = res.Body.Close()
+	return res
+}
+
+// A refused sign-in carries the client address the edge established, like
+// every other record of a received request, and only from the edge (authn#254).
+func TestRefusedSignInCarriesTheClientAddressFromTheEdge(t *testing.T) {
+	rig := newEdgeRig(t, edgeTestHeader, false)
+	require.Equal(t, http.StatusForbidden, badLogin(t, rig.edge, h("203.0.113.7")).StatusCode)
+	got := recordOf(t, rig.rec, "authn.login.basic")
+	assert.Equal(t, "bad_credentials", auditlogtest.String(got, "krateo.audit.denial_reason"))
+	addr, ok := clientAddress(got)
+	assert.True(t, ok)
+	assert.Equal(t, "203.0.113.7", addr)
+
+	rig = newEdgeRig(t, edgeTestHeader, false)
+	require.Equal(t, http.StatusForbidden, badLogin(t, rig.public, h("203.0.113.7")).StatusCode)
+	_, ok = clientAddress(recordOf(t, rig.rec, "authn.login.basic"))
+	assert.False(t, ok, "the public listener ignores the header")
+}

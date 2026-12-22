@@ -253,6 +253,7 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 	if err != nil || claims.ExpiresAt == nil || claims.Username == "" {
 		fail(status.CauseError{Code: http.StatusUnauthorized, Cause: CauseTokenInvalid,
 			Err: errors.New("the token isn't a valid, unexpired authn token")}, "break-glass exchange refused")
+		r.opts.Audit.RefusedSubjectToken(req, auditlog.ActionPAMExchange, err)
 		return
 	}
 	requester := claims.Username

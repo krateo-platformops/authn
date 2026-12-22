@@ -14,6 +14,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/krateo-platformops/audit"
+	"github.com/krateo-platformops/audit/audittest"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
@@ -302,7 +303,16 @@ func TestRefusalCauses(t *testing.T) {
 			if c.want == "token_missing" {
 				assert.Equal(t, `Bearer realm="krateo"`, res.headers.Get("WWW-Authenticate"))
 			}
-			if c.denial == "" {
+			if c.want == "token_invalid" {
+				// No one is established: a refused sign-in, with the token's
+				// verdict and nothing of the token (authn#254).
+				recs := f.audits.Records()
+				require.Len(t, recs, 1)
+				audittest.AssertConformant(t, audit.WriterRequest, recs[0], audittest.AllowIncomplete(audit.KeyUserName, audit.KeyActorClass))
+				assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(recs[0], "krateo.audit.outcome"))
+				assert.Equal(t, audit.DenialReasonSubjectTokenInvalid, auditlogtest.String(recs[0], "krateo.audit.denial_reason"))
+				assert.Empty(t, auditlogtest.String(recs[0], "user.name"))
+			} else if c.denial == "" {
 				assert.Zero(t, f.count(), "no verified requester, no record")
 			} else {
 				rec := f.rec()

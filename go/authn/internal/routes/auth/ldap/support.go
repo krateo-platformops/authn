@@ -3,8 +3,10 @@ package ldap
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"text/template"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/secrets"
@@ -251,11 +254,16 @@ func doLogin(username, password string, cfg ldapConfig) (userinfo.Info, error) {
 	}
 
 	if len(sr.Entries) == 0 {
-		return nil, invalidCredentials(errNotFound)
+		// Equal work for known and unknown users: a known user costs a second
+		// bind, so an unknown one makes it too, as an entry that cannot exist,
+		// with the typed password, and ignores the result.
+		_ = l.Bind(absentDN(cfg.baseDN), password)
+		return nil, auditlog.Refusing(invalidCredentials(errNotFound), auditlog.SignInUnknownAccount, auditlog.Target{})
 	}
 
 	if len(sr.Entries) > 1 {
-		return nil, status.CauseError{Code: http.StatusMultipleChoices, Cause: CauseAmbiguousUser, Err: errTooManyEntries}
+		return nil, auditlog.Refusing(status.CauseError{Code: http.StatusMultipleChoices, Cause: CauseAmbiguousUser, Err: errTooManyEntries},
+			auditlog.SignInAmbiguousAccount, auditlog.Target{})
 	}
 
 	user := sr.Entries[0]
@@ -263,7 +271,10 @@ func doLogin(username, password string, cfg ldapConfig) (userinfo.Info, error) {
 	err = l.Bind(user.DN, password)
 	if err != nil {
 		if refusesUser(err) {
-			return nil, invalidCredentials(ldapResult(err))
+			// The target is the username this entry's sign-in gives: never the
+			// name as typed, never the DN.
+			return nil, auditlog.Refusing(invalidCredentials(ldapResult(err)), auditlog.SignInBadPassword,
+				auditlog.Target{Name: ldapEntryToUserInfo(user, nil, cfg.name).GetUserName()})
 		}
 		return nil, serverFailure(CauseLDAPBindFailed, err)
 	}
@@ -289,6 +300,18 @@ func doLogin(username, password string, cfg ldapConfig) (userinfo.Info, error) {
 	// The user's groups are exactly what the group search found (#72): the
 	// user entry's own attributes (e.g. ou) are not groups.
 	return ldapEntryToUserInfo(user, prefixed(cfg.groupPrefix, groupNames(groupSR.Entries, cfg.groupNameAttr)), cfg.name), nil
+}
+
+// absentDN is a DN under baseDN that no entry has: its one RDN is random, and
+// never derived from anything the caller sent.
+func absentDN(baseDN string) string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	rdn := "cn=authn-absent-" + hex.EncodeToString(b[:])
+	if baseDN == "" {
+		return rdn
+	}
+	return rdn + "," + baseDN
 }
 
 // groupPrefixPattern is spec.groupPrefix's CRD pattern.

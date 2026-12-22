@@ -129,6 +129,8 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 				Str("dialURL", cfg.dialURL).
 				Msg("login with ldap server failed")
 			encode.Failure(wri, status.FromError(err))
+			// After the answer, and only what authn established (authn#254).
+			r.audit.RefusedBy(req, auditlog.LoginAction(storage.StrategyLDAP), err)
 			return
 		}
 
