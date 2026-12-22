@@ -52,7 +52,10 @@ const (
 	// spec.stepUp.
 	RefusalStepUpNotEnabled Refusal = "stepup_not_enabled"
 	// RefusalInsufficientAssurance: the step-up's ID token has an acr that
-	// isn't one of spec.stepUp.acrValues.
+	// isn't one of spec.stepUp.acrValues, or an OIDC sign-in's validated token
+	// doesn't prove the second factor its groups need (secondFactor.requiredGroups,
+	// authn#255) or a step-up's the OIDCConfig's spec.secondFactor reads. The
+	// cause (InsufficientAssurance, SecondFactorRequired) tells them apart.
 	RefusalInsufficientAssurance Refusal = "insufficient_assurance"
 	// RefusalStaleAuthentication: the step-up's ID token has no auth_time, or
 	// an authentication older than spec.stepUp.maxAge.
@@ -61,6 +64,10 @@ const (
 	// username has no credential Secret, so no claim says the name is theirs
 	// (authn#155): the person must sign in to the portal first.
 	RefusalNotSignedIn Refusal = "subject_not_signed_in"
+	// RefusalSignInMethodNotAllowed: the identity holds a group of
+	// secondFactor.requiredGroups and signed in by a method that can't prove
+	// one (basic, LDAP, OAuth, an OIDCConfig without spec.secondFactor).
+	RefusalSignInMethodNotAllowed Refusal = "sign_in_method_not_allowed"
 )
 
 // refusedError carries a Refusal beside the status error the caller answers
@@ -80,7 +87,8 @@ func refused(reason Refusal, err error) error { return refusedError{reason: reas
 // denial reason) to prove its map complete.
 var Refusals = []Refusal{RefusalNameMissing, RefusalReserved, RefusalNotIssued, RefusalClaimed, RefusalHeldLegacy, RefusalProvisioned,
 	RefusalBound, RefusalSystemGroup, RefusalGroupNotAllowed, RefusalPlatformGroup, RefusalReservedGroup,
-	RefusalStepUpNotEnabled, RefusalInsufficientAssurance, RefusalStaleAuthentication, RefusalNotSignedIn}
+	RefusalStepUpNotEnabled, RefusalInsufficientAssurance, RefusalStaleAuthentication, RefusalNotSignedIn,
+	RefusalSignInMethodNotAllowed}
 
 // Refused marks err, the status error a caller answers with, as a refusal of a
 // verified identity for reason (see Admit).

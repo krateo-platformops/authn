@@ -86,7 +86,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			Str("namespace", os.Getenv(util.NamespaceEnvVar)).
 			Logger()
 
-		cfg, _, nfo, ok := authenticate(wri, req, r.ctx, r.rc, log, r.audit, auditlog.LoginAction(storage.StrategyOIDC))
+		cfg, tok, nfo, ok := authenticate(wri, req, r.ctx, r.rc, log, r.audit, auditlog.LoginAction(storage.StrategyOIDC))
 		if !ok {
 			return
 		}
@@ -96,7 +96,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		// authn marks the person's sign-in (userinfo.HumanGroup).
 		admit := admitGroups(cfg, nfo)
 		nfo = userinfo.NewHumanUser(nfo)
-		issued, err := r.gen.Generate(storage.StrategyOIDC, nfo, admit, kubeconfig.Logger(log))
+		issued, err := r.gen.Generate(storage.StrategyOIDC, nfo, admit, kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
 		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyOIDC), nfo, jwtutil.PrincipalHuman, issued, err)
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)

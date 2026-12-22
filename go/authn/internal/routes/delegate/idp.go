@@ -238,8 +238,22 @@ func (r *route) verifyIdPSubject(ctx context.Context, log zerolog.Logger, actor 
 		return kubeconfig.Refused(kubeconfig.RefusalGroupNotAllowed, status.Refused(CauseGroupNotAllowed,
 			errors.New("the person is in none of the groups the OIDCConfig admits")))
 	})
-	claim, err = kubeconfig.VouchForExchange(ctx, lookup, r.opts.Naming, r.opts.GroupNames, log, storage.StrategyOIDC, user, admit)
+	// The access token's second-factor claim, read as the sign-in reads the ID
+	// token's, with the same OIDCConfig's mapping (authn#255). The signature
+	// verified above; a claim that is missing or malformed proves nothing.
+	mapping, mapErr := kubeconfig.SecondFactorFromSpec(keys.SecondFactor)
+	if mapErr != nil {
+		return failed("this OIDCConfig's spec.secondFactor is invalid", fmt.Errorf("OIDCConfig %q: %w", source.OIDCConfig, mapErr))
+	}
+	proof := kubeconfig.WithSecondFactorProof(mapping.Read(claims))
+	claim, err = kubeconfig.VouchForExchange(ctx, lookup, r.opts.Naming, r.opts.GroupNames, log, storage.StrategyOIDC, user, admit, proof)
 	if err != nil {
+		if why := kubeconfig.RefusalOf(err); why == kubeconfig.RefusalInsufficientAssurance {
+			// An offline token doesn't pick up a proof given later: the agent has
+			// to be connected again, so say so.
+			err = kubeconfig.Refused(why, status.Refused(status.CauseSecondFactorRequired,
+				errors.New("the person's groups require a second factor and the subject token doesn't prove one: the person gives it at their identity provider and the agent is connected again, since an offline token does not pick up a new proof")))
+		}
 		if why := kubeconfig.RefusalOf(err); why != "" {
 			return jwtutil.UserInfo{}, time.Time{}, "", &person, auditlog.DelegationRefusal(why), err
 		}

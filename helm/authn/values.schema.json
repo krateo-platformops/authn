@@ -384,6 +384,36 @@
         }
       }
     },
+    "secondFactor": {
+      "type": "object",
+      "title": "Second factor",
+      "additionalProperties": false,
+      "description": "A person with a group in requiredGroups gets a credential only when their sign-in proved a second factor: the claim of the identity provider's validated token (the OIDCConfig's spec.secondFactor), read as a set, holds a value that maps to otp, security_key or external_second_factor. Rendered as AUTHN_SECOND_FACTOR_REQUIRED_GROUPS, only when the list is not empty.",
+      "properties": {
+        "requiredGroups": {
+          "type": "array",
+          "title": "Groups that require a second factor",
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f/])?$",
+            "not": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "/"
+                  ]
+                },
+                {
+                  "pattern": "^/?(system|krateo):"
+                }
+              ]
+            }
+          },
+          "description": "Group names, compared verbatim with the person's groups (no slash trimmed on either side, case-sensitive). An entry covers the groups below it by whole segment: \"/admins\" covers \"/admins\" and \"/admins/x\", not \"/admins2\" and not \"admins\". An entry may not be empty, have whitespace at its start or end, hold a control character, be only \"/\", end in \"/\", or start with system: or krateo: (also after a leading \"/\"); authn refuses to start with one too. Empty by default."
+        }
+      }
+    },
     "loginTimes": {
       "type": "object",
       "title": "Sign-in times",

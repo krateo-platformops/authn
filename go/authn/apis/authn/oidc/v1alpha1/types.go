@@ -61,6 +61,16 @@ type OIDCConfigSpec struct {
 	//+optional
 	StepUp *OIDCStepUp `json:"stepUp,omitempty"`
 
+	// SecondFactor says how authn reads from the provider's validated token
+	// whether the person gave a second factor (authn#255): which claim, and
+	// which of its values stand for which method. Without it this OIDCConfig
+	// proves nothing, and a person in a group of the chart's
+	// secondFactor.requiredGroups is refused 403 SignInMethodNotAllowed here.
+	// With it, step-up (POST /oidc/stepup) also requires a value that proves a
+	// second factor, for everybody.
+	//+optional
+	SecondFactor *OIDCSecondFactor `json:"secondFactor,omitempty"`
+
 	//+optional
 	RESTActionRef *core.ObjectRef `json:"restActionRef,omitempty"`
 	//+optional
@@ -121,6 +131,46 @@ type OIDCStepUp struct {
 // an object stored before the field existed, sends it.
 func (s OIDCStepUp) IsSendMaxAge() bool {
 	return s.SendMaxAge == nil || *s.SendMaxAge
+}
+
+// OIDCSecondFactor maps the values of a token claim to the methods a person
+// signed in with (authn#255).
+type OIDCSecondFactor struct {
+	// Claim is the token claim that lists the methods the person gave in
+	// their session, a list of strings (RFC 8176's amr). It is read from the
+	// validated ID token, and on POST /delegate from the validated access
+	// token. Default amr.
+	//+optional
+	// +kubebuilder:default=amr
+	// +kubebuilder:validation:MinLength=1
+	Claim string `json:"claim,omitempty"`
+
+	// Methods say what each value the provider sends stands for. A value the
+	// list doesn't name is ignored and never recorded. Only otp, security_key
+	// and external_second_factor prove a second factor.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=map
+	// +listMapKey=value
+	Methods []OIDCSecondFactorMethod `json:"methods"`
+}
+
+// OIDCSecondFactorMethod is one value of the claim and the method it stands
+// for.
+type OIDCSecondFactorMethod struct {
+	// Value is what the provider sends in the claim: 1 to 16 characters, no
+	// whitespace, unique in the list.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=16
+	// +kubebuilder:validation:Pattern=`^\S+$`
+	Value string `json:"value"`
+
+	// Method is the method the value stands for: password, otp (a one-time
+	// code), security_key (any WebAuthn key, a synchronised one too),
+	// external_idp (signed in through a brokered provider; says nothing about a
+	// factor) or external_second_factor (that provider confirmed one).
+	// +kubebuilder:validation:Enum=password;otp;security_key;external_idp;external_second_factor
+	Method string `json:"method"`
 }
 
 // +kubebuilder:object:root=true

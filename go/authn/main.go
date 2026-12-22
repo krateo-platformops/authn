@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	oidcv1alpha1 "github.com/krateo-platformops/authn/apis/authn/oidc/v1alpha1"
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -315,6 +317,13 @@ func main() {
 	groupNames, err := loadGroupNames(os.Getenv(envReservedGroups), *requireFullPath)
 	if err != nil {
 		log.Fatal().Err(err).Msg("the group name rules")
+	}
+	groupNames, err = loadSecondFactorGroups(groupNames, os.Getenv(envSecondFactorGroups))
+	if err != nil {
+		log.Fatal().Err(err).Msg("the second factor rule")
+	}
+	if groupNames.SecondFactorGroups() {
+		warnIfNoSecondFactorProof(context.Background(), cfg, log)
 	}
 
 	// One flag feeds the certificate request and the token lifetime (loginlifetime.go).
@@ -681,4 +690,43 @@ func loadGroupNames(reserved string, requireFullPath bool) (kubeconfig.GroupName
 		}
 	}
 	return kubeconfig.NewGroupNames(list, requireFullPath)
+}
+
+// envSecondFactorGroups holds secondFactor.requiredGroups: a JSON array of
+// strings (the chart renders it).
+const envSecondFactorGroups = "AUTHN_SECOND_FACTOR_REQUIRED_GROUPS"
+
+// loadSecondFactorGroups adds secondFactor.requiredGroups (a JSON array of
+// strings, "" for none) to the group name rule. A list that isn't one, or an
+// entry that is invalid, is an error that names the entry's position and never
+// its text: authn refuses to start.
+func loadSecondFactorGroups(names kubeconfig.GroupNames, required string) (kubeconfig.GroupNames, error) {
+	var list []string
+	if strings.TrimSpace(required) != "" {
+		if err := json.Unmarshal([]byte(required), &list); err != nil {
+			return kubeconfig.GroupNames{}, fmt.Errorf("%s must be a JSON array of strings: %w", envSecondFactorGroups, err)
+		}
+	}
+	return names.WithSecondFactor(list)
+}
+
+// warnIfNoSecondFactorProof logs a warning when secondFactor.requiredGroups is
+// set and no OIDCConfig can prove a second factor (none has spec.secondFactor
+// with a value that proves one): every person in a listed group is then
+// refused, whatever way they sign in. It only warns: an OIDCConfig created
+// after the start is read at its next sign-in, and a failed listing is no
+// reason to stop.
+func warnIfNoSecondFactorProof(ctx context.Context, cfg *rest.Config, log zerolog.Logger) {
+	list, err := resolvers.OIDCConfigListRaw(ctx, cfg)
+	if err != nil {
+		log.Warn().Err(err).Msg("listing the OIDCConfigs to check that one can prove a second factor: skipped")
+		return
+	}
+	if slices.ContainsFunc(list.Items, func(c oidcv1alpha1.OIDCConfig) bool {
+		m, err := kubeconfig.SecondFactorFromSpec(c.Spec.SecondFactor)
+		return err == nil && m.CanProve()
+	}) {
+		return
+	}
+	log.Warn().Msg("secondFactor.requiredGroups is set and no OIDCConfig can prove a second factor (spec.secondFactor): every person in a listed group is refused until one can")
 }

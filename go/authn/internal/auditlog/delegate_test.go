@@ -7,6 +7,7 @@ import (
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,6 +39,9 @@ func TestDelegationRecordsConform(t *testing.T) {
 		{"refused: the namespace isn't the policy's", nil, nil, audit.OutcomeDenied, NamespaceNotAllowed},
 		{"refused: the namespace is unavailable", nil, nil, audit.OutcomeDenied, NamespaceUnavailable},
 		{"refused: the ttl exceeds the policy's", nil, nil, audit.OutcomeDenied, TtlExceedsPolicy},
+		// authn#255: an identity provider's token that doesn't prove a second factor.
+		{"refused: no second factor", person, chain, audit.OutcomeDenied, DelegationRefusal(config.RefusalInsufficientAssurance)},
+		{"refused: a method that can't prove one", person, chain, audit.OutcomeDenied, DelegationRefusal(config.RefusalSignInMethodNotAllowed)},
 		{"signing failed", person, chain, audit.OutcomeFailure, NoDelegationDenial},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

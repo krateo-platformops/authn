@@ -83,6 +83,12 @@ type Issued struct {
 	// v0.15.0). Empty only for an identity with no subject, which nothing is
 	// issued to.
 	Claim string
+	// Methods are the ways the sign-in's validated token said the person
+	// proved who they are (SecondFactorProof.Methods), for the audit record.
+	// Set on success, on a refusal and on a failure alike; empty when the
+	// sign-in says nothing (every method but an OIDC one with
+	// spec.secondFactor).
+	Methods []string
 }
 
 // verifiedClaim is user's claim under strategy, or "" when user has no
@@ -113,6 +119,9 @@ type IssueOptions struct {
 	// ScopedGroup is the one group a namespace-scoped delegated identity holds
 	// (see ScopedDelegation).
 	ScopedGroup string
+	// Proof is what the sign-in's validated token said about how the person
+	// signed in (see WithSecondFactorProof). The zero value proves nothing.
+	Proof SecondFactorProof
 }
 
 // Logger makes the issuance log with l, the request's logger, instead of the
@@ -131,7 +140,8 @@ func (o IssueOptions) logger(def zerolog.Logger) zerolog.Logger {
 }
 
 // Admit adds an admission check the identity must pass before anything is
-// minted, after the reserved-group check and before the name guard. A check
+// minted, after the reserved-group check and before the second-factor rule
+// (GroupNames.checkSecondFactor) and the name guard. A check
 // refuses with an error built by Refused, so the refusal reaches the audit
 // record as a denial with its reason; any other error is a failure.
 func Admit(check func(userinfo.Info) error) IssueOption {
@@ -405,6 +415,7 @@ func (g *kubeconfigGenerator) admit(strategy storage.Strategy, user userinfo.Inf
 func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo userinfo.Info, opts ...IssueOption) (Issued, error) {
 	issued, err := g.generate(strategy, userInfo, opts...)
 	issued.Claim = verifiedClaim(strategy, userInfo)
+	issued.Methods = NewIssueOptions(opts...).Proof.Methods()
 	if err == nil {
 		g.recordLogin(userInfo, issued.Claim, NewIssueOptions(opts...))
 	}
@@ -439,6 +450,9 @@ func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo useri
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := o.CheckAdmit(userInfo); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
+	}
+	if err := g.groupNames.checkSecondFactor(strategy, userInfo, o.Proof); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	claim, err := g.admit(strategy, userInfo, log)
@@ -490,6 +504,7 @@ func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo useri
 func (g *kubeconfigGenerator) GenerateStepUp(strategy storage.Strategy, userInfo userinfo.Info, ttl time.Duration, opts ...IssueOption) (Issued, error) {
 	issued, err := g.generateStepUp(strategy, userInfo, ttl, opts...)
 	issued.Claim = verifiedClaim(strategy, userInfo)
+	issued.Methods = NewIssueOptions(opts...).Proof.Methods()
 	return issued, err
 }
 
@@ -507,6 +522,9 @@ func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := o.CheckAdmit(userInfo); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
+	}
+	if err := g.groupNames.checkSecondFactor(strategy, userInfo, o.Proof); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	claim, err := g.admit(strategy, userInfo, log)

@@ -37,6 +37,8 @@ type GroupNames struct {
 	// a binding for "viewers", and is reserved only by an entry "/viewers".
 	reserved        []string
 	requireFullPath bool
+	// secondFactor are secondFactor.requiredGroups (WithSecondFactor).
+	secondFactor []string
 }
 
 // NewGroupNames validates the reserved entries (ValidateReservedGroup) and

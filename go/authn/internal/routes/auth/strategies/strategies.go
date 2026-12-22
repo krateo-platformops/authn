@@ -155,6 +155,13 @@ func (r *strategiesRoute) forOIDC(log zerolog.Logger) ([]strategy, error) {
 			log.Warn().Err(err).Str("name", x.Name).Msg("step-up not advertised")
 		}
 		maps.Copy(ext, stepUp)
+		// Where the provider's methods are read, a person refused for a missing
+		// second factor is told where to give it (authn#255).
+		secondFactor, err := authoidc.SecondFactorExtensions(x.Spec.SecondFactor, x.Spec.StepUp, x.Spec.AuthorizationURL)
+		if err != nil {
+			log.Warn().Err(err).Str("name", x.Name).Msg("second factor sign-in not advertised")
+		}
+		maps.Copy(ext, secondFactor)
 
 		res = append(res, strategy{
 			Kind:       "oidc",

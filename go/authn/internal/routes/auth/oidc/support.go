@@ -14,6 +14,7 @@ import (
 
 	"github.com/krateo-platformops/authn/apis/core"
 	"github.com/krateo-platformops/authn/internal/helpers/codeexchange"
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/secrets"
 	"github.com/krateo-platformops/authn/internal/helpers/outbound"
@@ -39,6 +40,10 @@ type oidcConfig struct {
 	ClientSecret     string
 	AdditionalScopes string
 	RESTActionRef    *core.ObjectRef
+	// SecondFactor is how the validated ID token's claim is read for a second
+	// factor (spec.secondFactor); nil when the OIDCConfig has none, and it
+	// proves nothing.
+	SecondFactor *kubeconfig.SecondFactorMapping
 }
 
 type TokenResponse struct {
@@ -61,6 +66,11 @@ type idToken struct {
 	// only, never from the RESTAction or UserInfo.
 	issuer  string
 	subject string
+
+	// proof is what the validated ID token's second-factor claim says
+	// (spec.secondFactor). Like acr, it comes from the validated ID token
+	// only, never from the RESTAction.
+	proof kubeconfig.SecondFactorProof
 
 	bearerToken       string
 	name              string
@@ -104,6 +114,15 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 		StepUp:           resolveStepUp(cfg.Spec.StepUp),
 		AllowedGroups:    cfg.Spec.AllowedGroups,
 	}
+
+	// spec.secondFactor is checked again here: an object may bypass the CRD's
+	// schema. A bad one refuses every sign-in of this OIDCConfig as authn's
+	// configuration fault, never as one that proves nothing.
+	sf, err := kubeconfig.SecondFactorFromSpec(cfg.Spec.SecondFactor)
+	if err != nil {
+		return res, status.Failed(CauseOIDCConfigInvalid, err)
+	}
+	res.SecondFactor = sf
 
 	ref := cfg.Spec.ClientSecret
 	if ref == nil {
@@ -242,6 +261,9 @@ func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (i
 	}
 
 	res.bearerToken = token.AccessToken
+	// The claim is read from the validated ID token as a set; one that isn't
+	// a list of strings is unproven, never a failure of the sign-in.
+	res.proof = cfg.SecondFactor.Read(claims)
 
 	// groups is never asked of UserInfo: it isn't part of its standard answer.
 	if res.groups, _, err2 = stringListClaim(claims, "groups"); err2 != nil {

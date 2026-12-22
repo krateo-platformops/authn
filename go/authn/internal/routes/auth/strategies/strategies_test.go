@@ -413,3 +413,59 @@ func TestStrategiesPassDisplayNameKeyThrough(t *testing.T) {
 		assert.True(t, seen[id], "%s is listed", id)
 	}
 }
+
+// An OIDCConfig with both spec.secondFactor and a valid spec.stepUp offers
+// extensions.secondFactorAuthCodeURL: the sign-in address with the step-up's
+// acr_values and no max_age (authn#255). Any other combination offers none,
+// and the step-up's own extensions stay as they are.
+func TestOIDCStrategiesAdvertiseTheSecondFactorSignIn(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	const block = `"secondFactor":{"methods":[{"value":"otp","method":"otp"}]}`
+	const up = `"stepUp":{"acrValues":["gold"],"maxAge":"2m"}`
+	item := func(name string, extra ...string) string {
+		spec := `"issuer":"https://idp.example","authorizationURL":"https://idp.example/auth?client_id=portal&max_age=60","tokenURL":"https://idp.example/token",
+			"redirectURI":"https://portal.example/auth","clientID":"portal"`
+		for _, e := range extra {
+			spec += "," + e
+		}
+		return `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig",
+			"metadata":{"name":"` + name + `","namespace":"krateo-system"},"spec":{` + spec + `}}`
+	}
+	list := `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfigList","metadata":{},"items":[` +
+		item("both", block, up) + `,` + item("blockOnly", block) + `,` + item("stepUpOnly", up) + `,` + item("neither") + `,` +
+		item("brokenStepUp", block, `"stepUp":{"acrValues":["gold"],"ttl":"1m"}`) + `]}`
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(list))
+	}))
+	t.Cleanup(api.Close)
+
+	rec := httptest.NewRecorder()
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got []strategy
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	ext := map[string]map[string]string{}
+	for _, s := range got {
+		ext[s.Name] = s.Extensions
+	}
+	require.Len(t, ext, 5)
+
+	u, err := url.Parse(ext["both"]["secondFactorAuthCodeURL"])
+	require.NoError(t, err)
+	assert.Equal(t, "idp.example", u.Host)
+	assert.Equal(t, "/auth", u.Path)
+	assert.Equal(t, "gold", u.Query().Get("acr_values"))
+	assert.Equal(t, "portal", u.Query().Get("client_id"))
+	assert.False(t, u.Query().Has("max_age"), "the person is in their session: no max_age")
+	assert.Equal(t, "/oidc/stepup", ext["both"]["stepUpPath"], "the step-up's extensions are unchanged")
+	assert.Contains(t, ext["both"]["stepUpAuthCodeURL"], "max_age=120")
+
+	for _, name := range []string{"blockOnly", "stepUpOnly", "neither", "brokenStepUp"} {
+		assert.NotContains(t, ext[name], "secondFactorAuthCodeURL", name)
+	}
+}

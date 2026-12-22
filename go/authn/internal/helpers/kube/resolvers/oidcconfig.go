@@ -127,6 +127,10 @@ type OIDCTokenKeys struct {
 	JWKSURI               string
 	AllowedGroups         []string
 	MapsThroughRESTAction bool
+	// SecondFactor is the config's spec.secondFactor, nil when unset: how to
+	// read from the access token whether the person gave a second factor
+	// (authn#255).
+	SecondFactor *oidcv1alpha1.OIDCSecondFactor
 }
 
 // Discovery documents are cached for DiscoveryTTL after a successful fetch,
@@ -233,7 +237,7 @@ func tokenKeys(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig,
 		return OIDCTokenKeys{}, fmt.Errorf("%w: the discovery document has no jwks_uri", ErrNoJWKS)
 	}
 	return OIDCTokenKeys{Issuer: issuer, JWKSURI: doc.JWKSURI, AllowedGroups: cfg.Spec.AllowedGroups,
-		MapsThroughRESTAction: cfg.Spec.RESTActionRef != nil}, nil
+		MapsThroughRESTAction: cfg.Spec.RESTActionRef != nil, SecondFactor: cfg.Spec.SecondFactor}, nil
 }
 
 // resolveOIDCConfig completes cfg for a login: the endpoints, and the issuer
@@ -269,6 +273,12 @@ func resolveOIDCConfig(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig) error 
 		cfg.Spec.AuthorizationURL = authCodeURL(cfg)
 	}
 	return nil
+}
+
+// OIDCConfigListRaw lists the OIDCConfigs as they are stored, with no
+// discovery: what a start-up check of their spec needs (authn#255).
+func OIDCConfigListRaw(ctx context.Context, rc *rest.Config) (*oidcv1alpha1.OIDCConfigList, error) {
+	return listOIDCConfigs(ctx, rc)
 }
 
 func OIDCConfigList(rc *rest.Config) (*oidcv1alpha1.OIDCConfigList, error) {

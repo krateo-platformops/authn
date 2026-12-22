@@ -172,6 +172,19 @@ const (
 	// then retry. Unlike UsernameUnavailable it says what to do, and names
 	// no one else.
 	CauseSubjectNotSignedIn CauseType = "SubjectNotSignedIn"
+	// CauseSecondFactorRequired: the identity holds a group in
+	// secondFactor.requiredGroups, and the OIDC sign-in's validated token
+	// doesn't say a second factor was given (authn#255), or a step-up
+	// asked of an OIDCConfig with spec.secondFactor was reached without one.
+	// The person confirms once more: GET /strategies offers
+	// extensions.secondFactorAuthCodeURL for it. The answer names no group.
+	CauseSecondFactorRequired CauseType = "SecondFactorRequired"
+	// CauseSignInMethodNotAllowed: the identity holds a group in
+	// secondFactor.requiredGroups and signed in by a method that can't
+	// prove a second factor (basic, LDAP, OAuth, or an OIDCConfig without
+	// spec.secondFactor) (authn#255). Retrying the same sign-in fails
+	// again; the person uses a method that can prove it.
+	CauseSignInMethodNotAllowed CauseType = "SignInMethodNotAllowed"
 )
 
 // Causes of a 400 shared by the logins that take a config name and an
