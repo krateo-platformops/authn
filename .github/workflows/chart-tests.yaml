@@ -10,6 +10,8 @@ on:
       - helm/authn/**
       - go/authn/chart_*_test.go
       - go/authn/hack/edge-proof/**
+      - go/authn/hack/chart-crd/**
+      - go/authn/go.mod
       - .github/workflows/chart-tests.yaml
   push:
     branches: [main]
@@ -17,6 +19,8 @@ on:
       - helm/authn/**
       - go/authn/chart_*_test.go
       - go/authn/hack/edge-proof/**
+      - go/authn/hack/chart-crd/**
+      - go/authn/go.mod
       - .github/workflows/chart-tests.yaml
 
 permissions:
@@ -69,3 +73,32 @@ jobs:
         run: shellcheck -x go/authn/hack/edge-proof/*.sh
       - name: edge port policy on kind
         run: go/authn/hack/edge-proof/edge-proof.sh
+
+  # The CRD the platform generates from this chart (plumbing's crdgen) accepts and refuses the right values on a real
+  # apiserver: where authn is a composition, that CRD sees the values before helm does.
+  chart-crd:
+    name: chart CRD accepts the right values (kind)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/authn/go.mod
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Install kind
+        env:
+          KIND_VERSION: v0.33.0
+          KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          kind version
+      - name: shellcheck
+        run: shellcheck -x go/authn/hack/chart-crd/chart-crd.sh
+      - name: the generated CRD on kind
+        run: go/authn/hack/chart-crd/chart-crd.sh
