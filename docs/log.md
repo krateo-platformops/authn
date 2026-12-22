@@ -14,7 +14,7 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 2026-12-23 (unreleased) — a failed OTLP export is a line of authn's log
+## 2026-12-22 (unreleased) — a failed OTLP export is a line of authn's log
 
 A failed export of audit records, metrics or traces used to be the OpenTelemetry SDK's plain text on
 stderr, and records dropped from a full queue left nothing. Now each is a JSON line of authn's own logger:
@@ -24,7 +24,7 @@ for, and for audit records the number lost), one line when it works again with h
 at most one line a minute. No record's content, no error text and no credentials are in any line, and
 a failing export never blocks or fails a sign-in. A collector that rejects some records of a batch (OTLP partial success) is a line with class `rejected` and the number rejected. The start-up line names each enabled signal's endpoint (`localhost:4318 (default)` when none is set).
 
-## 2026-12-23 (unreleased) — the chart's conditional rules as `anyOf`, and one start line for the group rules
+## 2026-12-22 (unreleased) — the chart's conditional rules as `anyOf`, and one start line for the group rules
 
 `edge.clientAddress.enabled` needing peers (or `managedExternally`) and `serviceAccount.create: false`
 needing a name were `if`/`then` in `values.schema.json`, which a CRD generated from the chart drops: the API

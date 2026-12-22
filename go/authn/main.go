@@ -752,6 +752,7 @@ func enabledEndpoint(on bool, signal telemetry.Signal) string {
 		return ""
 	}
 	return telemetry.EndpointHostPort(signal)
+}
 
 // jsonListLen is the number of entries of a JSON array of strings, 0 for ""
 // or anything that isn't one (loadGroupNames and loadSecondFactorGroups have
