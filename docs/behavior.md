@@ -2005,6 +2005,8 @@ sign-in, and compares its `iss` and `sub` with the identity the person's own Sec
 (`authn.krateo.io/claim`): if somebody else has signed in at the provider in that browser since, their session stays
 and the answer is `none`. Otherwise authn posts the refresh token to the end-session endpoint and discards all
 tokens. Only a `204` counts as ended; anything else, and more than five seconds, is `unconfirmed`.
+This call goes from authn's pod to the provider, so the pod must reach the end-session address (as it must the token endpoint at
+a sign-in). If only browsers can reach it, every answer is `unconfirmed` and people end on the provider's own sign-out page.
 `sessions: Current` ends the session of that browser, for every application that shares it at the provider, and no other
 device's. The provider must accept a refresh token at its end-session endpoint, which RP-Initiated Logout doesn't
 define: Keycloak does. Use it only where the client gets refresh tokens. `hack/e2e/keycloak/signout.sh` runs it on a real Keycloak.
