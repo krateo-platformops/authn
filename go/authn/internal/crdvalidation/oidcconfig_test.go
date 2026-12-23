@@ -74,6 +74,8 @@ func TestOIDCConfigSecondFactorValidation(t *testing.T) {
 				"a URN":                   map[string]any{"methods": methods("http://schemas.microsoft.com/claims/multipleauthn", "external_second_factor")},
 				"256 characters":          map[string]any{"methods": methods(strings.Repeat("a", 256), "otp")},
 				"16 entries":              map[string]any{"methods": many(16)},
+				"stepUp Require":          map[string]any{"stepUp": "Require", "methods": methods("otp", "otp")},
+				"stepUp Record":           map[string]any{"stepUp": "Record", "methods": methods("otp", "otp")},
 			} {
 				require.NoError(t, create(ok), "%s must be accepted", name)
 			}
@@ -90,6 +92,7 @@ func TestOIDCConfigSecondFactorValidation(t *testing.T) {
 				"a value twice":        map[string]any{"methods": methods("otp", "otp", "otp", "password")},
 				"17 entries":           map[string]any{"methods": many(17)},
 				"an empty claim":       map[string]any{"claim": "", "methods": methods("otp", "otp")},
+				"another stepUp":       map[string]any{"stepUp": "record", "methods": methods("otp", "otp")},
 			} {
 				require.Error(t, create(bad), "%s must be refused", name)
 			}

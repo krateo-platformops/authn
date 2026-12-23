@@ -639,7 +639,7 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   renewed).
 - `spec.issuer` (optional) — the ID token's expected `iss`. Required without
   `discoveryURL`; with it, must equal the discovered issuer or be left empty.
-- `spec.secondFactor` (optional, authn#255) — `claim` (default `amr`) and `methods`, a list (1 to 16 entries, at least one of them `otp`, `security_key` or `external_second_factor`: a block that can never prove a factor is refused by the CRD and is `OIDCConfigInvalid` in code) of `{value, method}`: `value` is what the provider sends
+- `spec.secondFactor` (optional, authn#255) — `stepUp` (`Require` by default, or `Record`), `claim` (default `amr`) and `methods`, a list (1 to 16 entries, at least one of them `otp`, `security_key` or `external_second_factor`: a block that can never prove a factor is refused by the CRD and is `OIDCConfigInvalid` in code) of `{value, method}`: `value` is what the provider sends
   (unique, 1 to 256 characters, no whitespace: some providers send URNs), `method` one of `password`, `otp`, `security_key`, `external_idp`, `external_second_factor`. Without it the
   OIDCConfig proves nothing; with it step-up also needs a proving value. See [the second factor](#the-second-factor-secondfactorrequiredgroups-authn255).
 - `spec.restActionRef` (optional `ObjectRef` — enrich the identity via snowplow).
@@ -1449,7 +1449,9 @@ then the name guard: a person who may not sign in at all isn't sent off for a fa
   `GET /strategies` offers `extensions.secondFactorAuthCodeURL` where an OIDCConfig has both `spec.secondFactor` and `spec.stepUp`: the sign-in address with the
   step-up's `acr_values` and no `max_age`; the code goes to `/oidc/login` as for any sign-in, and authn reads the claim again.
 - **Step-up**: where the OIDCConfig has `spec.secondFactor`, `POST /oidc/stepup` also requires a proving value, for everybody (after `acr` and `auth_time`).
-  Without the block step-up is as it was.
+  Without the block step-up is as it was. With `spec.secondFactor.stepUp: Record` (default `Require`) a step-up without a proving value is granted
+  all the same and only recorded: the line `step-up granted` in authn's log has `secondFactorProven` and `methods` (the mapping's names, never what the
+  provider sent), and the audit record has the methods. The level and its age are still required, and listed groups still need the proof.
 - **`POST /delegate`** with an identity provider's access token is checked the same way (the OIDCConfig of the actor's subject-token source supplies the
   mapping). authn's **own** session token on `/delegate`, `/exchange` and `/pam/exchange` carries no proof and is **not** checked again: the check happened
   when its session was issued. Sessions issued before the list was set live to their end (`docs/certificate-renewal.md`).

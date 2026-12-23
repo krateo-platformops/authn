@@ -167,7 +167,25 @@ type OIDCSecondFactor struct {
 	// +listType=map
 	// +listMapKey=value
 	Methods []OIDCSecondFactorMethod `json:"methods"`
+
+	// StepUp says what a step-up (POST /oidc/stepup) whose token proves no
+	// second factor gets. Require (the default): it is refused 403
+	// SecondFactorRequired. Record: it is granted as without this block, and
+	// authn's log and the audit record say which methods the provider sent: to
+	// see on a running installation that the provider sends the values before
+	// anybody depends on them. The groups of the chart's
+	// secondFactor.requiredGroups need the proof either way.
+	//+optional
+	// +kubebuilder:default=Require
+	// +kubebuilder:validation:Enum=Require;Record
+	StepUp string `json:"stepUp,omitempty"`
 }
+
+// The values of OIDCSecondFactor.StepUp.
+const (
+	SecondFactorStepUpRequire = "Require"
+	SecondFactorStepUpRecord  = "Record"
+)
 
 // OIDCSecondFactorMethod is one value of the claim and the method it stands
 // for.

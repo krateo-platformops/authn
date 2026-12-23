@@ -60,6 +60,9 @@ type MethodMapping struct {
 type SecondFactorMapping struct {
 	claim  string
 	values []MethodMapping
+	// stepUpRecords: a step-up that proves nothing is granted and only
+	// recorded (spec.secondFactor.stepUp: Record).
+	stepUpRecords bool
 }
 
 // NewSecondFactorMapping validates a spec.secondFactor: a claim (empty reads
@@ -113,7 +116,19 @@ func SecondFactorFromSpec(spec *oidcv1alpha1.OIDCSecondFactor) (*SecondFactorMap
 	for i, e := range spec.Methods {
 		methods[i] = MethodMapping{Value: e.Value, Method: e.Method}
 	}
-	return NewSecondFactorMapping(spec.Claim, methods)
+	m, err := NewSecondFactorMapping(spec.Claim, methods)
+	if err != nil {
+		return nil, err
+	}
+	switch spec.StepUp {
+	case "", oidcv1alpha1.SecondFactorStepUpRequire:
+		// An object stored before the field existed requires the proof, as then.
+	case oidcv1alpha1.SecondFactorStepUpRecord:
+		m.stepUpRecords = true
+	default:
+		return nil, errors.New("spec.secondFactor.stepUp is neither Require nor Record")
+	}
+	return m, nil
 }
 
 // CanProve says whether the OIDCConfig has a mapping: a valid one always names
@@ -133,6 +148,8 @@ type SecondFactorProof struct {
 	// mapping's order. Values the mapping doesn't list are ignored and never
 	// kept.
 	methods []string
+	// stepUpRecords is the mapping's (spec.secondFactor.stepUp: Record).
+	stepUpRecords bool
 }
 
 // Read reads the mapping's claim from claims, which the caller took from a
@@ -146,7 +163,7 @@ func (m *SecondFactorMapping) Read(claims map[string]any) SecondFactorProof {
 	if m == nil {
 		return SecondFactorProof{}
 	}
-	p := SecondFactorProof{stated: true}
+	p := SecondFactorProof{stated: true, stepUpRecords: m.stepUpRecords}
 	list, ok := claims[m.claim].([]any)
 	if !ok {
 		return p
@@ -179,6 +196,11 @@ func (p SecondFactorProof) Methods() []string { return slices.Clone(p.methods) }
 
 // Proven says whether the sign-in proved a second factor.
 func (p SecondFactorProof) Proven() bool { return slices.ContainsFunc(p.methods, provesSecondFactor) }
+
+// StepUpOnlyRecords says whether a step-up that proves nothing is granted all
+// the same and only recorded (spec.secondFactor.stepUp: Record). It says nothing
+// about secondFactor.requiredGroups, whose holders need the proof either way.
+func (p SecondFactorProof) StepUpOnlyRecords() bool { return p.stepUpRecords }
 
 // ValidateRequiredGroup says why e can't be an entry of
 // secondFactor.requiredGroups: it is empty, has whitespace around it or a
