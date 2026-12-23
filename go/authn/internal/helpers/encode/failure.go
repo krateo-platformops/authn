@@ -3,6 +3,7 @@ package encode
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/krateo-platformops/authn/internal/status"
 )
@@ -31,4 +32,13 @@ func Failure(w http.ResponseWriter, status status.Status) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status.Code)
 	return json.NewEncoder(w).Encode(&status)
+}
+
+// Refusal answers err as FromError renders it, with a Retry-After when err says
+// how long to wait (status.CauseError.RetryAfter).
+func Refusal(w http.ResponseWriter, err error) error {
+	if secs, ok := status.RetryAfter(err); ok {
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
+	return Failure(w, status.FromError(err))
 }

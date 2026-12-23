@@ -47,6 +47,11 @@ Curated history, newest first. Durable decisions live in
 - **Fixed:** an issuance waited up to 5 minutes for the cluster's signer, while the public listener closes a response after 50 seconds and the internal
   one after 20. With a slow signer the credential was stored and the caller got a connection that ended without a status. The wait now ends 10 seconds
   before the listener's limit: the caller gets `500 IssuanceFailed`, and nothing is stored (authn#287).
+## 2026-12-23 (unreleased) — sign out everywhere (authn#192)
+- **Added:** `POST /logout` on the public listener: a person ends all of their own sign-ins, on every device, with their own token. No block. It answers
+  once a new sign-in is accepted again.
+- **Added:** a sign-in refused `401 SessionEnded` because it began just before the limit carries `Retry-After`, and so does every refused sign-in that
+  names a waiting time; browsers can read the header across origins.
 
 ## 2026-12-23 (unreleased) — a delegated token ends with the token it came from
 - **Fixed:** the rest of the subject token's life was worked out before the wait for the delegated credential's certificate, so a delegated token could

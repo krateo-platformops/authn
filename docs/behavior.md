@@ -1848,6 +1848,15 @@ once more, so that a reconcile under way can't write the block back. The object 
 nobody used: it is made `Reserved` and then deleted, the one deletion the policy allows). It restores nothing:
 valid-after stays and a credential taken out stays out. `200 {"changed": …}`; a failure is `503` and repeatable.
 
+**`POST /logout`** is the same end, asked by the person, on the public listener (authn#192): their own token says whose sign-ins end, all of them, and
+nobody is blocked.
+- The token must be the person's own (`principal` `human`, no `act`, no `aud`) and unexpired. A step-up token is one.
+- **A token older than the person's valid-after was signed out already.** With it the call finishes what was issued before that moment (the repeat
+  after a `503`) and leaves a newer sign-in alone, so it is not refused `SessionEnded` as elsewhere.
+- **The answer waits until valid-after has passed**, one to two seconds, so that whoever signs in after it is let in. The access ends at the write,
+  before the wait. A failure is answered at once. The wait is at most 3 seconds, also when an earlier end with `before` lies further ahead.
+- The work is bounded to 2 seconds and goes on when the caller goes away: a page that signs out is often closed right after.
+
 **Before `spec.sessionEnd.allowed` is set for any service:**
 - `people.namespace` is set: a person who never signed in has no Secret, and the block is then on the `Person` object only.
 - Every component that uses a person's credential from the session Secret compares the token's `iat` with

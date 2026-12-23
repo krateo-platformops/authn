@@ -41,5 +41,5 @@ func authenticateCaller(wri http.ResponseWriter, req *http.Request, rc *rest.Con
 func failRequest(wri http.ResponseWriter, req *http.Request, err error, msg string) {
 	log := zerolog.Ctx(req.Context())
 	status.LogFailure(*log, err).Msg(msg)
-	encode.Failure(wri, status.FromError(err))
+	encode.Refusal(wri, err)
 }

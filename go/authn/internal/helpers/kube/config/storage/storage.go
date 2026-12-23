@@ -292,6 +292,23 @@ const putAttempts = 4
 // person signs in again.
 var ErrSessionEnded = stderrors.New("the sign-in was ended while this request was under way")
 
+// sessionEndedError is ErrSessionEnded with the valid-after that refused.
+type sessionEndedError struct{ limit time.Time }
+
+func (e sessionEndedError) Error() string        { return ErrSessionEnded.Error() }
+func (e sessionEndedError) Is(target error) bool { return target == ErrSessionEnded }
+
+// SessionEndedUntil is the valid-after behind an ErrSessionEnded: a request that
+// arrives from then on is no longer refused by it. The zero time when err says
+// none.
+func SessionEndedUntil(err error) time.Time {
+	var e sessionEndedError
+	if stderrors.As(err, &e) {
+		return e.limit
+	}
+	return time.Time{}
+}
+
 // ErrValidAfterUnreadable: the annotation is on the Secret and can't be parsed.
 // A limit that can't be read is not "no limit": nothing is stored.
 var ErrValidAfterUnreadable = stderrors.New("the valid-after of the credential Secret can't be read")
@@ -312,7 +329,7 @@ func validAfterOf(have *corev1.Secret, arrived time.Time) (string, error) {
 		return "", ErrValidAfterUnreadable
 	}
 	if !arrived.IsZero() && arrived.Before(limit) {
-		return "", ErrSessionEnded
+		return "", sessionEndedError{limit: limit}
 	}
 	return raw, nil
 }

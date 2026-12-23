@@ -40,6 +40,7 @@ var publicSurface = []string{
 	"GET /strategies",
 	"POST /delegate",
 	"POST /ldap/login",
+	"POST /logout",
 	"POST /oidc/stepup",
 	"POST /serviceaccount/login",
 	"POST /token",
@@ -236,7 +237,7 @@ func probe(handler http.Handler) ([]string, int) {
 	leaks := []string{canaryKey, canaryCert, canarySecret, "CANARY", "PRIVATE KEY",
 		b64(canaryKey), b64(canaryCert), b64(canarySecret), storage.ClientKeyLabel}
 	paths := []string{"/strategies", "/health", "/.well-known/jwks.json", "/basic/login", "/ldap/login",
-		"/oauth/login", "/oidc/login", "/oidc/stepup", "/serviceaccount/login", "/delegate", "/pam/exchange", "/exchange", "/token", "/.well-known/oauth-authorization-server", "/openapi.json", "/info", "/leaky"}
+		"/oauth/login", "/oidc/login", "/oidc/stepup", "/serviceaccount/login", "/delegate", "/pam/exchange", "/exchange", "/logout", "/token", "/.well-known/oauth-authorization-server", "/openapi.json", "/info", "/leaky"}
 	queries := []string{"", "?name=kc", "?name=admin", "?name=authn", "?name=admin&d", "?d"}
 	headers := []map[string]string{
 		{},

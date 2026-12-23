@@ -165,7 +165,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)
 			status.LogFailure(log, err).Msg("kubeconfig creation failure")
-			encode.Failure(wri, status.FromError(err))
+			encode.Refusal(wri, err)
 			return
 		}
 
