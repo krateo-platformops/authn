@@ -8,12 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/krateo-platformops/authn/internal/auditlog"
+	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -110,4 +114,42 @@ func TestAFailedDiscardStillRefuses(t *testing.T) {
 		Discard: func(context.Context, storage.Written) error { return errors.New("down") }}).Handler()
 	var rec *httptest.ResponseRecorder = exchange(h, "projected-sa-token", form(token(t, k.current, "current", time.Hour, nil)))
 	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+// The wait for the certificate is no extra life: the delegated token ends with
+// the token it was exchanged from, and there is none when that has ended
+// meanwhile.
+func TestAWaitForTheCredentialDoesNotLengthenTheToken(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		life time.Duration
+		code int
+	}{
+		{"still valid", 10 * time.Second, http.StatusOK},
+		{"ended meanwhile", 2 * time.Second, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newKeys(t)
+			rc, _ := apiserver(t, mapping(`{"allowed":true}`))
+			gen := &slowGenerator{meanwhile: func() { time.Sleep(2 * time.Second) }}
+			h, records := k.withGenerator(t, rc, everyoneSignedIn{}, gen)
+			end := time.Now().Add(tc.life)
+
+			rec := exchange(h, "projected-sa-token", form(token(t, k.current, "current", tc.life, nil)))
+			require.Equal(t, tc.code, rec.Code, rec.Body.String())
+			if tc.code != http.StatusOK {
+				assert.NotContains(t, rec.Body.String(), "access_token")
+				assert.Equal(t, string(auditlog.SubjectTokenExpired),
+					auditlogtest.String(auditlogtest.OnlyAction(t, records, auditlog.ActionDelegate), "krateo.audit.denial_reason"))
+				return
+			}
+			out, _ := issued(t, k, rec)
+			claims := jwt.MapClaims{}
+			_, _, err := jwt.NewParser().ParseUnverified(out.AccessToken, claims)
+			require.NoError(t, err)
+			exp, err := claims.GetExpirationTime()
+			require.NoError(t, err)
+			assert.False(t, exp.After(end), "the token ends at %s, the subject token at %s", exp, end)
+		})
+	}
 }

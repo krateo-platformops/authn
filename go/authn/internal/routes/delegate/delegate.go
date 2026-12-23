@@ -374,6 +374,14 @@ func (r *route) Handler() http.HandlerFunc {
 			fail(err, "delegation failed reading the person's session credential again")
 			return
 		}
+		// The rest of the subject token's life again: issuing the credential
+		// waited for the signer, and that time is gone from it.
+		ttl = min(ttl, time.Until(exp))
+		if ttl < time.Second {
+			r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeDenied, auditlog.SubjectTokenExpired, "")
+			fail(subjectInvalid(errors.New("the subject token has expired")), "delegation subject token refused")
+			return
+		}
 		// The token never outlives its credential: the signer may grant less
 		// than was asked.
 		ttl = min(ttl, time.Until(credential.NotAfter))
