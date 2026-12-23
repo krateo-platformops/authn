@@ -54,6 +54,13 @@ const MaxBeforeAhead = time.Minute
 
 const attempts = 4
 
+// settle is how far ahead of the clock valid-after is set, before it is rounded
+// up. A token is signed a moment after its last check (the credential is stored
+// and read back in between), so one signed just after the write below still
+// belongs to what is being ended, and its iat must be older than the limit. A
+// person who signs in again within it is asked to sign in once more.
+const settle = time.Second
+
 // Options are what the operations read and write.
 type Options struct {
 	Client kubernetes.Interface
@@ -75,6 +82,15 @@ func (o Options) now() time.Time {
 		return o.Now()
 	}
 	return time.Now()
+}
+
+// limit is the valid-after to write now: before when it is set, else settle
+// from now.
+func (o Options) limit(before time.Time) string {
+	if !before.IsZero() {
+		return endpoints.FormatValidAfter(before)
+	}
+	return endpoints.FormatValidAfter(o.now().Add(settle))
 }
 
 // Claimant is who a request says the username belongs to; all three fields.
@@ -229,14 +245,17 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 	if req.Block && o.People == nil && len(found) == 0 {
 		return res, ErrPeopleNamespaceNotSet
 	}
-	limit := now
-	if !req.Before.IsZero() {
-		limit = req.Before
+	// Taken anew at every write: a slow or repeated one must not write a limit
+	// that a token signed meanwhile has passed.
+	validAfter := ""
+	limit := func() string {
+		validAfter = o.limit(req.Before)
+		if t, err := time.Parse(time.RFC3339, validAfter); err == nil {
+			res.IssuedBefore = t
+		}
+		return validAfter
 	}
-	validAfter := endpoints.FormatValidAfter(limit)
-	if t, err := time.Parse(time.RFC3339, validAfter); err == nil {
-		res.IssuedBefore = t
-	}
+	limit()
 	res.Blocked = req.Block
 	blockedAt := now.UTC().Format(time.RFC3339)
 
@@ -259,7 +278,7 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 			if res.Claim == "" {
 				res.Claim = f.sec.GetAnnotations()[storage.ClaimAnnotation]
 			}
-			stripped, err := o.endOne(ctx, f, req, validAfter, blockedAt, now)
+			stripped, err := o.endOne(ctx, f, req, limit, blockedAt, now)
 			if err != nil {
 				failure = err
 				if storage.HasCredential(f.sec) {
@@ -315,7 +334,7 @@ func partial(err error) error { return fmt.Errorf("%w: %w", ErrPartial, err) }
 // endOne is one Secret's end: valid-after, the block's annotation, the strip,
 // in one update that names the resourceVersion read, read again after a
 // conflict. A reservation takes only the block.
-func (o Options) endOne(ctx context.Context, f owned, req EndRequest, validAfter, blockedAt string, now time.Time) (stripped bool, err error) {
+func (o Options) endOne(ctx context.Context, f owned, req EndRequest, limit func() string, blockedAt string, now time.Time) (stripped bool, err error) {
 	for attempt := 0; attempt < attempts; attempt++ {
 		sec, gerr := o.Client.CoreV1().Secrets(o.Namespace).Get(ctx, f.name, metav1.GetOptions{})
 		if apierrors.IsNotFound(gerr) {
@@ -342,6 +361,7 @@ func (o Options) endOne(ctx context.Context, f owned, req EndRequest, validAfter
 			set(storage.BlockedAnnotation, blockedAt)
 		}
 		if f.kind != kindReservation {
+			validAfter := limit()
 			if later, lerr := endpoints.LaterValidAfter(c.Annotations[endpoints.ValidAfterAnnotation], validAfter); lerr == nil {
 				set(endpoints.ValidAfterAnnotation, later)
 			} else {

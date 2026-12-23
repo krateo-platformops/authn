@@ -1755,7 +1755,8 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
 - It writes `authn.krateo.io/valid-after` (RFC 3339, whole seconds, UTC; rounded up) on the session and step-up Secrets,
   and **a token or a sign-in issued before it counts for nothing** at `/delegate` (an authn token, a delegated one
   included, and an identity provider's token), `/exchange` and `/pam/exchange`: `401 SessionEnded`. A Secret whose
-  valid-after can't be read refuses too. Without `before`, the moment is now; `before` (RFC 3339, at most a minute
+  valid-after can't be read refuses too. Without `before`, the moment is one second from the write, rounded up (a token is
+  signed a moment after its last check, and must not get past the limit); `before` (RFC 3339, at most a minute
   ahead of authn's clock, else `400`) ends only what was issued before it: a credential issued at or after it is kept,
   but valid-after is `before` all the same, and it never moves backwards. No `issued-at` counts as issued before.
   With `block: true`, `before` is not used: a block ends everything issued until now.
@@ -1768,7 +1769,7 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   username annotation is added first. A reserved or prefixed username (`krateo:pam:`, `krateo:delegated:`, `system:`)
   or a service identity's Secret is `409 NotAPerson`.
 - A sign-in that was under way when "end" ran (its request arrived before valid-after) stores nothing and is answered
-  `401 SessionEnded`; nothing sleeps or waits, and a request in the same second is refused once. "End" looks for the
+  `401 SessionEnded`; nothing sleeps or waits, and a request within the next two seconds is refused once. "End" looks for the
   person's Secrets a second time at the end, for one a sign-in created meanwhile. A person's very first sign-in that
   is under way and writes after that has no Secret with a limit to read: with `block: false` it completes, and
   `block: true` refuses it.
