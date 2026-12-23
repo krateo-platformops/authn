@@ -34,8 +34,12 @@ type oidcConfig struct {
 	AuthorizeURL      string
 	TokenURL          string
 	UserInfoURL       string
-	RedirectURI       string
-	ClientID          string
+	EndSessionURL     string
+	// ProviderSignOut is whether a sign-out ends the provider's session
+	// (spec.providerSignOut).
+	ProviderSignOut bool
+	RedirectURI     string
+	ClientID        string
 	// Public is true when the OIDCConfig names no clientSecret: no
 	// client_secret is sent, and a login must carry a PKCE verifier.
 	Public           bool
@@ -60,10 +64,13 @@ func (c *oidcConfig) httpClient() *http.Client {
 
 type TokenResponse struct {
 	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int    `json:"expires_in"`
-	Scope       string `json:"scope"`
-	IDToken     string `json:"id_token"`
+	// RefreshToken is used by a sign-out only (logout.go), to end the
+	// provider's session, and never kept.
+	RefreshToken string `json:"refresh_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope"`
+	IDToken      string `json:"id_token"`
 }
 
 type idToken struct {
@@ -128,6 +135,8 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 
 		OnlyAllowedGroups: cfg.Spec.OnlyAllowedGroups,
 		client:            client,
+		EndSessionURL:     cfg.Spec.EndSessionURL,
+		ProviderSignOut:   cfg.Spec.ProviderSignOut != nil,
 	}
 
 	// spec.onlyAllowedGroups is checked again here: an object may bypass the
@@ -165,15 +174,17 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 	return res, nil
 }
 
-// doLogin exchanges the authorization code for tokens and returns the
-// validated identity. codeVerifier is the PKCE verifier (RFC 7636) the client
-// generated for this authorization request, and every login must carry one,
-// public client or confidential: the verifier binds each authorization code to
-// the client that started the sign-in. An empty one is refused before the IdP
-// is called. A confidential client (!cfg.Public) also sends its client_secret.
-func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (idToken, error) {
+// exchangeCode exchanges the authorization code and returns the claims of the
+// validated ID token, and the token endpoint's answer. codeVerifier is the PKCE
+// verifier (RFC 7636) the client generated for this authorization request, and
+// every exchange must carry one, public client or confidential: the verifier
+// binds each authorization code to the client that asked for it. An empty one is
+// refused before the IdP is called. A confidential client (!cfg.Public) also
+// sends its client_secret.
+func exchangeCode(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (map[string]any, TokenResponse, error) {
+	var token TokenResponse
 	if codeVerifier == "" {
-		return idToken{}, status.BadRequest(CauseMissingCodeVerifier,
+		return nil, token, status.BadRequest(CauseMissingCodeVerifier,
 			fmt.Errorf("the %s header must carry the PKCE verifier (RFC 7636)", codeVerifierKey))
 	}
 	data := url.Values{}
@@ -189,20 +200,20 @@ func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (i
 	tokenReq, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL,
 		strings.NewReader(data.Encode()))
 	if err != nil {
-		return idToken{}, codeexchange.Failed(fmt.Errorf("failed to create request to token endpoint: %v", err))
+		return nil, token, codeexchange.Failed(fmt.Errorf("failed to create request to token endpoint: %v", err))
 	}
 	tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	tokenReq.Header.Set("Accept", "application/json")
 
 	resp, err := cfg.httpClient().Do(tokenReq)
 	if err != nil {
-		return idToken{}, codeexchange.Failed(fmt.Errorf("failed to send request to token endpoint: %v", err))
+		return nil, token, codeexchange.Failed(fmt.Errorf("failed to send request to token endpoint: %v", err))
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return idToken{}, codeexchange.Failed(fmt.Errorf("failed to read response body: %v", err))
+		return nil, token, codeexchange.Failed(fmt.Errorf("failed to read response body: %v", err))
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -211,22 +222,31 @@ func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (i
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(body, &answer)
-		return idToken{}, codeexchange.Refusal(resp.StatusCode, answer.Error,
+		return nil, token, codeexchange.Refusal(resp.StatusCode, answer.Error,
 			fmt.Errorf("token endpoint answered %d: %s", resp.StatusCode, string(body)))
 	}
 
-	var token TokenResponse
 	err = json.Unmarshal(body, &token)
 	if err != nil {
-		return idToken{}, codeexchange.Failed(fmt.Errorf("failed to unmarshal token response: %v", err))
+		return nil, token, codeexchange.Failed(fmt.Errorf("failed to unmarshal token response: %v", err))
 	}
 
 	claims, err := decodeJWT(token.IDToken)
 	if err != nil {
-		return idToken{}, status.Refused(CauseIDTokenInvalid, fmt.Errorf("failed to decode JWT token: %v", err))
+		return nil, token, status.Refused(CauseIDTokenInvalid, fmt.Errorf("failed to decode JWT token: %v", err))
 	}
 
 	if err := validateIDToken(claims, cfg.Issuer, cfg.ClientID, time.Now()); err != nil {
+		return nil, token, err
+	}
+	return claims, token, nil
+}
+
+// doLogin exchanges the authorization code for tokens (exchangeCode) and
+// returns the validated identity.
+func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (idToken, error) {
+	claims, token, err := exchangeCode(ctx, code, codeVerifier, cfg)
+	if err != nil {
 		return idToken{}, err
 	}
 

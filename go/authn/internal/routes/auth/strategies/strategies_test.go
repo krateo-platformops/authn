@@ -537,3 +537,45 @@ func TestOIDCStrategiesAdvertiseTheSecondFactorSignIn(t *testing.T) {
 		assert.NotContains(t, ext[name], "secondFactorAuthCodeURL", name)
 	}
 }
+
+// The sign-out's extensions are there for a provider with spec.providerSignOut
+// and an end-session endpoint, and for no other.
+func TestOIDCStrategiesAdvertiseTheProviderSignOut(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	item := func(name string, extra string) string {
+		return `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig","metadata":{"name":"` + name + `","namespace":"krateo-system"},
+			"spec":{"issuer":"https://idp.example","authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token",
+			"redirectURI":"https://portal.example/auth?kind=oidc","clientID":"portal"` + extra + `}}`
+	}
+	const on, end = `,"providerSignOut":{"sessions":"Current"}`, `,"endSessionURL":"https://idp.example/logout"`
+	list := `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfigList","metadata":{},"items":[` +
+		item("with", on+end) + `,` + item("without", end) + `,` + item("noEndpoint", on) + `]}`
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(list))
+	}))
+	t.Cleanup(api.Close)
+
+	rec := httptest.NewRecorder()
+	List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got []strategy
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got, 3)
+	for _, s := range got {
+		if s.Name != "with" {
+			assert.NotContains(t, s.Extensions, "signOutAuthCodeURL", s.Name)
+			assert.NotContains(t, s.Extensions, "signOutPath", s.Name)
+			continue
+		}
+		assert.Equal(t, "/oidc/logout", s.Extensions["signOutPath"])
+		u, err := url.Parse(s.Extensions["signOutAuthCodeURL"])
+		require.NoError(t, err)
+		assert.Equal(t, "none", u.Query().Get("prompt"))
+		assert.Equal(t, "https://portal.example/auth?kind=oidc", u.Query().Get("redirect_uri"))
+	}
+}

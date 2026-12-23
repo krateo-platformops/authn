@@ -12,9 +12,9 @@ type OIDCConfigSpec struct {
 
 	// TLSCA names a Secret key holding the PEM certificate(s) of the CA that
 	// signs the provider's certificate, trusted instead of the system roots for
-	// every call authn makes to the provider: discovery, token, UserInfo and
-	// signing keys. Set it for a provider with a private CA; omitted, the
-	// system roots verify it.
+	// every call authn makes to the provider: discovery, token, UserInfo,
+	// signing keys and end-session. Set it for a provider with a private CA;
+	// omitted, the system roots verify it.
 	//+optional
 	TLSCA *core.SecretKeySelector `json:"tlsCA,omitempty"`
 
@@ -90,6 +90,16 @@ type OIDCConfigSpec struct {
 	//+optional
 	SecondFactor *OIDCSecondFactor `json:"secondFactor,omitempty"`
 
+	// ProviderSignOut ends the person's session at the provider when they sign
+	// out (authn#284), server to server and without a question: the portal asks
+	// the provider for a code with prompt=none, and POST /oidc/logout exchanges
+	// it, ends the session and discards the tokens. It needs a provider whose
+	// end-session endpoint takes a refresh token, as Keycloak's does, and
+	// answers 204; the client must get refresh tokens. Omitted: not offered,
+	// and the portal goes to the provider's own sign-out page.
+	//+optional
+	ProviderSignOut *OIDCProviderSignOut `json:"providerSignOut,omitempty"`
+
 	//+optional
 	RESTActionRef *core.ObjectRef `json:"restActionRef,omitempty"`
 	//+optional
@@ -150,6 +160,18 @@ type OIDCStepUp struct {
 // an object stored before the field existed, sends it.
 func (s OIDCStepUp) IsSendMaxAge() bool {
 	return s.SendMaxAge == nil || *s.SendMaxAge
+}
+
+// OIDCProviderSignOut is how a sign-out ends the person's sessions at the
+// provider.
+type OIDCProviderSignOut struct {
+	// Sessions says which of the person's sessions at the provider end.
+	// Current: the one of the browser that signs out. The provider ends it for
+	// every application that shares it.
+	//+optional
+	// +kubebuilder:validation:Enum=Current
+	// +kubebuilder:default=Current
+	Sessions string `json:"sessions,omitempty"`
 }
 
 // OIDCSecondFactor maps the values of a token claim to the methods a person

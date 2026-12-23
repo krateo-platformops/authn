@@ -62,23 +62,33 @@ type LogoutResponse struct {
 
 type logout struct {
 	route
-	keys keySet
-	wait func(context.Context, time.Duration)
+	owner TokenOwner
+	wait  func(context.Context, time.Duration)
 }
 
 // LogoutRoute returns POST /logout (authn#192): a person ends all of their own
 // sign-ins, on every device, with their own token. Nobody else's: the token
 // says whose.
 func LogoutRoute(opts LogoutOptions) routes.Route {
-	keys := keySet{opts.KeyID: opts.PublicKey}
-	for _, k := range opts.PreviousKeys {
-		keys[k.KID] = k.Pub
-	}
 	wait := opts.wait
 	if wait == nil {
 		wait = waitFor
 	}
-	return &logout{route: route{rc: opts.RestConfig, opts: opts.Options, path: LogoutPath, name: "logout"}, keys: keys, wait: wait}
+	return &logout{route: route{rc: opts.RestConfig, opts: opts.Options, path: LogoutPath, name: "logout"},
+		owner: NewTokenOwner(opts.PublicKey, opts.KeyID, opts.PreviousKeys), wait: wait}
+}
+
+// TokenOwner reads whose own sign-in token a request carries.
+type TokenOwner struct{ keys keySet }
+
+// NewTokenOwner accepts tokens signed with authn's key or one of its previous
+// ones.
+func NewTokenOwner(pub *rsa.PublicKey, kid string, previous []jwks.Key) TokenOwner {
+	keys := keySet{kid: pub}
+	for _, k := range previous {
+		keys[k.KID] = k.Pub
+	}
+	return TokenOwner{keys: keys}
 }
 
 // keySet resolves authn's own verification keys by kid.
@@ -107,13 +117,14 @@ func (r *logout) now() time.Time {
 	return time.Now()
 }
 
-// person is the person whose own sign-in token the request carries. A token
+// Person is the person whose own sign-in token the request carries. A token
 // that says it is somebody's but isn't theirs to sign out with (a delegated
-// one, a service's, one addressed to an audience) is refused NotAPerson.
+// one, a service's, one addressed to an audience) is refused NotAPerson. An
+// ended token is accepted: signing out is what it is still good for.
 //
 // The record holds what the verified token says, for that refusal too; its
 // Username is empty when nothing was verified.
-func (r *logout) person(req *http.Request) (sessions.SignOutRequest, auditlog.LogoutRecord, error) {
+func (r TokenOwner) Person(req *http.Request) (sessions.SignOutRequest, auditlog.LogoutRecord, error) {
 	var who sessions.SignOutRequest
 	var rec auditlog.LogoutRecord
 	unauthorized := func(cause status.CauseType, msg string) error {
@@ -141,6 +152,13 @@ func (r *logout) person(req *http.Request) (sessions.SignOutRequest, auditlog.Lo
 	return who, rec, nil
 }
 
+// Challenge names the scheme a 401 asks for; it does nothing for another error.
+func Challenge(wri http.ResponseWriter, err error) {
+	if status.FromError(err).Code == http.StatusUnauthorized {
+		wri.Header().Set("WWW-Authenticate", `Bearer realm="krateo"`)
+	}
+}
+
 func notTheirs() error {
 	return status.Refused(CauseNotAPerson, errors.New("only a person can sign out, with the token of their own sign-in"))
 }
@@ -152,7 +170,7 @@ func (r *logout) Handler() http.HandlerFunc {
 			status.LogFailure(*log, err).Msg("logout refused or failed")
 			encode.Refusal(wri, err)
 		}
-		who, rec, err := r.person(req)
+		who, rec, err := r.owner.Person(req)
 		// Every decision about a verified token is one record.
 		record := func(outcome string, code int) {
 			if rec.Username == "" {
@@ -162,9 +180,7 @@ func (r *logout) Handler() http.HandlerFunc {
 			r.opts.Audit.Logout(req, rec)
 		}
 		if err != nil {
-			if status.FromError(err).Code == http.StatusUnauthorized {
-				wri.Header().Set("WWW-Authenticate", `Bearer realm="krateo"`)
-			}
+			Challenge(wri, err)
 			record(audit.OutcomeDenied, http.StatusForbidden)
 			fail(err)
 			return
@@ -213,4 +229,17 @@ func (r *logout) signOut(ctx context.Context, log zerolog.Logger, who sessions.S
 // workContext is the work's own: it outlives the caller's, and is bounded.
 func (r *logout) workContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), logoutWork)
+}
+
+// ClaimsReader reads whose a username's sessions are, from the person's Secrets
+// (sessions.Claims): what the sign-out at a provider compares its answer with.
+func ClaimsReader(rc *rest.Config, opts Options) func(context.Context, zerolog.Logger, string) ([]string, error) {
+	r := &route{rc: rc, opts: opts}
+	return func(ctx context.Context, log zerolog.Logger, username string) ([]string, error) {
+		o, err := r.options(log)
+		if err != nil {
+			return nil, err
+		}
+		return sessions.Claims(ctx, o, username)
+	}
 }

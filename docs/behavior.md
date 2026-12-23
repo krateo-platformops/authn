@@ -647,7 +647,7 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   (it supplies the issuer); its endpoints are applied only when some endpoint is unset.
 - `spec.tlsCA` (optional Secret key selector, #296): PEM certificate(s) of the CA that signs the
   provider's certificate, trusted **instead of** the system roots for every call authn makes to it:
-  discovery (sign-in, `/strategies`, `/delegate`), token, UserInfo and signing keys. Omitted, the system
+  discovery (sign-in, `/strategies`, `/delegate`), token, UserInfo, signing keys and end-session. Omitted, the system
   roots verify it. The certificate is always verified; there is no switch to turn that off. The Secret is
   read on every sign-in, so a new CA counts from the next one. A Secret that can't be read fails with
   `500 OIDCConfigLookupFailed`, a key without a certificate with `500 OIDCConfigInvalid`, never with a
@@ -1982,8 +1982,9 @@ The frontend consumes `/strategies` to render the login page and the login respo
 trace-context headers `traceparent`/`tracestate`/`baggage` (`main.go:257-270`).
 
 ### Logout
-authn holds no OIDC session: it exchanges the authorization code server-side, so the
-browser never holds an `id_token`, and authn has no logout endpoint for OIDC. The portal
+`POST /logout` ends the person's access to Krateo, and never the session at the identity
+provider. authn holds no OIDC session: it exchanges the authorization code server-side, so the
+browser never holds an `id_token`. Without `spec.providerSignOut` (below) the portal
 does RP-initiated logout (OpenID Connect RP-Initiated Logout 1.0) itself: it redirects
 to `extensions.endSessionURL` from `/strategies` with `client_id` (`extensions.clientID`)
 and its own `post_logout_redirect_uri`, with no `id_token_hint`. Without the hint Keycloak
@@ -1993,5 +1994,17 @@ The IdP client must register the post-logout URI the portal sends (`https://port
 or the IdP refuses the request. An OIDCConfig with no
 `end_session_endpoint` (discovery) and no `spec.endSessionURL` has no `endSessionURL`
 key, and the portal can only drop its own state. authn JWTs and credentials are not
-revoked by a logout: they stay valid until they expire, for example alice's after she
-logs out at the IdP.
+revoked by a logout at the IdP: they stay valid until they expire or `POST /logout` ends them.
+
+**Without a question (`spec.providerSignOut`, authn#284).** `/strategies` then carries
+`extensions.signOutAuthCodeURL`, the authorization request with `prompt=none` and without `acr_values` and
+`max_age`, and `extensions.signOutPath`. After `POST /logout` the portal goes there, and the provider sends
+the browser straight back with a code, or with `login_required` when it has no session. The portal posts the
+code to `/oidc/logout` with the token `POST /logout` ended. authn exchanges it, validates the ID token as at a
+sign-in, and compares its `iss` and `sub` with the identity the person's own Secrets carry
+(`authn.krateo.io/claim`): if somebody else has signed in at the provider in that browser since, their session stays
+and the answer is `none`. Otherwise authn posts the refresh token to the end-session endpoint and discards all
+tokens. Only a `204` counts as ended; anything else, and more than five seconds, is `unconfirmed`.
+`sessions: Current` ends the session of that browser, for every application that shares it at the provider, and no other
+device's. The provider must accept a refresh token at its end-session endpoint, which RP-Initiated Logout doesn't
+define: Keycloak does. Use it only where the client gets refresh tokens. `hack/e2e/keycloak/signout.sh` runs it on a real Keycloak.

@@ -2,8 +2,10 @@ package sessions
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/plumbing/endpoints"
 )
 
@@ -51,4 +53,20 @@ func latestLimit(found []owned) time.Time {
 		}
 	}
 	return latest
+}
+
+// Claims are the identities the person's own Secrets carry (storage.EncodeClaim),
+// each once: who the provider's sign-ins of this username belong to.
+func Claims(ctx context.Context, o Options, username string) ([]string, error) {
+	found, err := o.find(ctx, username, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, f := range found {
+		if c := f.sec.GetAnnotations()[storage.ClaimAnnotation]; c != "" && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }

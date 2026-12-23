@@ -240,6 +240,11 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		Options: sessionsOptions(o), RestConfig: o.RestConfig,
 		PublicKey: &o.PrivateKey.PublicKey, KeyID: o.KeyID, PreviousKeys: o.PreviousKeys,
 	}))
+	// And then the provider's session of the browser that signs out (authn#284).
+	all = append(all, oidc.Logout(o.RestConfig, oidc.LogoutOptions{
+		Owner:  sessionsroute.NewTokenOwner(&o.PrivateKey.PublicKey, o.KeyID, o.PreviousKeys),
+		Claims: sessionsroute.ClaimsReader(o.RestConfig, sessionsOptions(o)),
+	}))
 
 	all = append(all, token.Route(token.Options{
 		RestConfig:  o.RestConfig,
