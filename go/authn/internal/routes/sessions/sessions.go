@@ -172,7 +172,9 @@ func parse(req *http.Request, end bool) (request, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&b); err != nil {
-		return out, status.BadRequest(CauseInvalidRequestBody, fmt.Errorf("the body is not the JSON this call reads: %w", err))
+		// Not the decoder's error: it repeats a piece of the body, and the error
+		// is logged.
+		return out, status.BadRequest(CauseInvalidRequestBody, errors.New("the body is not the JSON object this call reads, or has a field it doesn't know"))
 	}
 	if b.Username == nil || *b.Username == "" {
 		return out, status.BadRequest(CauseMissingUsername, errors.New(`the body must carry "username"`))

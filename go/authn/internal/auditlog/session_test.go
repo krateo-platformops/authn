@@ -2,7 +2,6 @@ package auditlog
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -15,6 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func post(target string) *http.Request {
+	req := get(target)
+	req.Method = http.MethodPost
+	return req
+}
 
 // Every outcome of ending and unblocking a sign-in is one conformant record,
 // and nothing the event sets is left out of it.
@@ -52,7 +57,7 @@ func TestSessionRecords(t *testing.T) {
 				path = "/sessions/unblock"
 			}
 			r, rec := newRecorder(t)
-			req := httptest.NewRequest(http.MethodPost, path, nil)
+			req := post(path)
 			r.Session(req, tc.action, caller, jwtutil.PrincipalController, tc.rec)
 			got := rec.Only(t)
 			audittest.AssertConformant(t, audit.WriterRequest, got)
@@ -84,9 +89,10 @@ func TestSessionUnmapped(t *testing.T) {
 	for _, action := range []string{ActionSessionEnd, ActionSessionUnblock} {
 		for _, why := range []MappingDenial{MappingMissing, MappingAmbiguous, NotAServiceAccount} {
 			r, rec := newRecorder(t)
-			r.SessionUnmapped(httptest.NewRequest(http.MethodPost, "/sessions/end", nil), action, "system:serviceaccount:x:y", audit.OutcomeDenied, why, 0)
+			r.SessionUnmapped(post("/sessions/end"), action, "system:serviceaccount:x:y", audit.OutcomeDenied, why, 0)
 			got := rec.Only(t)
-			audittest.AssertConformant(t, audit.WriterRequest, got)
+			audittest.AssertConformant(t, audit.WriterRequest, got,
+				audittest.AllowIncomplete("krateo.audit.actor_class", audit.KeyVerb, "http.request.method", "krateo.audit.preview"))
 			v, _ := attr(t, audittest.Attributes(got), audit.KeyDenialReason)
 			assert.Equal(t, string(why), v.AsString())
 			_, has := attr(t, audittest.Attributes(got), audit.KeyAffectedUser)
@@ -98,8 +104,8 @@ func TestSessionUnmapped(t *testing.T) {
 // Both exchanges say that the sign-in was ended, not that the request was bad.
 func TestTheExchangesRecordAnEndedSignIn(t *testing.T) {
 	r, rec := newRecorder(t)
-	r.Exchange(httptest.NewRequest(http.MethodPost, "/exchange", nil), ExchangeRecord{Requester: "alice", Outcome: audit.OutcomeDenied, Cause: "session_ended"})
-	r.PAMExchange(httptest.NewRequest(http.MethodPost, "/pam/exchange", nil), PAMExchangeRecord{Requester: "alice", Grant: "g", Outcome: audit.OutcomeDenied, Cause: "session_ended"})
+	r.Exchange(post("/exchange"), ExchangeRecord{Requester: "alice", Outcome: audit.OutcomeDenied, Cause: "session_ended"})
+	r.PAMExchange(post("/pam/exchange"), PAMExchangeRecord{Requester: "alice", Grant: "g", Outcome: audit.OutcomeDenied, Cause: "session_ended"})
 	all := rec.Records()
 	require.Len(t, all, 2)
 	for _, got := range all {

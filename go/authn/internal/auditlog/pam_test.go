@@ -25,6 +25,7 @@ func TestPAMExchangeReasonsAndApprover(t *testing.T) {
 		"grant_not_approved":        "grant_not_approved",
 		"requester_mismatch":        "requester_mismatch",
 		"credential_grant_mismatch": "credential_grant_mismatch",
+		"session_ended":             audit.DenialReasonSessionEnded,
 	}
 	require.Len(t, pamDenialReasons, len(reasons))
 	for cause, want := range reasons {

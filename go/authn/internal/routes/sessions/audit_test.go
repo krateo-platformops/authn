@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/logtest"
 	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,6 +79,54 @@ func TestEveryCallIsRecorded(t *testing.T) {
 			if has {
 				assert.Equal(t, tc.removed, n)
 			}
+		})
+	}
+}
+
+// No log line of either call names the person, the identity or what the caller
+// sent, whatever the outcome: the audit record carries it.
+func TestNoLogLineNamesThePerson(t *testing.T) {
+	user := logtest.User
+	for name, tc := range map[string]struct {
+		path, body string
+		broken     bool
+		code       int
+	}{
+		"ended":              {EndPath, `{"username":"` + user + `","block":true}`, false, 200},
+		"a write fails":      {EndPath, `{"username":"` + user + `","block":true}`, true, 503},
+		"another identity":   {EndPath, `{"username":"` + user + `","block":true,"claimant":{"strategy":"oidc","issuer":"idp","subject":"` + logtest.Marker + `-x"}}`, false, 409},
+		"not JSON":           {EndPath, user, false, 400},
+		"an unknown field":   {EndPath, `{"` + user + `":1}`, false, 400},
+		"a cause by name":    {EndPath, `{"username":"` + user + `","block":true,"cause":{"name":"` + user + `"}}`, false, 400},
+		"unblocked":          {UnblockPath, `{"username":"` + user + `"}`, false, 200},
+		"unblock, a failure": {UnblockPath, `{"username":"` + user + `"}`, true, 503},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sec := secret(user+"-clientconfig", user)
+			if tc.path == UnblockPath {
+				sec.Annotations[storage.BlockedAnnotation] = "2026-12-23T09:00:00Z"
+			}
+			c := fake.NewSimpleClientset(sec)
+			if tc.broken {
+				c.PrependReactor("update", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("secrets \"" + user + "-clientconfig\" is forbidden")
+				})
+			}
+			opts := Options{Audience: "authn", Naming: storage.Naming{Exact: true}, Client: c, Namespace: "krateo-system",
+				People: &memStore{objs: map[string]*people.Person{}}}
+			rc := apiserver(t, optedIn)
+			h := EndRoute(rc, opts).Handler()
+			if tc.path == UnblockPath {
+				h = UnblockRoute(rc, opts).Handler()
+			}
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer sa-token")
+			req, logs := logtest.Request(req)
+			resp := httptest.NewRecorder()
+			h.ServeHTTP(resp, req)
+			require.Equal(t, tc.code, resp.Code, resp.Body.String())
+			logtest.NoIdentity(t, logs)
+			assert.NotContains(t, resp.Body.String(), logtest.Marker, "nor does the answer")
 		})
 	}
 }
