@@ -1,7 +1,11 @@
 package oidc
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,11 +15,13 @@ import (
 
 	"github.com/krateo-platformops/audit/audittest"
 	oidcv1alpha1 "github.com/krateo-platformops/authn/apis/authn/oidc/v1alpha1"
+	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/configtest/realgen"
 	"github.com/krateo-platformops/authn/internal/helpers/restaction"
 	xcontext "github.com/krateo-platformops/plumbing/context"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
@@ -312,6 +318,67 @@ func TestStepUpChecksTheMethodToo(t *testing.T) {
 		assert.Equal(t, "SignInMethodNotAllowed", causeOf(t, rec))
 		assert.Zero(t, real.CSRs())
 	})
+}
+
+// The log line somebody reads on a running installation before they turn Record
+// into Require: it says whether the provider proved the second factor and by
+// which of the mapping's methods, and never what the provider sent. The values
+// are the ones Keycloak sends with a code, with a code app set up in the same
+// round, and with no method at all.
+func TestStepUpGrantedLineSaysWhatTheProviderProved(t *testing.T) {
+	recording := strings.Replace(keycloakSecondFactor, `{"methods"`, `{"stepUp":"Record","methods"`, 1)
+	for _, tc := range []struct {
+		name    string
+		spec    string
+		amr     []any
+		proven  any
+		methods any
+	}{
+		{"Record, a code", recording, []any{"otp", "pwd"}, true, []any{"password", "otp"}},
+		{"Record, a code app set up in this round", recording, []any{"pwd"}, false, []any{"password"}},
+		{"Record, no method", recording, []any{}, false, []any{}},
+		{"Record, a value outside the mapping", recording, []any{"pwd", "canary-method"}, false, []any{"password"}},
+		{"Require, a code", keycloakSecondFactor, []any{"otp", "pwd"}, true, []any{"password", "otp"}},
+		{"no block", "", []any{"otp", "pwd"}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := `"stepUp":` + stepUpGold
+			if tc.spec != "" {
+				spec += "," + tc.spec
+			}
+			rc := oidcEnv(t, spec, map[string]any{
+				"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix()), "groups": []any{"devs"}, "amr": tc.amr,
+			})
+			key, err := rsa.GenerateKey(rand.Reader, 2048)
+			require.NoError(t, err)
+			audit, _ := auditlogtest.New(t)
+			gen := &stepUpGenerator{notAfter: time.Now().Add(time.Hour), real: realgen.NewWith(t, admins(t))}
+			route := StepUp(t.Context(), rc, StepUpOptions{KubeconfigGenerator: gen, Audit: audit, JwtPrivateKey: key, JwtKeyID: "k"})
+
+			var log bytes.Buffer
+			req := httptest.NewRequest(http.MethodPost, StepUpPath+"?name=kc", nil)
+			req.Header.Set("X-Auth-Code", "code")
+			req.Header.Set("X-Code-Verifier", testCodeVerifier)
+			req = req.WithContext(zerolog.New(&log).WithContext(req.Context()))
+			rec := httptest.NewRecorder()
+			auditlog.Middleware(route.Handler()).ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+			var granted []map[string]any
+			for _, line := range strings.Split(strings.TrimSpace(log.String()), "\n") {
+				var m map[string]any
+				require.NoError(t, json.Unmarshal([]byte(line), &m), line)
+				if m["message"] == "step-up granted" {
+					granted = append(granted, m)
+				}
+			}
+			require.Len(t, granted, 1, log.String())
+			assert.Equal(t, "info", granted[0]["level"])
+			assert.Equal(t, tc.proven, granted[0]["secondFactorProven"])
+			assert.Equal(t, tc.methods, granted[0]["methods"])
+			assert.NotContains(t, log.String(), "canary-method")
+		})
+	}
 }
 
 func TestCheckStepUpMethod(t *testing.T) {
