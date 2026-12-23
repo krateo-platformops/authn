@@ -177,7 +177,7 @@ func TestLogoutAcceptsATokenOfThePreviousKey(t *testing.T) {
 	r := LogoutRoute(LogoutOptions{PublicKey: &next.PublicKey, KeyID: "k2", PreviousKeys: []jwks.Key{{KID: "k1", Pub: &l.key.PublicKey}}}).(*logout)
 	req := httptest.NewRequest(http.MethodPost, LogoutPath, nil)
 	req.Header.Set("Authorization", "Bearer "+l.token(t, nil))
-	who, err := r.person(req)
+	who, _, err := r.person(req)
 	require.NoError(t, err)
 	assert.Equal(t, "alice", who.Username)
 	assert.WithinDuration(t, time.Now(), who.IssuedAt, 2*time.Second)

@@ -1883,6 +1883,11 @@ on the person's Secret, never what the caller typed. An end says how many creden
 person, and the moment before which nothing counts. The caller's `cause` is recorded as its statement
 (`krateo.audit.asserted.cause_ref.*`); authn doesn't check it.
 
+A `POST /logout` is one record too, `authn.logout`: the person is `user.name`, and nobody is an affected user. It says how many
+credentials were removed and the moment before which nothing counts, `krateo.audit.no_change` when there was nothing left to end, and on a
+failure how many credentials are left. A verified token that isn't a person's own sign-in is recorded as refused
+(`subject_not_a_person`); a token that doesn't verify has no record.
+
 **Local accounts.** Both calls work for a basic `User`'s person too; the `claimant` is then `{"strategy": "basic",
 "issuer": "<the User's namespace>", "subject": "<the User's name>"}`. Always send it: a local account can have the same
 name as a person of an identity provider, and without it the call ends whoever holds the name. The block and the

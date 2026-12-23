@@ -47,13 +47,13 @@ Curated history, newest first. Durable decisions live in
 - **Fixed:** an issuance waited up to 5 minutes for the cluster's signer, while the public listener closes a response after 50 seconds and the internal
   one after 20. With a slow signer the credential was stored and the caller got a connection that ended without a status. The wait now ends 10 seconds
   before the listener's limit: the caller gets `500 IssuanceFailed`, and nothing is stored (authn#287).
+
 ## 2026-12-23 (unreleased) — sign out everywhere (authn#192)
 - **Added:** `POST /logout` on the public listener: a person ends all of their own sign-ins, on every device, with their own token. No block. It answers
   once a new sign-in is accepted again.
 - **Added:** a sign-in refused `401 SessionEnded` because it began just before the limit carries `Retry-After`, and so does every refused sign-in that
   names a waiting time; browsers can read the header across origins.
-
-
+- **Audit** (v0.31.0): every logout with a verified token is one record, `authn.logout`: the person is the actor, with the number of credentials removed.
 
 ## 2026-12-23 (unreleased) — a delegated token ends with the token it came from
 - **Fixed:** the rest of the subject token's life was worked out before the wait for the delegated credential's certificate, so a delegated token could
@@ -1214,6 +1214,7 @@ couldn't. A live read on a test installation and a demo installation found it wh
 release build now passes the tag and commit (`release-tag.yaml` → `build_args`), and the
 Dockerfile injects them with `-ldflags -X main.Version / main.Build`. A build without
 them, such as a PR validation or a local build, reports `dev`.
+
 ## 2026-11-03 — `/strategies` answers `application/json`
 
 `GET /strategies` set `Content-Type` after `WriteHeader(200)`, so the header was dropped and
@@ -1278,6 +1279,7 @@ step-up, serviceaccount and OIDC login refusals use it. Basic, ldap and the `400
 missing `name` or code log at warn directly. No response changed. Basic and ldap still
 answer `403` when the apiserver or LDAP server is unreachable, so those log at warn until
 they get a `5xx`.
+
 ## 2026-11-02 — The signing key can be rotated without signing everyone out
 
 The JWT docs described rotation as publishing the old and new keys together, but authn's
@@ -1333,6 +1335,7 @@ every team that owns a consumer of authn checked its code, charts, scripts and d
 none calls it. Credentials are read in-cluster from the `<user>-clientconfig` Secrets,
 under RBAC, so the route is removed, together with the storage layer's read path that only
 it used. Requests to `/info` now get `404`.
+
 ## 2026-10-31 — `/strategies` tells the portal how to ask for a step-up
 
 The portal had no way to learn which OIDC providers support step-up, or which `acr_values`
@@ -1346,6 +1349,7 @@ values are hardcoded in the portal. The keys are added only when step-up is enab
 clients see no change. `spec.stepUp.acrValues` now also refuses an empty value, which would
 have matched an ID token with no `acr` at all, and a value containing whitespace, which
 can't be sent in the space-separated `acr_values`. Both answer `StepUpMisconfigured`.
+
 ## 2026-10-31 — The OIDC `authCodeURL` state is printable; Keycloak refused 1 login in 8
 
 `authCodeURL` built `state` from 32 raw random bytes. The URL therefore carried binary

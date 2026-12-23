@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/krateo-platformops/audit"
+	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/helpers/encode"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
@@ -108,29 +110,35 @@ func (r *logout) now() time.Time {
 // person is the person whose own sign-in token the request carries. A token
 // that says it is somebody's but isn't theirs to sign out with (a delegated
 // one, a service's, one addressed to an audience) is refused NotAPerson.
-func (r *logout) person(req *http.Request) (sessions.SignOutRequest, error) {
+//
+// The record holds what the verified token says, for that refusal too; its
+// Username is empty when nothing was verified.
+func (r *logout) person(req *http.Request) (sessions.SignOutRequest, auditlog.LogoutRecord, error) {
 	var who sessions.SignOutRequest
+	var rec auditlog.LogoutRecord
 	unauthorized := func(cause status.CauseType, msg string) error {
 		return status.CauseError{Code: http.StatusUnauthorized, Cause: cause, Err: errors.New(msg)}
 	}
 	bearer, ok := serviceaccount.BearerToken(req)
 	if !ok {
-		return who, unauthorized(serviceaccount.CauseMissingBearer, "the person's token must be sent as Authorization: Bearer")
+		return who, rec, unauthorized(serviceaccount.CauseMissingBearer, "the person's token must be sent as Authorization: Bearer")
 	}
 	claims, err := jwtutil.ValidateClaimsWithKeySource(r.keys, bearer)
 	switch {
 	case errors.Is(err, jwtutil.ErrTokenExpired):
-		return who, unauthorized(CauseTokenExpired, "the token has expired: nothing was ended")
+		return who, rec, unauthorized(CauseTokenExpired, "the token has expired: nothing was ended")
 	case err != nil || claims.Username == "":
-		return who, unauthorized(CauseTokenInvalid, "the token isn't a valid authn token")
-	case claims.Principal != jwtutil.PrincipalHuman || claims.Act != nil || len(claims.Audience) > 0:
-		return who, notTheirs()
+		return who, rec, unauthorized(CauseTokenInvalid, "the token isn't a valid authn token")
+	}
+	rec = auditlog.LogoutRecord{Username: claims.Username, Roles: claims.Groups, Principal: claims.Principal}
+	if claims.Principal != jwtutil.PrincipalHuman || claims.Act != nil || len(claims.Audience) > 0 {
+		return who, rec, notTheirs()
 	}
 	who.Username = claims.Username
 	if claims.IssuedAt != nil {
 		who.IssuedAt = claims.IssuedAt.Time
 	}
-	return who, nil
+	return who, rec, nil
 }
 
 func notTheirs() error {
@@ -144,26 +152,39 @@ func (r *logout) Handler() http.HandlerFunc {
 			status.LogFailure(*log, err).Msg("logout refused or failed")
 			encode.Refusal(wri, err)
 		}
-		who, err := r.person(req)
+		who, rec, err := r.person(req)
+		// Every decision about a verified token is one record.
+		record := func(outcome string, code int) {
+			if rec.Username == "" {
+				return
+			}
+			rec.Outcome, rec.StatusCode = outcome, code
+			r.opts.Audit.Logout(req, rec)
+		}
 		if err != nil {
 			if status.FromError(err).Code == http.StatusUnauthorized {
 				wri.Header().Set("WWW-Authenticate", `Bearer realm="krateo"`)
 			}
+			record(audit.OutcomeDenied, http.StatusForbidden)
 			fail(err)
 			return
 		}
 		res, err := r.signOut(req.Context(), *log, who)
+		rec.Ended, rec.Removed, rec.Remaining, rec.IssuedBefore = res.Ended, res.CredentialsRemoved, res.CredentialsRemaining, res.IssuedBefore
 		switch {
 		case errors.Is(err, sessions.ErrNotAPerson):
+			record(audit.OutcomeDenied, http.StatusForbidden)
 			fail(notTheirs())
 			return
 		case err != nil:
 			// Answered at once, never after the wait: the caller repeats it.
 			failure := failed(err)
 			failure.RetryAfter = logoutRetry
+			record(audit.OutcomeFailure, status.FromError(failure).Code)
 			fail(failure)
 			return
 		}
+		record(audit.OutcomeSuccess, http.StatusOK)
 		log.Info().Bool("ended", res.Ended).Int("removed", res.CredentialsRemoved).Msg("logout done")
 		// The access ended with the writes above. A sign-in that begins before
 		// valid-after is refused, so the answer says "done" once it has passed:
