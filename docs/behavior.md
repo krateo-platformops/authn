@@ -1914,6 +1914,9 @@ What a stripped Secret does elsewhere in authn:
   against the shape (a claim and a strategy, no credential), and counts it `stripped`, not
   `skipped`: no certificate to read is not an error there. A marker on a Secret that
   isn't shaped so is warned about by `secret.uid`, counted `skipped` and not written.
+  Its line at start, `identity annotation backfill done`, carries `stripped` and `strippedUnnamed`: how many of them
+  don't record their username. **Before switching `exactUsernames` on, `strippedUnnamed` must be 0**; each one is a person
+  who would be refused their own name until an administrator adds `authn.krateo.io/username`.
 - **Readers** (snowplow, core-provider) find a Secret with no certificate where they
   expect an expired one; either way the person has no valid credential until they sign in.
 
