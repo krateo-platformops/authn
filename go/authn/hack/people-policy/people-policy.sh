@@ -49,9 +49,11 @@ BLOCKED="unblock the person first"
 
 # The policy takes effect a moment after its binding: wait until it refuses.
 for _ in $(seq 1 60); do
-  if person probe Active | kubectl create --dry-run=server -f - 2>&1 | grep -qF "$ONLY"; then READY=1; break; fi; sleep 1
+  # Not a pipe into grep: with pipefail, the refusal waited for would be the pipe's own failure.
+  OUT=$(person probe Active | kubectl create --dry-run=server -f - 2>&1)
+  if grep -qF "$ONLY" <<<"$OUT"; then READY=1; break; fi; sleep 1
 done
-[[ ${READY:-} == 1 ]] || die "the policy never refused anything within a minute"
+[[ ${READY:-} == 1 ]] || die "the policy never refused anything within a minute; the last answer: $OUT"
 
 echo "== who writes"
 expect deny "an administrator creates one" "$ONLY" create mallory Active
