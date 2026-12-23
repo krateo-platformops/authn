@@ -1861,6 +1861,11 @@ minutes (`internal/credentialstrip`) that removes the credential from it and kee
   RFC3339 UTC. It marks an *intentional* strip, so a consumer (snowplow) can tell it from
   a Secret that lost its data by format drift. A sign-in rewrites the whole Secret and so
   removes it; a Secret that carries it and holds no credential is `done` (no write).
+- **Added when missing:** the annotation `authn.krateo.io/username`, taken from the certificate before it goes. With `exactUsernames` off a sign-in
+  doesn't write it, and once the certificate is gone nothing else would say whose the Secret is: after `exactUsernames` was switched on, the
+  person would be refused their own name. An existing value is never changed, and an unreadable certificate records nothing. `POST /sessions/end`
+  does the same. A credential stripped by 0.88.0 or earlier with `exactUsernames` off lacks it: before switching on, an administrator adds the
+  annotation, with the username the claim belongs to.
 
 A Secret is stripped only when **all** hold; otherwise it is left as it is:
 

@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — a stripped credential still says whose it was
+- **Fixed:** with `exactUsernames` off, a stripped session Secret (`expiredCredentials.strip`, `POST /sessions/end`) no longer said whose it was. After
+  `exactUsernames` was switched on, the person was refused their own name. The strip now records the username first.
+
 ## 2026-12-23 (unreleased) — a block ends everything
 - **Fixed:** `POST /sessions/end` with `block: true` and `before` kept a credential issued after `before` and wrote `before` as valid-after. A block now
   ends everything issued until now; `before` works only with `block: false` (authn#260).
