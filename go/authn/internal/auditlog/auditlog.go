@@ -202,7 +202,7 @@ func methodOf(verb string) string {
 		return http.MethodPatch
 	case "delete":
 		return http.MethodDelete
-	case "get", "kept":
+	case "get", "list", "kept":
 		// A kept credential was read, and nothing written (authn#181).
 		return http.MethodGet
 	}

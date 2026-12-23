@@ -3,7 +3,6 @@ package people
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube"
@@ -64,25 +63,6 @@ type session struct {
 	blocked string
 }
 
-func isSessionName(name string) bool {
-	return strings.HasSuffix(name, endpoints.ClientConfigSuffix) && len(name) > len(endpoints.ClientConfigSuffix) &&
-		!storage.IsStepUpSecretName(name) && !storage.IsDelegatedSecretName(name)
-}
-
-// usernameOf is the username a session Secret was issued to: its annotation,
-// else its certificate's CommonName (the identity backfill reads it the same
-// way), else "". Never the Secret's name: that is a lossy rewrite (john.doe's
-// is johndoe-clientconfig).
-func usernameOf(sec *corev1.Secret) string {
-	if u := sec.GetAnnotations()[storage.UsernameAnnotation]; u != "" {
-		return u
-	}
-	if crt, err := kube.ParseCertificateBase64(string(sec.Data[storage.ClientCertLabel])); err == nil {
-		return crt.Subject.CommonName
-	}
-	return ""
-}
-
 // personStrategy: the strategies whose credential is a person's.
 func personStrategy(s storage.Strategy) bool {
 	principal, ok := storage.PrincipalFor(s, "")
@@ -95,14 +75,14 @@ func personStrategy(s storage.Strategy) bool {
 func readSession(sec *corev1.Secret) (s session, isPerson, named bool) {
 	ann := sec.GetAnnotations()
 	strategy := storage.Strategy(ann[storage.StrategyAnnotation])
-	if !isSessionName(sec.Name) || !personStrategy(strategy) {
+	if !storage.IsSessionSecretName(sec.Name) || !personStrategy(strategy) {
 		return session{}, false, false
 	}
 	groups := storage.SplitGroups(ann[storage.GroupsAnnotation])
 	if !slices.Contains(groups, userinfo.HumanGroup) {
 		return session{}, false, false
 	}
-	username := usernameOf(sec)
+	username := storage.IssuedTo(sec)
 	if username == "" {
 		return session{}, true, false
 	}
@@ -336,7 +316,7 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 					if s.blocked == "" {
 						annotate(sec, s.username)
 					}
-				case !isPerson && isSessionName(sec.Name) && sec.GetAnnotations()[storage.BlockedAnnotation] != "" &&
+				case !isPerson && storage.IsSessionSecretName(sec.Name) && sec.GetAnnotations()[storage.BlockedAnnotation] != "" &&
 					sec.GetAnnotations()[storage.UsernameAnnotation] != "":
 					// A blocked reservation: no longer a plain one, and a block.
 					u := sec.GetAnnotations()[storage.UsernameAnnotation]
@@ -345,7 +325,7 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 					write(u, blockFrom(sec, applyBlocked))
 				case isPerson:
 					res.Unnamed++
-				case storage.IsReservation(sec) && isSessionName(sec.Name):
+				case storage.IsReservation(sec) && storage.IsSessionSecretName(sec.Name):
 					// A reservation has no certificate: its username is the annotation's.
 					if u := sec.GetAnnotations()[storage.UsernameAnnotation]; u != "" {
 						res.Reservations++

@@ -47,6 +47,14 @@ type ServiceAccountSpec struct {
 	// +optional
 	UsernameCheck *UsernameCheck `json:"usernameCheck,omitempty"`
 
+	// UsernameLookup lets this service ask authn which usernames belong to an
+	// identity it names, through POST /usernames/lookup on authn's internal
+	// listener (an identity-lifecycle controller, for one). It tells more than
+	// UsernameCheck, which only answers about a name the caller already knows, so
+	// it is a permission of its own. Omitted, or allowed false: the service can't.
+	// +optional
+	UsernameLookup *UsernameLookup `json:"usernameLookup,omitempty"`
+
 	// UsernameReserve lets this service reserve a username for one identity
 	// before that identity's first sign-in, and release the reservation while
 	// nobody has signed in under it, through POST /usernames/reserve and POST
@@ -85,6 +93,12 @@ type ClientAssertion struct {
 
 // UsernameCheck is a service's opt-in to ask whether a username is available.
 type UsernameCheck struct {
+	// Allowed opts the service in.
+	Allowed bool `json:"allowed"`
+}
+
+// UsernameLookup is a service's opt-in to ask which usernames an identity has.
+type UsernameLookup struct {
 	// Allowed opts the service in.
 	Allowed bool `json:"allowed"`
 }

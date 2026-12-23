@@ -61,6 +61,10 @@ Curated history, newest first. Durable decisions live in
 - **Added:** the start line `identity annotation backfill done` carries `stripped` and `strippedUnnamed`, numbers only. `strippedUnnamed` must be 0
   before `exactUsernames` is switched on.
 
+## 2026-12-23 (unreleased) — which usernames an identity has
+- **Added:** `POST /usernames/lookup` on the internal listener, for a service with `spec.usernameLookup.allowed`: the usernames that belong to an
+  identity, and whether the answer is complete (authn#279).
+
 ## 2026-12-23 (unreleased) — an issuance answers before its listener's limit
 - **Fixed:** an issuance waited up to 5 minutes for the cluster's signer, while the public listener closes a response after 50 seconds and the internal
   one after 20. With a slow signer the credential was stored and the caller got a connection that ended without a status. The wait now ends 10 seconds

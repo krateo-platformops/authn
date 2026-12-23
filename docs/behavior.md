@@ -1083,6 +1083,7 @@ or a log line.
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
 | `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent |
 | `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
+| `/usernames/lookup` | `authn.username.lookup` | the Secrets of authn's namespace, no name | `list` (a read; no status code unless a failed one was answered) |
 | `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create`, method `POST` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with `krateo.audit.no_change` and none of them) |
 | `/usernames/release` | `authn.username.release` | the same Secret | `delete`, method `DELETE` (same) |
 | step-up sweep (background) | `authn.stepup.expired` | the expired step-up Secret | `delete` |
@@ -1291,6 +1292,10 @@ its short form), which authn records only when a trusted edge proxy established 
 
   A caller refused or failed at its mapping lookup is recorded as on ServiceAccount login
   (above), under `authn.username.check`. A caller refused before verification gets no record.
+- **`/usernames/lookup`** (authn#279). The actor is the caller's mapping, as on `/usernames/check`. `success` when every
+  Secret was read, with the identity asked about in `krateo.audit.lookup.identity_claim` and the number of its usernames in
+  `krateo.audit.lookup.names_found`, 0 included; `denied` for a mapping without `spec.usernameLookup.allowed` and for a
+  body that names no identity or an unknown issuer (`invalid_request`); `failure` when the read failed. No record names a username.
 - **`/usernames/reserve` and `/usernames/release`** (authn#261). The actor is the caller's mapping,
   as on `/usernames/check`; the target is the name's Secret, named as there (only when its name derives
   from the username unchanged). `success` when the request completed, a no-op included (no status code,
@@ -1445,6 +1450,31 @@ rule made outside. A rotated certificate is served from the next handshake on, a
 **Going back:** first the callers, to their old address, then the setting. A caller still on a TLS port fails.
 Before going back to a version below 0.95.0, remove the `tls` block from the values: an older chart refuses values it doesn't know. The Secret
 `<release>-tls` stays behind and does no harm.
+
+### Which usernames an identity has
+
+`POST /usernames/lookup` (authn#279), on the internal listener only, answers the reverse of `/usernames/check`: the caller
+names an identity (`strategy`, `issuer`, `subject`) and gets the usernames that are its own. An identity-lifecycle
+controller asks when somebody leaves, because the name the provider shows can have changed since the sign-in: the old
+username then still holds the rights bound to it. It needs an opt-in of its own, `spec.usernameLookup.allowed`, because it
+tells more than the check, which only answers about a name the caller already knows.
+
+- **The source** is the claim on the session Secrets, which outlives the credential: a stripped or ended session and a
+  reservation count. The username is the Secret's annotation, else its certificate's CommonName, never the Secret's name,
+  which is a lossy rewrite. Step-up and delegated credentials are copies of a session and are skipped.
+- **`signedIn`** is `false` for a name that is only reserved for the identity.
+- **`complete`** is `false` when some Secret could be this identity's and doesn't say so: it has no readable claim and the
+  strategy that wrote it is the one asked about, or isn't recorded; or it is the identity's and says no username. The
+  usernames of the first kind are listed in `unassigned`. The next sign-in of the strategy that wrote it adds the
+  claim; one with no recorded strategy stays unassigned until an administrator writes the claim.
+- **An unknown issuer is refused, not answered with "none".** When no username is found and no configuration of the strategy
+  has the issuer (`spec.issuer`, else the discovered one; for `ldap` and `oauth` the config's name), the answer is `400`
+  `IssuerUnknown`: a caller with a wrong or old issuer would otherwise read "never signed in". Usernames that are found are
+  answered also when the issuer was taken out of the configuration.
+- **When a claim goes.** authn writes the claim with the credential, before the token is answered, and reads the Secrets from
+  the API server, not from a cache. It never removes a person's claim: an expired, stripped, ended or blocked session keeps it.
+  Only a released reservation goes, and what an administrator deletes by hand.
+- **Every page is read before anything is answered.** A failed read is `503` `UsernameLookupFailed`, never a shorter list.
 
 ### Reserving a username for an identity
 

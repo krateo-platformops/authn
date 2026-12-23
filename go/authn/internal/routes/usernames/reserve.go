@@ -66,14 +66,14 @@ var refusalCauses = map[kubeconfig.Refusal]status.CauseType{
 	kubeconfig.RefusalBound:       CauseNameBound,
 }
 
-// who is the claimant of a reserve or a release: all three of its fields, and
-// a strategy an identity source signs in with.
-func (c *Claimant) who() (kubeconfig.Claimant, error) {
+// who is c as an identity from an identity source: all three of its fields, and
+// a strategy such a source signs in with. field is what the request calls it.
+func (c *Claimant) who(field string) (kubeconfig.Claimant, error) {
 	if c.Strategy == "" || c.Issuer == "" || c.Subject == "" {
-		return kubeconfig.Claimant{}, errors.New(`the "claimant" must carry "strategy", "issuer" and "subject"`)
+		return kubeconfig.Claimant{}, fmt.Errorf(`the %q must carry "strategy", "issuer" and "subject"`, field)
 	}
 	if !kubeconfig.Reservable(storage.Strategy(c.Strategy)) {
-		return kubeconfig.Claimant{}, errors.New(`the "claimant"'s "strategy" must be one of oidc, ldap, oauth`)
+		return kubeconfig.Claimant{}, fmt.Errorf(`the %q's "strategy" must be one of oidc, ldap, oauth`, field)
 	}
 	return kubeconfig.Claimant{Strategy: storage.Strategy(c.Strategy), Issuer: c.Issuer, Subject: c.Subject}, nil
 }
@@ -252,7 +252,7 @@ func readReservation(req *http.Request) (string, kubeconfig.Claimant, error) {
 	if r.Claimant == nil {
 		return *r.Username, kubeconfig.Claimant{}, status.BadRequest(CauseInvalidRequestBody, errors.New(`the body must carry "claimant"`))
 	}
-	who, err := r.Claimant.who()
+	who, err := r.Claimant.who("claimant")
 	if err != nil {
 		return *r.Username, kubeconfig.Claimant{}, status.BadRequest(CauseInvalidRequestBody, err)
 	}
