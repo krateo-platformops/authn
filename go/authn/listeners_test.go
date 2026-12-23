@@ -240,6 +240,21 @@ func TestWrapListeners(t *testing.T) {
 	assert.Empty(t, preflight(pub, "/strategies"), "CORS off: no preflight answer")
 }
 
+// A page on another origin reads how long to wait: without the exposed header
+// the browser hides Retry-After from it.
+func TestRetryAfterIsReadableAcrossOrigins(t *testing.T) {
+	public, internal, edge, err := listenerHandlers(testRouteOptions(t), testLogger(), "")
+	require.NoError(t, err)
+	pub, _, ed := wrapListeners(public, internal, edge, true)
+	for name, h := range map[string]http.Handler{"public": pub, "edge": ed} {
+		req := httptest.NewRequest(http.MethodGet, "/strategies", nil)
+		req.Header.Set("Origin", "https://portal.example.com")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		assert.Contains(t, rec.Header().Get("Access-Control-Expose-Headers"), "Retry-After", name)
+	}
+}
+
 // The servers main runs: each listener on its own port with its own surface,
 // both instrumented, and CORS on the public one only.
 func TestNewListeners(t *testing.T) {
