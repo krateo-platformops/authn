@@ -128,9 +128,9 @@ func decodeStatus(t *testing.T, rec *httptest.ResponseRecorder) statusBody {
 // Every way an OIDC login fails answers a code that says whose failure it is
 // and a cause that says which one, and none of them mints a credential.
 func TestLoginFailuresCarryCauses(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closedURL := closed.URL
-	closed.Close()
+	// Nothing listens there. Not a test server's address after its Close: its port
+	// is free, and the next server the test starts can get it and answer.
+	const closedURL = "http://127.0.0.1:1"
 
 	discovery503 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
