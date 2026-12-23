@@ -195,6 +195,29 @@ RBAC (chart, only with `pam.credentialsNamespace`): a ClusterRole `get` on `gran
 (cluster-scoped objects), and a Role in the credentials namespace only: `get` and `create` on Secrets. Nothing
 else: authn never updates or deletes a break-glass Secret.
 
+The Role needs the credentials namespace, which another chart creates: without it the API server refuses authn's whole
+release, and a new installation has no sign-in because of an optional feature. With `pam.createRole: false` the chart
+renders neither the Role nor its RoleBinding, and the namespace's owner grants them:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: authn-credentials, namespace: <pam.credentialsNamespace>}
+rules:
+- {apiGroups: [""], resources: ["secrets"], verbs: ["get", "create"]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: authn-credentials, namespace: <pam.credentialsNamespace>}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: authn-credentials}
+subjects:
+- {kind: ServiceAccount, name: <authn's ServiceAccount>, namespace: <authn's namespace>}
+```
+
+authn asks nothing about the namespace when it starts. While it, or the right to it, is missing, sign-ins work and an
+exchange is answered `500` `exchange_failed`. To switch an installation over: first the owner's Role and RoleBinding,
+**under names of their own** (not `<release>-pam-exchange`, the names this chart uses: Helm deletes those with the switch), then `pam.createRole: false`.
+
 ### The audience exchange (`/exchange`)
 
 Served only when `--audience-exchange-file` (`AUTHN_AUDIENCE_EXCHANGE_FILE`, rendered by the chart from

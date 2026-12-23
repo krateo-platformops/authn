@@ -3,11 +3,13 @@ The break-glass exchange (pam.credentialsNamespace; see values.yaml). Rendered o
 the namespace that holds the Grants' credential Secrets (pam-<grant>), and nothing else here. `get` reads a
 Secret's annotations (authn never reads its data), `create` stores a new one. No update, patch or delete: a
 Secret is created once per Grant and never changed, and the break-glass controller deletes it. The namespace is not
-created here (the break-glass chart owns it): it must exist when this chart is installed. The `get` on Grants is
+created here (the break-glass chart owns it): it must exist when this chart is installed, or the whole release is
+refused. With pam.createRole false nothing is rendered here, and the namespace's owner grants the same. The `get` on Grants is
 cluster-scoped and lives in clusterrole.yaml.
 */}}
 {{- $ns := (.Values.pam).credentialsNamespace }}
-{{- if $ns }}
+{{- /* Only an explicit false leaves the Role out: values kept from before the switch existed have no createRole. */}}
+{{- if and $ns (ne (toString (.Values.pam).createRole) "false") }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

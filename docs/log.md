@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — authn installs without the break-glass namespace
+- **Added:** `pam.createRole` (default `true`, as before). With `false` the chart creates nothing in `pam.credentialsNamespace`, and the namespace's
+  owner grants authn's ServiceAccount its two rights there. A missing namespace then no longer keeps authn from being installed (authn#277).
+
 ## 2026-12-23 (unreleased) — an issuance answers before its listener's limit
 - **Fixed:** an issuance waited up to 5 minutes for the cluster's signer, while the public listener closes a response after 50 seconds and the internal
   one after 20. With a slow signer the credential was stored and the caller got a connection that ended without a status. The wait now ends 10 seconds
