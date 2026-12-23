@@ -252,6 +252,8 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 		Principal:  jwtutil.PrincipalHuman,
 		Audience:   []string{aud},
 		AuthTime:   claims.AuthTime.Time,
+
+		AuthenticationMethods: claims.AuthenticationMethods.Methods(),
 	})
 	if err != nil {
 		rec.Outcome = audit.OutcomeFailure

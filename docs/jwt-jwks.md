@@ -27,6 +27,12 @@ sharing a secret.
   `act` link carries its actor's. Validators read it with plumbing ≥ v1.34.0
   (`jwtutil.UserInfo.Principal`, and `ActorPrincipal()` for whoever is acting). A token
   from authn before 0.39.0 has none, which reads as `""`.
+- **`auth_time`** (OIDC sign-in and step-up) is when the person last authenticated at the
+  provider, from the verified ID token. It isn't necessarily the moment a second factor was
+  entered. **`authentication_methods`** (the same two, where the OIDCConfig has
+  `spec.secondFactor`) lists how they signed in. Neither claim means the token doesn't say.
+  See [behavior](./behavior.md). Validators read both through
+  `jwtutil.ValidateClaimsWithKeySource`, the second with plumbing ≥ v1.148.0.
   No `aud`.
 
 The signing itself lives in the shared `plumbing/jwtutil` library
