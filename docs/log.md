@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — a block ends everything
+- **Fixed:** `POST /sessions/end` with `block: true` and `before` kept a credential issued after `before` and wrote `before` as valid-after. A block now
+  ends everything issued until now; `before` works only with `block: false` (authn#260).
+
 ## 2026-12-23 (unreleased) — end a sign-in, block a person (authn#260, step 2)
 - **Added:** the internal routes `POST /sessions/end` (`block` required) and `POST /sessions/unblock`, for a service
   whose mapping sets the new `spec.sessionEnd.allowed` (both CRD copies). End writes `authn.krateo.io/valid-after` and

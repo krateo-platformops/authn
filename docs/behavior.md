@@ -1758,6 +1758,7 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   valid-after can't be read refuses too. Without `before`, the moment is now; `before` (RFC 3339, at most a minute
   ahead of authn's clock, else `400`) ends only what was issued before it: a credential issued at or after it is kept,
   but valid-after is `before` all the same, and it never moves backwards. No `issued-at` counts as issued before.
+  With `block: true`, `before` is not used: a block ends everything issued until now.
 - It takes the credential out of those Secrets with the same strip the expiry job uses (the claim, the username, the CA
   and the server stay, the credential keys go) and deletes the delegated Secrets, each with its uid and
   resourceVersion as preconditions. A Secret is written once, with the resourceVersion it read, and read again after a

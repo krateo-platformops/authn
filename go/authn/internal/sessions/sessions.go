@@ -91,7 +91,9 @@ type EndRequest struct {
 	Block    bool
 	// Before, when set, ends only what was issued before it: a credential
 	// issued at or after it is kept (valid-after is Before all the same, and
-	// never moves back).
+	// never moves back). With Block it is not used: a block ends everything
+	// issued until now, or a consumer that reads only valid-after would go on
+	// serving a blocked person.
 	Before time.Time
 }
 
@@ -216,6 +218,9 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 	now := o.now()
 	if !req.Before.IsZero() && req.Before.After(now.Add(MaxBeforeAhead)) {
 		return res, ErrBeforeTooFar
+	}
+	if req.Block {
+		req.Before = time.Time{}
 	}
 	found, err := o.find(ctx, req.Username, req.Claimant)
 	if err != nil {

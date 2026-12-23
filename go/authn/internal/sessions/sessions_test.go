@@ -430,6 +430,31 @@ func TestEndOfALocalAccountNeverHitsAProvidersPerson(t *testing.T) {
 	assert.Equal(t, people.Blocked, st.objs["alice"].State)
 }
 
+// A block ends everything issued until now, whatever "before" says: a credential
+// issued since then is taken out too, and valid-after is now, which is all a
+// consumer like snowplow reads (authn#260).
+func TestABlockEndsEverythingWhateverBeforeSays(t *testing.T) {
+	before := t0.Add(-10 * time.Minute)
+	s := session(t, "alice-clientconfig", "alice")
+	s.Annotations[storage.IssuedAtAnnotation] = t0.Add(-time.Minute).Format(time.RFC3339)
+	d := delegated("alice")
+	d.Annotations[storage.IssuedAtAnnotation] = t0.Add(-time.Minute).Format(time.RFC3339)
+	c, st := fake.NewSimpleClientset(s, d), newMem()
+
+	res, err := End(t.Context(), opts(c, st), EndRequest{Username: "alice", Block: true, Before: before})
+	require.NoError(t, err)
+	got := get(t, c, "alice-clientconfig")
+	assert.False(t, storage.HasCredential(got), "issued after before, taken out all the same")
+	assert.Equal(t, endpoints.FormatValidAfter(t0), got.Annotations[endpoints.ValidAfterAnnotation])
+	assert.NotEmpty(t, got.Annotations[storage.BlockedAnnotation])
+	assert.Equal(t, 2, res.CredentialsRemoved)
+	assert.Equal(t, endpoints.FormatValidAfter(t0), endpoints.FormatValidAfter(res.IssuedBefore))
+	assert.Equal(t, people.Blocked, st.objs["alice"].State)
+	assert.Equal(t, endpoints.FormatValidAfter(t0), st.objs["alice"].ValidAfter)
+	_, err = c.CoreV1().Secrets(ns).Get(t.Context(), d.Name, metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err), "the delegated credential goes too")
+}
+
 // With "before", an agent's credential issued since then stays: a repeated call
 // never ends what a newer sign-in started.
 func TestEndBeforeKeepsANewerDelegatedCredential(t *testing.T) {
