@@ -14,6 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — a delegated token ends with the token it came from
+- **Fixed:** the rest of the subject token's life was worked out before the wait for the delegated credential's certificate, so a delegated token could
+  end later than the token it was exchanged from by that wait, normally a second or two. It is worked out again afterwards; a subject token that ended
+  meanwhile is refused `401`.
+
 ## 2026-12-23 (unreleased) — a stripped credential still says whose it was
 - **Fixed:** with `exactUsernames` off, a stripped session Secret (`expiredCredentials.strip`, `POST /sessions/end`) no longer said whose it was. After
   `exactUsernames` was switched on, the person was refused their own name. The strip now records the username first.
