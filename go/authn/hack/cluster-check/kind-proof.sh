@@ -103,7 +103,17 @@ if make_cluster ok; then
   expect_rc "$RC" 1
   expect "$T/ok.out" '^FAIL C4 apiserver-name: (https://kubernetes.default.svc did not resolve from a pod in 30s of retries|could not reach .*Resolving timed out)' "C4 FAILs when cluster DNS never answers"
   expect_passes_except "$T/ok.out" "C4"
-  (sleep 25; $KO scale deploy/coredns --replicas=1 >/dev/null) &
+  # Late means after C4's first try has failed, so it is counted from the start of C4's container: a fixed delay
+  # from here is over before a slow runner has started the pod, and the first try then succeeds. One try takes at
+  # most 15s (curl --max-time in cluster-check.sh); the retries go on for 90s (half of --timeout).
+  (
+    for _ in $(seq 1 120); do
+      [[ -n $($KO get pods -A -l app=cc-tls -o jsonpath='{.items[*].status.containerStatuses[*].state.running.startedAt}' 2>/dev/null) ]] && break
+      sleep 1
+    done
+    sleep 20
+    $KO scale deploy/coredns --replicas=1 >/dev/null
+  ) &
   run_check ok --timeout 180s
   wait $!
   expect_rc "$RC" 0
