@@ -55,6 +55,13 @@ type ServiceAccountSpec struct {
 	// +optional
 	UsernameReserve *UsernameReserve `json:"usernameReserve,omitempty"`
 
+	// SessionEnd lets this service end a person's sign-in, block the person,
+	// and lift the block, through POST /sessions/end and POST /sessions/unblock
+	// on authn's internal listener (an identity-lifecycle controller, for one).
+	// Omitted, or allowed false: the service can't.
+	// +optional
+	SessionEnd *SessionEnd `json:"sessionEnd,omitempty"`
+
 	// ClientAssertion lets this service authenticate at POST /delegate/token,
 	// on authn's internal listener, with a JWT it signs (RFC 7523 private_key_jwt)
 	// instead of its ServiceAccount token: a gateway whose built-in token
@@ -78,6 +85,12 @@ type ClientAssertion struct {
 
 // UsernameCheck is a service's opt-in to ask whether a username is available.
 type UsernameCheck struct {
+	// Allowed opts the service in.
+	Allowed bool `json:"allowed"`
+}
+
+// SessionEnd is a service's opt-in to end and block people's sign-ins.
+type SessionEnd struct {
 	// Allowed opts the service in.
 	Allowed bool `json:"allowed"`
 }

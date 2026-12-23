@@ -65,7 +65,7 @@ rules:
 ---
 # Only authn's ServiceAccount creates or updates a person object; a delete by authn's own ServiceAccount is allowed only
 # for a Reserved one (a released reservation). A delete by anyone else is left to RBAC, which gives it to nobody here: the
-# process that removes a person gets it from its own role.
+# process that removes a person gets it from its own role. Nobody deletes a Blocked one (second rule).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -87,6 +87,14 @@ spec:
       || (has(oldObject.status) && has(oldObject.status.state) && oldObject.status.state == 'Reserved'))
       : request.userInfo.username == {{ $authn | quote }}
     message: "Person objects are written by authn only, and authn deletes only a Reserved one."
+  # A Blocked object is deleted by nobody, authn and an administrator with every right included: for a person without a
+  # session Secret it is the only record of the block. Unblock first. The namespace controller is the one exception, so
+  # that deleting the whole namespace does not hang.
+  - expression: >-
+      request.operation != 'DELETE'
+      || !(has(oldObject.status) && has(oldObject.status.state) && oldObject.status.state == 'Blocked')
+      || request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'
+    message: "A blocked person's object can't be deleted: unblock the person first (POST /sessions/unblock)."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

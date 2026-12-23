@@ -178,6 +178,10 @@ func (g *nameGuard) admit(ctx context.Context, strategy storage.Strategy, user u
 	if err != nil {
 		return "", err
 	}
+	// authn#260: the block on a Secret refuses before anything is decided from it.
+	if isPersonStrategy(strategy) && secretsBlocked(held) {
+		return "", refused(RefusalAccountBlocked, status.Refused(status.CauseAccountBlocked, errAccountBlocked))
+	}
 	if len(held) > 0 {
 		return g.decideHeld(held, strategy, claim, external, refuse)
 	}

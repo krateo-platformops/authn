@@ -14,9 +14,24 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 2026-12-23 (unreleased) — no avatar address for LDAP sign-ins
-- **Changed:** the login answer of an LDAP sign-in has an empty `user.avatarURL`. authn no longer builds the address
-  of a picture service from the person's name; the portal draws the initials.
+## 2026-12-23 (unreleased) — end a sign-in, block a person (authn#260, step 2)
+- **Added:** the internal routes `POST /sessions/end` (`block` required) and `POST /sessions/unblock`, for a service
+  whose mapping sets the new `spec.sessionEnd.allowed` (both CRD copies). End writes `authn.krateo.io/valid-after` and
+  takes the credential out of the person's session, step-up and delegated Secrets (one strip, shared with the expiry
+  job); with `block` it also records the block on the `Person` object and as `authn.krateo.io/blocked` on every Secret.
+- **Changed:** a token or sign-in issued before valid-after is refused `401 SessionEnded` at `/delegate`,
+  `/exchange`, `/pam/exchange` and by a sign-in that was under way; a blocked person is refused `403 AccountBlocked`
+  at sign-in, step-up and an identity provider's token exchange. Every write of a session Secret keeps valid-after and
+  the block annotation, and the update carries the resourceVersion it read (legacy naming included, which sent none).
+- **Chart:** the admission policy of the people namespace refuses the delete of a `Blocked` object for everybody but
+  the namespace controller.
+- **Reconcile:** a blocked Secret makes its object `Blocked`; a `Blocked` object gives its Secrets the annotation;
+  never the other way round.
+- **Fixed:** two sign-ins of one person at the same moment could answer `500` for one of them with
+  `exactUsernames.enabled` (authn#276): the write that loses the race is read and sent again.
+- **Audit** (v0.29.0): every call is one record, `authn.session.end` or `authn.session.unblock`: the service as the
+  actor, the person as `krateo.audit.affected_user.name`, how many credentials went and whether the person was blocked.
+  The refusals at authn's endpoints have reasons of their own, `session_ended` and `account_blocked`.
 
 ## 2026-12-23 (unreleased) — the Person object (authn#260, step 1)
 - **Added:** the `Person` kind (`person.authn.krateo.io/v1alpha1`, namespaced) and the chart value

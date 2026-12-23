@@ -21,6 +21,8 @@ import (
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/helpers/encode"
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
@@ -65,6 +67,11 @@ type Options struct {
 	PreviousKeys []jwks.Key
 
 	Audit *auditlog.Recorder
+	// Lookup and Naming read the person's session Secrets, whose valid-after
+	// voids a token issued before the sign-in was ended (authn#260). Nil
+	// Lookup compares nothing.
+	Lookup kubeconfig.NameLookup
+	Naming storage.Naming
 	// Now is the clock of the checks; nil is time.Now. The token's own
 	// iat/exp are stamped by plumbing's CreateToken from the real clock.
 	Now func() time.Time
@@ -198,6 +205,24 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 	if claims.AuthTime.Time.After(now.Add(authTimeLeeway)) {
 		deny(CauseStepUpMissing, "the step-up sign-in time is in the future")
 		return
+	}
+
+	// authn#260: a token issued before the person's sign-in was ended counts for
+	// nothing, and neither does one when the person's Secrets can't be read.
+	if r.opts.Lookup != nil {
+		var iat time.Time
+		if claims.IssuedAt != nil {
+			iat = claims.IssuedAt.Time
+		}
+		if err := kubeconfig.CheckTokenEnded(req.Context(), r.opts.Lookup, r.opts.Naming, claims.Username, iat); err != nil {
+			rec.Outcome, rec.Cause = audit.OutcomeDenied, "session_ended"
+			if status.FromError(err).Code != http.StatusUnauthorized {
+				rec.Outcome, rec.Cause = audit.OutcomeFailure, ""
+			}
+			r.opts.Audit.Exchange(req, rec)
+			fail(err)
+			return
+		}
 	}
 
 	entry, allowed := r.opts.Config.Lookup(aud)

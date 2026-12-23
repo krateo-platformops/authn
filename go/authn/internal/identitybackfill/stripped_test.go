@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,4 +40,23 @@ func TestRunLeavesAStrippedSecretAlone(t *testing.T) {
 			assert.Empty(t, api.updates, "nothing is written")
 		})
 	}
+}
+
+// authn#260: what the backfill writes on a Secret leaves valid-after and the
+// block where they are.
+func TestRunKeepsValidAfterAndTheBlock(t *testing.T) {
+	const va, blocked = "2026-12-23T10:00:00Z", "2026-12-23T10:00:01Z"
+	sec := clientConfig(t, "alice-clientconfig", cert(t, "alice", []string{"devs"}), map[string]string{
+		endpoints.ValidAfterAnnotation: va, storage.BlockedAnnotation: blocked,
+	})
+	api := newFakeAPIServer(t, []corev1.Secret{sec})
+	_, err := Run(context.Background(), Options{
+		RestConfig: &rest.Config{Host: api.URL}, Namespaces: []string{ns}, SelfUsername: "authn",
+		Lookup: fakeLookup{}, Log: zerolog.Nop(), Naming: exactNaming,
+	})
+	require.NoError(t, err)
+	written := api.updates["alice-clientconfig"]
+	require.NotNil(t, written, "the backfill wrote the identity")
+	assert.Equal(t, va, written[endpoints.ValidAfterAnnotation])
+	assert.Equal(t, blocked, written[storage.BlockedAnnotation])
 }

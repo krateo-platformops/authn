@@ -142,6 +142,16 @@ func (r *Recorder) UsernameReservation(req *http.Request, action string, caller 
 // is the reason on a denied record, statusCode the apiserver's answer to a
 // failed lookup.
 func (r *Recorder) ReservationUnmapped(req *http.Request, action, user, outcome string, why MappingDenial, statusCode int) {
+	refused, failed := msgReserveRefused, msgReserveFailed
+	if action == ActionUsernameRelease {
+		refused, failed = msgReleaseRefused, msgReleaseFailed
+	}
+	r.unmappedAs(req, action, user, outcome, why, statusCode, refused, failed)
+}
+
+// unmappedAs is the record of a verified caller without a usable mapping, with
+// the action's own bodies for a refusal and a failure.
+func (r *Recorder) unmappedAs(req *http.Request, action, user, outcome string, why MappingDenial, statusCode int, refused, failed string) {
 	if r == nil || r.req == nil || user == "" {
 		return
 	}
@@ -158,19 +168,9 @@ func (r *Recorder) ReservationUnmapped(req *http.Request, action, user, outcome 
 	if ns, err := util.GetOperatorNamespace(); err == nil {
 		ev.Namespace = ns
 	}
-	release := action == ActionUsernameRelease
-	switch {
-	case outcome == audit.OutcomeDenied && release:
-		ev.Message = msgReleaseRefused
-	case outcome == audit.OutcomeDenied:
-		ev.Message = msgReserveRefused
-	case release:
-		ev.Message = msgReleaseFailed
-	default:
-		ev.Message = msgReserveFailed
-	}
+	ev.Message = failed
 	if outcome == audit.OutcomeDenied {
-		ev.DenialReason = string(why)
+		ev.Message, ev.DenialReason = refused, string(why)
 	} else if statusCode > 0 {
 		ev.StatusCode = statusCode
 	}

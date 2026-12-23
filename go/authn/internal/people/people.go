@@ -91,6 +91,9 @@ var (
 	ErrNameHeld = errors.New("the object under this name holds another username")
 	// ErrChanged: the object kept changing under the write.
 	ErrChanged = errors.New("the object kept changing")
+	// ErrKindMissing: the apiserver doesn't know the Person kind (its CRD isn't
+	// installed): a different answer from "no such object".
+	ErrKindMissing = errors.New("the Person kind is not installed")
 )
 
 // Person is the object's content, as the status keeps it. The times are RFC 3339
@@ -190,6 +193,9 @@ func (s *dynStore) res() dynamic.ResourceInterface { return s.client.Resource(GV
 func (s *dynStore) Get(ctx context.Context, username string) (*Person, error) {
 	u, err := s.res().Get(ctx, Name(username), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
+		if kindMissing(err) {
+			return nil, kerr.Described("reading the person", ErrKindMissing)
+		}
 		return nil, nil
 	}
 	if err != nil {
@@ -291,6 +297,17 @@ func (s *dynStore) List(ctx context.Context) ([]Person, error) {
 		}
 		opts.Continue = list.GetContinue()
 	}
+}
+
+// kindMissing reports whether a NotFound answer is the apiserver's "no such
+// resource" and not "no such object": the first carries no object name.
+func kindMissing(err error) bool {
+	var st apierrors.APIStatus
+	if !errors.As(err, &st) {
+		return false
+	}
+	d := st.Status().Details
+	return d == nil || d.Name == ""
 }
 
 // fromObject reads an object. A malformed one is an error that names nothing.

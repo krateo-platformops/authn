@@ -132,6 +132,9 @@ func (r *loginRoute) Method() string {
 
 func (r *loginRoute) Handler() http.HandlerFunc {
 	return func(wri http.ResponseWriter, req *http.Request) {
+		// When the request arrived, before the person's groups are read: a sign-in
+		// that is ended after it stores nothing (authn#260).
+		arrived := time.Now()
 		username, password, ok := req.BasicAuth()
 		if !ok {
 			wri.Header().Set("WWW-Authenticate", `Basic realm="krateo", charset="UTF-8"`)
@@ -157,7 +160,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		// A person's sign-in: authn marks it (userinfo.HumanGroup).
 		user = userinfo.NewHumanUser(user)
 
-		issued, err := r.gen.Generate(storage.StrategyBasic, user, kubeconfig.Logger(log))
+		issued, err := r.gen.Generate(storage.StrategyBasic, user, kubeconfig.Logger(log), kubeconfig.ArrivedAt(arrived))
 		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyBasic), user, jwtutil.PrincipalHuman, issued, err)
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)

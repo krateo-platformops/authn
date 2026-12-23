@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/krateo-platformops/authn/internal/people"
@@ -165,4 +166,36 @@ func TestChartPeopleIncludeGroups(t *testing.T) {
 
 	out, err = renderChart(t, "people.namespace=people", "people.includeGroups=yes-please")
 	assert.Error(t, err, "the schema wants a boolean:\n%s", out)
+}
+
+// Nobody deletes a Blocked person object, an administrator with every right
+// and authn included: it is the only record of the block for a person with no
+// session Secret. The namespace controller is the one exception, so that
+// deleting the namespace doesn't hang. (The behaviour itself is tested on kind
+// in CI, hack/people-policy/people-policy.sh.)
+func TestChartPeoplePolicyRefusesToDeleteABlockedObject(t *testing.T) {
+	out, err := renderChart(t, "people.namespace=people")
+	require.NoError(t, err, out)
+	var policy map[string]any
+	for _, d := range docs(t, out) {
+		if k, _, _ := meta(d); k == "ValidatingAdmissionPolicy" {
+			policy = d
+		}
+	}
+	require.NotNil(t, policy)
+	spec := policy["spec"].(map[string]any)
+	var rule map[string]any
+	for _, v := range spec["validations"].([]any) {
+		m := v.(map[string]any)
+		if strings.Contains(m["expression"].(string), "'Blocked'") {
+			rule = m
+		}
+	}
+	require.NotNil(t, rule, "a rule about Blocked objects")
+	expr := rule["expression"].(string)
+	assert.Contains(t, expr, "request.operation != 'DELETE'")
+	assert.Contains(t, expr, "oldObject.status.state == 'Blocked'")
+	assert.Contains(t, expr, "system:serviceaccount:kube-system:namespace-controller")
+	assert.NotContains(t, expr, "authn", "the rule names no exception for authn or for anyone else")
+	assert.Contains(t, rule["message"], "unblock")
 }

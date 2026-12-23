@@ -140,6 +140,13 @@ type AuthInfo struct {
 	// (spec.principal), recorded as PrincipalLabel with exact naming on. Other
 	// strategies' kind follows from the strategy (PrincipalFor).
 	Principal string `json:"-"`
+
+	// Arrived is when the request that asks for this credential arrived, zero
+	// when it isn't known. With it, a write finds the person's valid-after
+	// later than the request and stores nothing (ErrSessionEnded): the sign-in
+	// read the person's groups before the sign-in was ended, and what it holds
+	// is stale (authn#260).
+	Arrived time.Time `json:"-"`
 }
 
 // AuthInfoStorage stores issued credentials. authn never reads one back over
@@ -174,6 +181,9 @@ type Written struct {
 	// write, set by a delegated credential's (authn#181): the new one's, or
 	// the existing one's when it was kept. Zero otherwise.
 	NotAfter time.Time
+	// Blocked is whether the Secret stored carries the block
+	// (BlockedAnnotation): one set between the check and the write.
+	Blocked bool
 }
 
 func Default(rc *rest.Config) AuthInfoStorage {
@@ -249,6 +259,16 @@ func (st *secretStore) Put(name string, nfo *AuthInfo) (Written, error) {
 		ProxyUrlLabel:   nfo.ProxyURL,
 	}
 
+	// What the person's other session Secrets say, before anything is stored: a
+	// step-up copies the session's valid-after and block, and the first write
+	// under the exact name the legacy Secret's. A request that arrived before
+	// the limit stores nothing, whether or not the target exists yet.
+	keep, blocked, err := st.sessionLimits(ns, name, sec.Name, nfo.Arrived)
+	if err != nil {
+		return w, err
+	}
+	setLimits(annotations, keep, blocked)
+
 	// The Secret is named after its user, and so are the apiserver's errors
 	// about it: each one returned is wrapped to name neither (kerr).
 	code, err := secrets.Create(context.TODO(), st.rc, &sec)
@@ -260,46 +280,187 @@ func (st *secretStore) Put(name string, nfo *AuthInfo) (Written, error) {
 		return written(w, "create", code, nil), kerr.Wrap("creating the credential Secret", err)
 	}
 
-	// The Secret exists. If it is claimed by another identity, this write would
-	// hand that identity's name to this one: two first logins of the same new
-	// name can both pass the name guard, and only one may be stored.
-	if nfo.Claim != "" || st.naming.Exact {
+	return st.replace(ns, name, &sec, nfo, w)
+}
+
+// putAttempts bounds how often a write that lost a race with another one (a
+// conflict) is read again and repeated.
+const putAttempts = 4
+
+// ErrSessionEnded: the person's sign-in was ended (valid-after) after the
+// request that asks for this credential arrived. Nothing was stored. The
+// person signs in again.
+var ErrSessionEnded = stderrors.New("the sign-in was ended while this request was under way")
+
+// ErrValidAfterUnreadable: the annotation is on the Secret and can't be parsed.
+// A limit that can't be read is not "no limit": nothing is stored.
+var ErrValidAfterUnreadable = stderrors.New("the valid-after of the credential Secret can't be read")
+
+// validAfterOf is what have says about valid-after: the value to keep ("" for
+// none) and an error when the request, which arrived at arrived (zero: not
+// known), is older than it (ErrSessionEnded) or the value can't be read.
+func validAfterOf(have *corev1.Secret, arrived time.Time) (string, error) {
+	if have == nil {
+		return "", nil
+	}
+	raw, ok := have.GetAnnotations()[endpoints.ValidAfterAnnotation]
+	if !ok {
+		return "", nil
+	}
+	limit, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return "", ErrValidAfterUnreadable
+	}
+	if !arrived.IsZero() && arrived.Before(limit) {
+		return "", ErrSessionEnded
+	}
+	return raw, nil
+}
+
+// sessionLimits is what username's session Secrets say, under every name one
+// may have (naming.SessionNames) except skip, which the caller judges itself:
+// the latest valid-after and the block, "" for none. A person can have two, the
+// legacy one and the exact one, and the limit may be on either. A Secret that
+// isn't the username's (a lossy legacy name) is not consulted: its limits are
+// another person's.
+func (st *secretStore) sessionLimits(ns, username, skip string, arrived time.Time) (keep, blocked string, err error) {
+	for _, n := range st.naming.SessionNames(username) {
+		if n == skip {
+			continue
+		}
+		have, err := secrets.Get(context.TODO(), st.rc, &core.SecretKeySelector{Name: n, Namespace: ns})
+		if errors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return "", "", kerr.Wrap("reading the person's session Secret", err)
+		}
+		if !st.naming.Owns(have, username) {
+			continue
+		}
+		v, err := validAfterOf(have, arrived)
+		if err != nil {
+			return "", "", err
+		}
+		keep = laterValidAfter(keep, v)
+		if blocked == "" {
+			blocked = have.GetAnnotations()[BlockedAnnotation]
+		}
+	}
+	return keep, blocked, nil
+}
+
+// setLimits writes valid-after and the block on annotations, and removes the
+// one that is "".
+func setLimits(annotations map[string]string, keep, blocked string) {
+	for k, v := range map[string]string{endpoints.ValidAfterAnnotation: keep, BlockedAnnotation: blocked} {
+		if v != "" {
+			annotations[k] = v
+		} else {
+			delete(annotations, k)
+		}
+	}
+}
+
+// laterValidAfter is the later of two valid-after values written by this
+// package ("" for none); both were already parsed by validAfterOf.
+func laterValidAfter(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	if later, err := endpoints.LaterValidAfter(a, b); err == nil {
+		return later
+	}
+	return a
+}
+
+// replace updates the existing Secret sec names. It reads it first and sends
+// the resourceVersion read, so a write that lost a race (an "end" that stripped
+// the credential, a sign-in that wrote it) is read again and checked again:
+// valid-after is kept at every write, and a request that arrived before it
+// stores nothing (limitsToKeep). Two sign-ins of one person at the same moment
+// are the ordinary case of a conflict: both succeed.
+func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInfo, w Written) (Written, error) {
+	for attempt := 0; attempt < putAttempts; attempt++ {
 		have, err := secrets.Get(context.TODO(), st.rc, &core.SecretKeySelector{Name: sec.Name, Namespace: ns})
 		if err != nil {
 			return w, kerr.Wrap("reading the existing credential Secret", err)
 		}
-		// Whose the Secret is (endpoints.OwnsSecret: the username annotation,
-		// else the certificate's CN). One that isn't this username's is never
-		// replaced when it carries no claim (authn#148: written before claims,
-		// under a name that is a lossy rewrite, so john.doe's is
-		// johndoe-clientconfig) or, with exact naming, at all (authn#140).
-		// With legacy naming a claimed one is decided by its claim, below.
-		c := have.GetAnnotations()[ClaimAnnotation]
-		if !st.naming.Owns(have, name) && (c == "" || st.naming.Exact) {
-			w.Verb = "update"
-			if c != "" {
-				return w, fmt.Errorf("%w: the credential Secret under this name holds another username's credential", ErrClaimedByAnother)
-			}
-			return w, fmt.Errorf("%w: the credential Secret holds a certificate issued to another name", ErrHeldByAnother)
+		if err := st.checkOwner(have, name, nfo, &w); err != nil {
+			return w, err
 		}
-		if c != "" && !SameClaim(c, nfo.Claim) {
-			// Nothing written; the update this login would have sent is its verb.
-			w.Verb = "update"
-			return w, fmt.Errorf("%w: the claim on the credential Secret belongs to another identity", ErrClaimedByAnother)
+		keep, blocked, err := st.limitsToKeep(ns, name, have, nfo)
+		if err != nil {
+			return w, err
 		}
-		if st.naming.Exact {
-			// The update replaces exactly the Secret just proven the
-			// username's: one deleted and re-created in between (by another
-			// identity's login, say) is a conflict, never overwritten.
-			sec.ResourceVersion = have.ResourceVersion
-		}
-	}
+		setLimits(sec.Annotations, keep, blocked)
+		sec.ResourceVersion = have.ResourceVersion
 
-	code, err = secrets.Update(context.TODO(), st.rc, &sec)
-	if err != nil {
-		return written(w, "update", code, nil), kerr.Wrap("updating the credential Secret", err)
+		code, err := secrets.Update(context.TODO(), st.rc, sec)
+		if errors.IsConflict(err) {
+			continue
+		}
+		if err != nil {
+			return written(w, "update", code, nil), kerr.Wrap("updating the credential Secret", err)
+		}
+		return written(w, "update", code, sec), nil
 	}
-	return written(w, "update", code, &sec), nil
+	return written(w, "update", 409, nil), kerr.Wrap("updating the credential Secret", errors.NewConflict(corev1.Resource("secrets"), "", stderrors.New("kept changing")))
+}
+
+// limitsToKeep is the valid-after and the block (BlockedAnnotation) the
+// replacing Secret carries: the stored ones when have is the username's, and
+// those of the person's other session Secrets (sessionLimits), the later
+// valid-after of all. A request that arrived before it is refused.
+func (st *secretStore) limitsToKeep(ns, username string, have *corev1.Secret, nfo *AuthInfo) (keep, blocked string, err error) {
+	keep, blocked, err = st.sessionLimits(ns, username, have.Name, nfo.Arrived)
+	if err != nil {
+		return "", "", err
+	}
+	if st.naming.Owns(have, username) || have.GetAnnotations()[ClaimAnnotation] != "" && SameClaim(have.GetAnnotations()[ClaimAnnotation], nfo.Claim) {
+		v, err := validAfterOf(have, nfo.Arrived)
+		if err != nil {
+			return "", "", err
+		}
+		keep = laterValidAfter(keep, v)
+		if blocked == "" {
+			blocked = have.GetAnnotations()[BlockedAnnotation]
+		}
+	}
+	return keep, blocked, nil
+}
+
+// checkOwner is the rule of whose Secret this is, before a write replaces it.
+func (st *secretStore) checkOwner(have *corev1.Secret, name string, nfo *AuthInfo, w *Written) error {
+	// The Secret exists. If it is claimed by another identity, this write would
+	// hand that identity's name to this one: two first logins of the same new
+	// name can both pass the name guard, and only one may be stored.
+	if nfo.Claim == "" && !st.naming.Exact {
+		return nil
+	}
+	// Whose the Secret is (endpoints.OwnsSecret: the username annotation,
+	// else the certificate's CN). One that isn't this username's is never
+	// replaced when it carries no claim (authn#148: written before claims,
+	// under a name that is a lossy rewrite, so john.doe's is
+	// johndoe-clientconfig) or, with exact naming, at all (authn#140).
+	// With legacy naming a claimed one is decided by its claim, below.
+	c := have.GetAnnotations()[ClaimAnnotation]
+	if !st.naming.Owns(have, name) && (c == "" || st.naming.Exact) {
+		w.Verb = "update"
+		if c != "" {
+			return fmt.Errorf("%w: the credential Secret under this name holds another username's credential", ErrClaimedByAnother)
+		}
+		return fmt.Errorf("%w: the credential Secret holds a certificate issued to another name", ErrHeldByAnother)
+	}
+	if c != "" && !SameClaim(c, nfo.Claim) {
+		// Nothing written; the update this login would have sent is its verb.
+		w.Verb = "update"
+		return fmt.Errorf("%w: the claim on the credential Secret belongs to another identity", ErrClaimedByAnother)
+	}
+	return nil
 }
 
 // written completes w with the request sent and, when it stored one, the
@@ -308,6 +469,7 @@ func written(w Written, verb string, code int, stored *corev1.Secret) Written {
 	w.Verb, w.StatusCode = verb, code
 	if stored != nil {
 		w.UID, w.ResourceVersion = string(stored.UID), stored.ResourceVersion
+		w.Blocked = stored.GetAnnotations()[BlockedAnnotation] != ""
 	}
 	return w
 }

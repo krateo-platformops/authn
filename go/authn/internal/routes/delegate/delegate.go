@@ -5,6 +5,7 @@
 package delegate
 
 import (
+	"context"
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
@@ -128,6 +129,13 @@ type Options struct {
 	// GroupNames is the installation's rule about group names, which a person's
 	// exchange of an identity provider's token is checked against.
 	GroupNames kubeconfig.GroupNames
+	// Blocks says whether a person is blocked (authn#260): a blocked person's
+	// identity provider token is refused 403 AccountBlocked. Nil blocks nobody.
+	Blocks kubeconfig.BlockReader
+	// Discard deletes a delegated credential Secret just written, when the
+	// person's sign-in turns out to have been ended meanwhile (authn#260). Nil
+	// deletes it in the cluster (kubeconfig.DiscardDelegated).
+	Discard func(ctx context.Context, w storage.Written) error
 	// Policies are the namespace-scoped delegation policies (policy.go); none
 	// (the default) leaves POST /delegate as it was. A request that names a
 	// policy is answered from them (scoped.go).
@@ -191,6 +199,9 @@ func (r *route) Method() string { return http.MethodPost }
 
 func (r *route) Handler() http.HandlerFunc {
 	return func(wri http.ResponseWriter, req *http.Request) {
+		// When the request arrived: a sign-in ended after it gets no token
+		// (endedSince).
+		arrived := time.Now()
 		log := zerolog.Ctx(req.Context())
 		fail := func(err error, msg string) {
 			status.LogFailure(*log, err).Msg(msg)
@@ -257,6 +268,7 @@ func (r *route) Handler() http.HandlerFunc {
 
 		var subject jwtutil.UserInfo
 		var exp time.Time
+		var subjectIat time.Time
 		// The person's identity, recorded on the delegated credential: an
 		// identity provider's token's strategy and claim, vouched for against
 		// the person's session Secret, or for an authn token, the ones that
@@ -278,7 +290,7 @@ func (r *route) Handler() http.HandlerFunc {
 			}
 		} else {
 			var verified *jwtutil.UserInfo
-			subject, exp, verified, why, err = r.verifySubject(actor, x.subjectToken)
+			subject, exp, verified, why, subjectIat, err = r.verifySubject(actor, x.subjectToken)
 			if err != nil {
 				// The actor is verified: refusing its subject token is a decision
 				// about it, and the most security-relevant one. A token that
@@ -302,7 +314,10 @@ func (r *route) Handler() http.HandlerFunc {
 		if x.subjectType != TokenTypeAccessToken {
 			lookup, err := r.nameLookup()
 			if err == nil {
-				strategy, claim, err = kubeconfig.SessionIdentity(req.Context(), lookup, r.opts.Naming, *log, subject.Username)
+				// authn#260: a token issued before the person's sign-in was ended
+				// counts for nothing, a delegated token of theirs included.
+				strategy, claim, err = kubeconfig.SessionIdentity(req.Context(), lookup, r.opts.Naming, *log, subject.Username,
+					kubeconfig.TokenIssuedAt(subjectIat))
 			}
 			if err != nil {
 				if why := kubeconfig.RefusalOf(err); why != "" {
@@ -343,6 +358,20 @@ func (r *route) Handler() http.HandlerFunc {
 			}
 			r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeFailure, auditlog.NoDelegationDenial, "")
 			fail(status.IssueFailure("delegated credential", err), "delegation failed issuing its credential")
+			return
+		}
+		// authn#260: issuing takes seconds. If the person's sign-in was ended, or
+		// the person blocked, since this request arrived, the credential just
+		// written is one the "end" may not have seen: it is deleted, and no token
+		// is minted.
+		if err := r.endedSince(req.Context(), *log, strategy, subject.Username, arrived, credential.Secret); err != nil {
+			if why := kubeconfig.RefusalOf(err); why != "" {
+				r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeDenied, auditlog.DelegationRefusal(why), "")
+				fail(err, "delegation refused")
+				return
+			}
+			r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeFailure, auditlog.NoDelegationDenial, "")
+			fail(err, "delegation failed reading the person's session credential again")
 			return
 		}
 		// The token never outlives its credential: the signer may grant less
@@ -409,6 +438,39 @@ func (r *route) issueCredential(req *http.Request, log zerolog.Logger, strategy 
 	issued, err := r.opts.Generator.GenerateDelegated(strategy, person, actor, claim, ttl, kubeconfig.Logger(log))
 	r.opts.Audit.Issuance(req, auditlog.ActionDelegateCredential, person, subject.Principal, issued, err)
 	return issued, err
+}
+
+// endedSince is nil when username's sign-in was not ended and the person not
+// blocked since arrived, read now. Otherwise it deletes the credential w just
+// written and returns the refusal (401 SessionEnded, 403 AccountBlocked), or a
+// 503 when it can't be told. Only a person's: a service's sign-in is not ended.
+func (r *route) endedSince(ctx context.Context, log zerolog.Logger, strategy storage.Strategy, username string, arrived time.Time, w storage.Written) error {
+	if p, ok := storage.PrincipalFor(strategy, ""); !ok || p != string(jwtutil.PrincipalHuman) {
+		return nil
+	}
+	lookup, err := r.nameLookup()
+	if err != nil {
+		err = status.Failed(CauseIssuanceFailed, err)
+	} else if err = kubeconfig.CheckTokenEnded(ctx, lookup, r.opts.Naming, username, arrived); err == nil {
+		err = kubeconfig.RefuseIfBlocked(ctx, r.opts.Blocks, username, log)
+	}
+	if err == nil {
+		return nil
+	}
+	if w.Verb == "kept" && kubeconfig.RefusalOf(err) == "" {
+		// Nothing was written, and nobody knows that the older credential the
+		// Secret holds has ended: other tokens are served by it.
+		return err
+	}
+	discard := r.opts.Discard
+	if discard == nil {
+		discard = func(ctx context.Context, w storage.Written) error { return kubeconfig.DiscardDelegated(ctx, r.rc, w) }
+	}
+	if derr := discard(ctx, w); derr != nil {
+		// No token was minted for it, and a repeat of the "end" deletes it.
+		log.Error().Err(derr).Msg("the delegated credential of an ended sign-in couldn't be deleted")
+	}
+	return err
 }
 
 // nameLookup is the lookup the claim-first rule and an authn token's session
@@ -535,9 +597,9 @@ func delegationDepth(actor *sav1alpha1.ServiceAccount) (int, error) {
 // A token for another audience is SubjectAudienceNotAllowed. Exchanging it
 // would turn a token one service accepts into one another does, so only a
 // service it is for may. It verified: its identity is returned for the record.
-func (r *route) verifySubject(actor *sav1alpha1.ServiceAccount, token string) (jwtutil.UserInfo, time.Time, *jwtutil.UserInfo, auditlog.DelegationDenial, error) {
-	refuse := func(why auditlog.DelegationDenial, err error) (jwtutil.UserInfo, time.Time, *jwtutil.UserInfo, auditlog.DelegationDenial, error) {
-		return jwtutil.UserInfo{}, time.Time{}, nil, why, subjectInvalid(err)
+func (r *route) verifySubject(actor *sav1alpha1.ServiceAccount, token string) (jwtutil.UserInfo, time.Time, *jwtutil.UserInfo, auditlog.DelegationDenial, time.Time, error) {
+	refuse := func(why auditlog.DelegationDenial, err error) (jwtutil.UserInfo, time.Time, *jwtutil.UserInfo, auditlog.DelegationDenial, time.Time, error) {
+		return jwtutil.UserInfo{}, time.Time{}, nil, why, time.Time{}, subjectInvalid(err)
 	}
 	claims, err := jwtutil.ValidateClaimsWithKeySource(r.keys, token,
 		jwtutil.WithAudience(actor.Spec.Delegation.SubjectAudiences...))
@@ -546,7 +608,7 @@ func (r *route) verifySubject(actor *sav1alpha1.ServiceAccount, token string) (j
 		// The token verified, so the record names the person; its reason is
 		// audit's own (v0.17.0), not subject_token_invalid, which is a token
 		// that didn't verify.
-		return jwtutil.UserInfo{}, time.Time{}, &claims.UserInfo, auditlog.AudienceMismatch,
+		return jwtutil.UserInfo{}, time.Time{}, &claims.UserInfo, auditlog.AudienceMismatch, time.Time{},
 			status.Refused(CauseSubjectAudienceNotAllowed, errors.New("the subject token is for another audience than this service's (spec.delegation.subjectAudiences)"))
 	case errors.Is(err, jwtutil.ErrTokenExpired):
 		return refuse(auditlog.SubjectTokenExpired, fmt.Errorf("the subject token has expired: %w", err))
@@ -560,7 +622,13 @@ func (r *route) verifySubject(actor *sav1alpha1.ServiceAccount, token string) (j
 	if time.Until(exp) < time.Second {
 		return refuse(auditlog.SubjectTokenExpired, errors.New("the subject token is about to expire"))
 	}
-	return claims.UserInfo, exp, nil, auditlog.NoDelegationDenial, nil
+	// The token without an iat is the zero time: void once the person's sign-in
+	// was ended (endpoints.CheckValidAfter).
+	var iat time.Time
+	if claims.IssuedAt != nil {
+		iat = claims.IssuedAt.Time
+	}
+	return claims.UserInfo, exp, nil, auditlog.NoDelegationDenial, iat, nil
 }
 
 // withoutReserved drops reserved groups: a krateo:loa: step-up group proves a

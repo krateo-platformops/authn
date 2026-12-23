@@ -164,6 +164,10 @@ func secretAPI(t *testing.T, name string, r secretReplies) *rest.Config {
 			answer(w, r.get, "get")
 		case req.Method == http.MethodPut && req.URL.Path == "/api/v1/namespaces/krateo-system/secrets/"+name:
 			answer(w, r.update, "update")
+		case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/api/v1/namespaces/krateo-system/secrets/"):
+			// A step-up also reads the session Secret (authn#260): none there.
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, statusBody(http.StatusNotFound, "NotFound", `secrets "x" not found`))
 		default:
 			t.Errorf("unexpected apiserver call: %s %s", req.Method, req.URL.Path)
 			http.NotFound(w, req)

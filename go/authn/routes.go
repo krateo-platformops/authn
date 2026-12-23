@@ -27,6 +27,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/authn/internal/routes/openapi"
 	"github.com/krateo-platformops/authn/internal/routes/pam"
+	sessionsroute "github.com/krateo-platformops/authn/internal/routes/sessions"
 	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/krateo-platformops/authn/internal/routes/usernames"
 	xcontext "github.com/krateo-platformops/plumbing/context"
@@ -59,6 +60,12 @@ type routeOptions struct {
 	// People writes the Person objects of reserved and released names (the
 	// reserve and release routes); nil writes none.
 	People *people.Recorder
+	// Blocks says whether a person is blocked (authn#260); the generator holds
+	// the same reader. Nil blocks nobody.
+	Blocks kubeconfig.BlockReader
+	// SessionLookup reads a person's session Secrets for the exchanges that
+	// check valid-after (authn#260); nil builds one from RestConfig.
+	SessionLookup kubeconfig.NameLookup
 	// GroupNames is the installation's rule about group names
 	// (groups.reserved, groups.requireFullPath), which POST /delegate checks an
 	// identity provider's token against; the generator holds the same rule for
@@ -213,9 +220,14 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 	// The audience exchange: a fresh step-up token for a short token addressed
 	// to one configured audience. Served only with a non-empty allow-list.
 	if o.AudienceExchange != nil && len(o.AudienceExchange.Audiences) > 0 {
+		lookup, err := o.sessionLookup()
+		if err != nil {
+			return nil, err
+		}
 		r, err := exchange.Route(exchange.Options{
 			Config: o.AudienceExchange, PrivateKey: o.PrivateKey, KeyID: o.KeyID,
 			PreviousKeys: o.PreviousKeys, Audit: o.Audit, Now: o.Now,
+			Lookup: lookup, Naming: o.Naming,
 		})
 		if err != nil {
 			return nil, err
@@ -243,12 +255,17 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 // apiserver unless the configuration hands in its own readers.
 func pamRoute(o routeOptions) (routes.Route, error) {
 	c := o.PAM
+	lookup, err := o.sessionLookup()
+	if err != nil {
+		return nil, err
+	}
 	opts := pam.Options{
 		Grants: c.Grants, Store: c.Store, Issuer: c.Issuer,
 		PrivateKey: o.PrivateKey, KeyID: o.KeyID, PreviousKeys: o.PreviousKeys,
 		CertSubjectPrefix: c.CertSubjectPrefix, CertGroupPrefix: c.CertGroupPrefix,
 		StepUpMaxAge: c.StepUpMaxAge, TokenTTL: c.TokenTTL,
 		Audit: o.Audit, Now: c.Now,
+		Lookup: lookup, Naming: o.Naming,
 	}
 	if opts.Grants == nil {
 		g, err := pam.NewClusterGrants(o.RestConfig)
@@ -272,6 +289,28 @@ func pamRoute(o routeOptions) (routes.Route, error) {
 		opts.Issuer = pam.CSRIssuer{Client: cs}
 	}
 	return pam.Route(opts)
+}
+
+// sessionsOptions are the end and unblock routes': the Person store is the
+// recorder's, nil when people.namespace is empty.
+func sessionsOptions(o routeOptions) sessionsroute.Options {
+	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, Naming: o.Naming, Audit: o.Audit.WithNaming(o.Naming)}
+	if o.People != nil {
+		opts.People = o.People.Store
+	}
+	return opts
+}
+
+// sessionLookup is the reader of a person's session Secrets.
+func (o routeOptions) sessionLookup() (kubeconfig.NameLookup, error) {
+	if o.SessionLookup != nil {
+		return o.SessionLookup, nil
+	}
+	l, err := kubeconfig.NewNameLookup(o.RestConfig)
+	if err != nil {
+		return nil, fmt.Errorf("building the session lookup: %w", err)
+	}
+	return l, nil
 }
 
 // discoveryOptions is what the discovery document says, from the routes
@@ -317,6 +356,10 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People}),
 		usernames.ReleaseRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
 			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People}),
+		// A person's sign-in ended, the person blocked, the block lifted, for a
+		// service that opted in (spec.sessionEnd), authn#260.
+		sessionsroute.EndRoute(o.RestConfig, sessionsOptions(o)),
+		sessionsroute.UnblockRoute(o.RestConfig, sessionsOptions(o)),
 	}
 	// The exchange for a service that signs a client assertion
 	// (spec.clientAssertion): a gateway's built-in token exchange. A
@@ -341,6 +384,8 @@ func delegateOptions(o routeOptions) delegate.Options {
 		// Secrets a sign-in reads.
 		Naming:     o.Naming,
 		GroupNames: o.GroupNames,
+		// A blocked person's identity provider token is refused (authn#260).
+		Blocks: o.Blocks,
 		// Each delegated token is issued with its own credential (authn#167).
 		Generator: o.Generator,
 		// Namespace-scoped delegation (delegation.policies).

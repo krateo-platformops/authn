@@ -47,6 +47,7 @@ var exchangeDenialReasons = map[string]string{
 	"stepup_stale":         audit.DenialReasonStaleAuthentication,
 	"audience_not_allowed": audit.DenialReasonAudienceNotAllowed,
 	"invalid_request":      audit.DenialReasonInvalidRequest,
+	"session_ended":        audit.DenialReasonSessionEnded,
 }
 
 // Exchange records one audience exchange of a verified requester, issued,

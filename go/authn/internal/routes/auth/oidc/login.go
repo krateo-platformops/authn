@@ -82,6 +82,9 @@ func (r *loginRoute) Method() string {
 
 func (r *loginRoute) Handler() http.HandlerFunc {
 	return func(wri http.ResponseWriter, req *http.Request) {
+		// When the request arrived, before the person's groups are read: a sign-in
+		// that is ended after it stores nothing (authn#260).
+		arrived := time.Now()
 		log := zerolog.Ctx(req.Context()).With().
 			Str("namespace", os.Getenv(util.NamespaceEnvVar)).
 			Logger()
@@ -96,7 +99,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		// authn marks the person's sign-in (userinfo.HumanGroup).
 		admit := admitGroups(cfg, nfo)
 		nfo = userinfo.NewHumanUser(nfo)
-		issued, err := r.gen.Generate(storage.StrategyOIDC, nfo, admit, kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
+		issued, err := r.gen.Generate(storage.StrategyOIDC, nfo, admit, kubeconfig.ArrivedAt(arrived), kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
 		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyOIDC), nfo, jwtutil.PrincipalHuman, issued, err)
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)

@@ -304,6 +304,9 @@ func (r *stepUpRoute) Method() string  { return http.MethodPost }
 
 func (r *stepUpRoute) Handler() http.HandlerFunc {
 	return func(wri http.ResponseWriter, req *http.Request) {
+		// When the request arrived, before the person's groups are read: a sign-in
+		// that is ended after it stores nothing (authn#260).
+		arrived := time.Now()
 		log := zerolog.Ctx(req.Context()).With().
 			Str("namespace", os.Getenv(util.NamespaceEnvVar)).
 			Logger()
@@ -324,7 +327,7 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 			ttl = cfg.StepUp.ttl
 		}
 		up := userinfo.NewStepUpUser(nfo, StepUpLevel)
-		issued, err := r.gen.GenerateStepUp(storage.StrategyOIDC, up, ttl,
+		issued, err := r.gen.GenerateStepUp(storage.StrategyOIDC, up, ttl, kubeconfig.ArrivedAt(arrived),
 			admitGroups(cfg, nfo), admitStepUp(cfg.StepUp, tok, time.Now()), kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
 		r.audit.Issuance(req, auditlog.ActionStepUp, up, jwtutil.PrincipalHuman, issued, err)
 		notAfter := issued.NotAfter

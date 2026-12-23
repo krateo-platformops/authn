@@ -90,7 +90,23 @@ func VouchForExchange(ctx context.Context, lookup NameLookup, naming storage.Nam
 	if err != nil {
 		return "", err
 	}
-	return claimFirst(held, claim, refuse)
+	// authn#260: the block on a Secret refuses before anything else is decided
+	// from it (the Person object's is read by the route).
+	if secretsBlocked(held) {
+		log.Warn().Str("refusal", string(RefusalAccountBlocked)).Msg("exchange refused: the account is blocked")
+		return "", refused(RefusalAccountBlocked, status.Refused(status.CauseAccountBlocked, errAccountBlocked))
+	}
+	claim, err = claimFirst(held, claim, refuse)
+	if err != nil {
+		return "", err
+	}
+	// authn#260: a token issued before the person's sign-in was ended counts for nothing.
+	if o.CheckIat {
+		if err := checkHeld(held, o.Iat); err != nil {
+			return "", err
+		}
+	}
+	return claim, nil
 }
 
 // claimFirst decides an exchange from the username's held Secrets: another
@@ -142,7 +158,7 @@ func claimFirst(held []*corev1.Secret, claim string, refuse func(Refusal, string
 //   - RefusalHeldLegacy as well for a session Secret that records no
 //     strategy (written before identities were recorded, and not
 //     backfilled).
-func SessionIdentity(ctx context.Context, lookup NameLookup, naming storage.Naming, log zerolog.Logger, username string) (storage.Strategy, string, error) {
+func SessionIdentity(ctx context.Context, lookup NameLookup, naming storage.Naming, log zerolog.Logger, username string, opts ...IssueOption) (storage.Strategy, string, error) {
 	if username == "" {
 		return "", "", refused(RefusalNameMissing, status.Refused(status.CauseUsernameUnavailable, errors.New("the identity has no username")))
 	}
@@ -171,6 +187,11 @@ func SessionIdentity(ctx context.Context, lookup NameLookup, naming storage.Nami
 		// issued under the name, so nothing to exchange.
 		return "", "", refused(RefusalNotSignedIn, status.Refused(status.CauseSubjectNotSignedIn,
 			errors.New("the person has no credential: sign in to the portal again, then retry")))
+	}
+	if o := NewIssueOptions(opts...); o.CheckIat {
+		if err := checkHeld(held, o.Iat); err != nil {
+			return "", "", err
+		}
 	}
 	ann := held[0].GetAnnotations()
 	strategy := storage.Strategy(ann[storage.StrategyAnnotation])

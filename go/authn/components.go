@@ -67,6 +67,9 @@ type components struct {
 	// People writes the Person objects: the generator's sign-ins and step-ups,
 	// and the reserve and release routes. Nil when people.namespace is empty.
 	People *people.Recorder
+	// Blocks reads whether a person is blocked (authn#260); nil when
+	// people.namespace is empty, which blocks nobody.
+	Blocks kubeconfig.BlockReader
 	// PeopleReconcileStore is the leader's reconcile's own Store, on its own
 	// client; nil when people.namespace is empty.
 	PeopleReconcileStore people.Store
@@ -94,13 +97,16 @@ func newComponents(c componentConfig) components {
 		}
 	}
 	var recorder *people.Recorder
+	var blocks kubeconfig.BlockReader
 	var reconcileStore people.Store
 	if c.PeopleNamespace != "" {
 		if cli, err := dynamic.NewForConfig(c.RestConfig); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
 		} else {
 			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups}
-			genOpts = append(genOpts, kubeconfig.People(recorder))
+			blocker := &people.Blocker{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log}
+			blocks = blocker
+			genOpts = append(genOpts, kubeconfig.People(recorder), kubeconfig.Blocks(blocker))
 		}
 		// The leader's reconcile has a client of its own: a pass over many
 		// people must not use up the rate limit the sign-ins write with.
@@ -112,6 +118,7 @@ func newComponents(c componentConfig) components {
 	}
 	return components{
 		People:               recorder,
+		Blocks:               blocks,
 		PeopleReconcileStore: reconcileStore,
 		Generator:            kubeconfig.NewGenerator(c.RestConfig, genOpts...),
 		Renewer: certrenewal.Options{
