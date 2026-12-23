@@ -222,6 +222,20 @@ spec:
                     x-kubernetes-list-map-keys:
                     - value
                     x-kubernetes-list-type: map
+                  stepUp:
+                    default: Require
+                    description: |-
+                      StepUp says what a step-up (POST /oidc/stepup) whose token proves no
+                      second factor gets. Require (the default): it is refused 403
+                      SecondFactorRequired. Record: it is granted as without this block, and
+                      authn's log and the audit record say which methods the provider sent: to
+                      see on a running installation that the provider sends the values before
+                      anybody depends on them. The groups of the chart's
+                      secondFactor.requiredGroups need the proof either way.
+                    enum:
+                    - Require
+                    - Record
+                    type: string
                 required:
                 - methods
                 type: object
