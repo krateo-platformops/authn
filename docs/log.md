@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — a block ends everything
+- **Fixed:** `POST /sessions/end` with `block: true` and `before` kept a credential issued after `before` and wrote `before` as valid-after. A block now
+  ends everything issued until now; `before` works only with `block: false` (authn#260).
+- **Fixed:** a token being signed in the very moment of an end could get past valid-after. The limit is now one second from the write, rounded up, and
+  taken anew at each write; a person who signs in again within two seconds is refused once and tries again (authn#260).
+
 ## 2026-12-23 (unreleased) — see the second factor before requiring it at step-up
 - **Added:** OIDCConfig `spec.secondFactor.stepUp`, `Require` (default, as before) or `Record`: a step-up whose token proves no second factor is
   granted, and the log and the audit record say which methods the provider sent. For checking on a running installation that the provider sends

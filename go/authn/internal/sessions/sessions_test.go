@@ -32,6 +32,9 @@ const ns = "krateo-system"
 
 var t0 = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 
+// ended is the valid-after an end at t0 writes.
+var ended = endpoints.FormatValidAfter(t0.Add(settle))
+
 type memStore struct{ objs map[string]*people.Person }
 
 func newMem() *memStore { return &memStore{objs: map[string]*people.Person{}} }
@@ -136,13 +139,13 @@ func TestEndBlocksEveryNameAndTakesTheCredentialOut(t *testing.T) {
 	for _, n := range []string{"alice-clientconfig", "alice-clientconfig-stepup"} {
 		s := get(t, c, n)
 		assert.False(t, storage.HasCredential(s), n)
-		assert.Equal(t, endpoints.FormatValidAfter(t0), s.Annotations[endpoints.ValidAfterAnnotation], n)
+		assert.Equal(t, ended, s.Annotations[endpoints.ValidAfterAnnotation], n)
 		assert.NotEmpty(t, s.Annotations[storage.BlockedAnnotation], n)
 		assert.NotEmpty(t, s.Annotations[storage.ClaimAnnotation], "the claim stays")
 		assert.NotEmpty(t, s.Annotations[storage.CredentialStrippedAtAnnotation])
 	}
 	assert.Equal(t, people.Blocked, st.objs["alice"].State)
-	assert.Equal(t, endpoints.FormatValidAfter(t0), st.objs["alice"].ValidAfter)
+	assert.Equal(t, ended, st.objs["alice"].ValidAfter)
 	o := get(t, c, "someoneelse-clientconfig")
 	assert.True(t, storage.HasCredential(o), "another person's Secret is untouched")
 	assert.Empty(t, o.Annotations[storage.BlockedAnnotation])
@@ -428,6 +431,72 @@ func TestEndOfALocalAccountNeverHitsAProvidersPerson(t *testing.T) {
 	assert.True(t, res.Ended)
 	assert.False(t, storage.HasCredential(get(t, c, "alice-clientconfig")))
 	assert.Equal(t, people.Blocked, st.objs["alice"].State)
+}
+
+// A block ends everything issued until now, whatever "before" says: a credential
+// issued since then is taken out too, and valid-after is now, which is all a
+// consumer like snowplow reads (authn#260).
+func TestABlockEndsEverythingWhateverBeforeSays(t *testing.T) {
+	before := t0.Add(-10 * time.Minute)
+	s := session(t, "alice-clientconfig", "alice")
+	s.Annotations[storage.IssuedAtAnnotation] = t0.Add(-time.Minute).Format(time.RFC3339)
+	d := delegated("alice")
+	d.Annotations[storage.IssuedAtAnnotation] = t0.Add(-time.Minute).Format(time.RFC3339)
+	c, st := fake.NewSimpleClientset(s, d), newMem()
+
+	res, err := End(t.Context(), opts(c, st), EndRequest{Username: "alice", Block: true, Before: before})
+	require.NoError(t, err)
+	got := get(t, c, "alice-clientconfig")
+	assert.False(t, storage.HasCredential(got), "issued after before, taken out all the same")
+	assert.Equal(t, ended, got.Annotations[endpoints.ValidAfterAnnotation])
+	assert.NotEmpty(t, got.Annotations[storage.BlockedAnnotation])
+	assert.Equal(t, 2, res.CredentialsRemoved)
+	assert.Equal(t, ended, endpoints.FormatValidAfter(res.IssuedBefore))
+	assert.Equal(t, people.Blocked, st.objs["alice"].State)
+	assert.Equal(t, ended, st.objs["alice"].ValidAfter)
+	_, err = c.CoreV1().Secrets(ns).Get(t.Context(), d.Name, metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err), "the delegated credential goes too")
+}
+
+// A token is signed a moment after its credential was stored and checked, so
+// valid-after is always more than a second after the end, also for one that
+// falls just before, or exactly on, a full second (authn#260).
+func TestValidAfterLeavesRoomForATokenBeingSigned(t *testing.T) {
+	for _, at := range []time.Duration{0, time.Nanosecond, 500 * time.Millisecond, 999*time.Millisecond + 999*time.Microsecond} {
+		for _, block := range []bool{true, false} {
+			now := t0.Add(at)
+			c := fake.NewSimpleClientset(session(t, "alice-clientconfig", "alice"))
+			o := opts(c, newMem())
+			o.Now = func() time.Time { return now }
+			_, err := End(t.Context(), o, EndRequest{Username: "alice", Block: block})
+			require.NoError(t, err)
+			sec := get(t, c, "alice-clientconfig")
+			late := now.Add(900 * time.Millisecond).Truncate(time.Second) // an iat has whole seconds
+			assert.Equal(t, endpoints.ValidAfterEnded, endpoints.CheckValidAfter(sec, late), "at %s, block %v", at, block)
+			again := now.Add(2 * time.Second).Truncate(time.Second)
+			assert.Equal(t, endpoints.ValidAfterCurrent, endpoints.CheckValidAfter(sec, again), "a new sign-in, at %s", at)
+		}
+	}
+}
+
+// The limit is taken when the Secret is written, not when the call began.
+func TestValidAfterIsTakenAtTheWrite(t *testing.T) {
+	c := fake.NewSimpleClientset(session(t, "alice-clientconfig", "alice"))
+	now, lost := t0, false
+	c.PrependReactor("update", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if lost {
+			return false, nil, nil
+		}
+		lost, now = true, now.Add(10*time.Second)
+		return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), "alice-clientconfig", nil)
+	})
+	o := opts(c, nil)
+	o.Now = func() time.Time { return now }
+	res, err := End(t.Context(), o, EndRequest{Username: "alice"})
+	require.NoError(t, err)
+	want := endpoints.FormatValidAfter(t0.Add(11 * time.Second))
+	assert.Equal(t, want, get(t, c, "alice-clientconfig").Annotations[endpoints.ValidAfterAnnotation])
+	assert.Equal(t, want, endpoints.FormatValidAfter(res.IssuedBefore), "the record says the same")
 }
 
 // With "before", an agent's credential issued since then stays: a repeated call
