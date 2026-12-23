@@ -246,6 +246,7 @@ func TestDelegationStripsThePersonsMarkers(t *testing.T) {
 	signIn, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
 		Username: "alice", Groups: []string{"devs", userinfo.HumanGroup}, Duration: time.Hour,
 		KeyID: "current", PrivateKey: k.current, Principal: jwtutil.PrincipalHuman,
+		AuthTime: time.Now().Add(-time.Minute), AuthenticationMethods: []string{"password", "otp"},
 	})
 	require.NoError(t, err)
 
@@ -256,9 +257,13 @@ func TestDelegationStripsThePersonsMarkers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			before := len(gen.calls)
 			rec := exchange(h, "projected-sa-token", form(subject))
-			_, nfo := issued(t, k, rec)
+			out, nfo := issued(t, k, rec)
 
 			assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, nfo.Groups, "the delegated token's groups")
+			claims, err := jwtutil.ValidateClaimsWithKeySource(jwtutil.NewStaticKeySource(&k.current.PublicKey), out.AccessToken)
+			require.NoError(t, err)
+			assert.True(t, claims.AuthenticationMethods.IsZero(), "how the person signed in is theirs, not the actor's")
+			assert.Nil(t, claims.AuthTime)
 			require.Len(t, gen.calls, before+1)
 			assert.Equal(t, []string{"devs", userinfo.DelegatedGroup}, gen.calls[before].groups, "the delegated certificate's groups")
 		})

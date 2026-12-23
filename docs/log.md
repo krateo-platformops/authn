@@ -14,6 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — the token states how and when the person signed in
+- **Added:** the token of an OIDC sign-in and of a step-up carries `authentication_methods`, the methods the ID token proved (`spec.secondFactor`),
+  and an ordinary OIDC sign-in now carries the provider's `auth_time` too. No claim means the token doesn't say. A provider's clock more than 5
+  seconds ahead costs the claim, not the sign-in. Delegated tokens carry neither. Needs plumbing v1.148.0.
+
 ## 2026-12-23 (unreleased) — authn installs without the break-glass namespace
 - **Added:** `pam.createRole` (default `true`, as before). With `false` the chart creates nothing in `pam.credentialsNamespace`, and the namespace's
   owner grants authn's ServiceAccount its two rights there. A missing namespace then no longer keeps authn from being installed (authn#277).

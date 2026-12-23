@@ -615,8 +615,8 @@ func TestStepUpTokenIsClampedToTheStepUpCertificate(t *testing.T) {
 // verified ID token's auth_time, in whole seconds, never the request time or the
 // token's iat. A step-up whose ID token has none is refused (403
 // StaleAuthentication) and nothing is minted; the same flow with auth_time
-// present is issued (the control). A login token carries no auth_time. Each
-// case reads the clock inside its own subtest.
+// present is issued (the control). Each case reads the clock inside its own
+// subtest.
 func TestStepUpTokenCarriesTheIDTokensAuthTime(t *testing.T) {
 	claimOf := func(t *testing.T, body []byte, name string) (any, bool) {
 		t.Helper()
@@ -664,11 +664,4 @@ func TestStepUpTokenCarriesTheIDTokensAuthTime(t *testing.T) {
 		})
 	}
 
-	t.Run("a login token has no auth_time", func(t *testing.T) {
-		gen := &stepUpGenerator{notAfter: time.Now().Add(time.Hour)}
-		rec := loginRequest(t, oidcEnv(t, "", map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix())}), gen)
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		_, ok := claimOf(t, rec.Body.Bytes(), "auth_time")
-		assert.False(t, ok)
-	})
 }

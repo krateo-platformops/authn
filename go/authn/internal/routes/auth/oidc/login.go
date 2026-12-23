@@ -116,11 +116,26 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			JwtKeyID:      r.jwtKeyID,
 			CertNotAfter:  issued.NotAfter,
 			Principal:     jwtutil.PrincipalHuman,
+			AuthTime:      signInAuthTime(tok.authTime, time.Now()),
+
+			AuthenticationMethods: tok.proof.Methods(),
 		}); err != nil {
 			// Success has already answered with IssuanceFailed.
 			log.Err(err).Msg("access token creation failure")
 		}
 	}
+}
+
+// signInAuthTime is the auth_time an ordinary sign-in's token states: the
+// provider's, or none when the provider sent none that can be used. One more
+// than the leeway ahead of authn's clock is left out, since no token may state it
+// (jwtutil.CreateToken): a provider's clock must not keep people from signing in.
+// The step-up, which depends on it, refuses such a token instead (checkStepUp).
+func signInAuthTime(at, now time.Time) time.Time {
+	if at.Unix() <= 0 || at.Sub(now) > authTimeSkew {
+		return time.Time{}
+	}
+	return at
 }
 
 // authenticate runs the part of an OIDC login that /oidc/login and

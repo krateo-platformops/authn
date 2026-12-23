@@ -9,7 +9,7 @@ require (
 	github.com/golang/gddo v0.0.0-20210115222349-20d68f94ee1f
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/krateo-platformops/plumbing v1.147.0
+	github.com/krateo-platformops/plumbing v1.148.0
 	github.com/rs/zerolog v1.32.0
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/proto/otlp v1.11.0

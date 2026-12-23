@@ -103,6 +103,7 @@ func (f *fixture) token(o tokenOpts) string {
 	}
 	if !o.noAuth {
 		opts.AuthTime = time.Now().Add(-o.authAgo)
+		opts.AuthenticationMethods = []string{"password", "otp"}
 	}
 	tok, err := jwtutil.CreateToken(opts)
 	require.NoError(f.t, err)
@@ -184,6 +185,7 @@ func TestExchangeIssues(t *testing.T) {
 	assert.Equal(t, []any{userinfo.HumanGroup, "devs", userinfo.StepUpGroup(2), "Admins.Team"}, c["groups"], "groups unchanged, same order")
 	assert.Equal(t, "human", c["principal"])
 	assert.Equal(t, inClaims["auth_time"], c["auth_time"])
+	assert.Equal(t, []any{"password", "otp"}, c["authentication_methods"], "how the person signed in is the input's")
 	assert.NotContains(t, c, "act")
 	assert.NotContains(t, c, "pam_grant")
 	exp := time.Unix(int64(c["exp"].(float64)), 0)

@@ -119,7 +119,17 @@ sign-in never has one: authn makes no address up, and the portal draws the perso
   skew plumbing's `CreateToken` allows between `auth_time` and `iat`), as
   `403 StaleAuthentication` before any credential is issued; should `CreateToken`
   refuse it anyway, `Success` answers `500 IssuanceFailed` with a body and the route
-  logs "step-up access token creation failure". Login tokens carry none.
+  logs "step-up access token creation failure". The token of an ordinary OIDC sign-in
+  carries `auth_time` when the ID token has one; one more than 5 seconds ahead of authn's
+  clock is left out (`signInAuthTime`) and the sign-in goes on. Other sign-ins carry none.
+  An OIDC sign-in and a step-up also state **how** the person signed in, as
+  `authentication_methods`: the methods the OIDCConfig's `spec.secondFactor` maps from the
+  verified ID token, the names the audit record uses (`password`, `otp`, `security_key`,
+  `external_idp`, `external_second_factor`). Three of them prove a second factor:
+  `otp`, `security_key`, `external_second_factor`. No claim means the token doesn't say (no
+  `spec.secondFactor`, or nothing in the ID token that it lists), **never "no second
+  factor"**. `krateo:loa:2` alone is no proof of one either. A delegated token carries
+  neither claim; an exchanged one (`POST /exchange`) keeps both.
 - `/basic/login?d` instead returns the kubeconfig as a file download
   (`Content-Disposition`, `basic/login.go:94-96` → `encode/attach.go`).
 
@@ -245,7 +255,7 @@ is refused here whether or not the file could ever hold it (startup refuses a fi
 
 The token: RS256 with authn's current key, `iss` `krateo.io`, `aud` exactly `[<audience>]`, `sub` and `username` the
 input's `username` byte for byte, `groups` the input's, unchanged and in order (authn adds nothing, so there is no
-`system:authenticated`), `principal` `human`, `auth_time` the input's, `exp = now + min(ttl, input exp - now)`.
+`system:authenticated`), `principal` `human`, `auth_time` and `authentication_methods` the input's, `exp = now + min(ttl, input exp - now)`.
 Never `act` and never `pam_grant`. The consumer reads `principal` = `human` as the signal; the
 `krateo:principal:human` group is only one of the groups.
 

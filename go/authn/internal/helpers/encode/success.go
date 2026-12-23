@@ -41,11 +41,16 @@ type Extras struct {
 	// without one.
 	Principal jwtutil.Principal
 	// AuthTime is when the person last authenticated at the identity provider,
-	// signed into the token as its OIDC "auth_time" claim. Only the step-up sets
-	// it, from the verified ID token's auth_time, never from the request time
-	// or the token's own "iat". Zero leaves the claim out. CreateToken refuses
-	// one more than its 5s leeway after the token's issue time.
+	// signed into the token as its OIDC "auth_time" claim. The oidc sign-in and
+	// the step-up set it, from the verified ID token's auth_time, never from the
+	// request time or the token's own "iat". Zero leaves the claim out.
+	// CreateToken refuses one more than its 5s leeway after the token's issue time.
 	AuthTime time.Time
+	// AuthenticationMethods is how the person signed in, signed into the token as
+	// "authentication_methods": the methods of the OIDCConfig's
+	// spec.secondFactor that the verified ID token proved, the same the audit
+	// record holds. Empty leaves the claim out: the token doesn't say.
+	AuthenticationMethods []string
 }
 
 // tokenDuration resolves the lifetime of the issued token: the requested
@@ -136,6 +141,8 @@ func successBody(dat []byte, extras *Extras) (_ []byte, err error) {
 					PrivateKey: extras.JwtPrivateKey,
 					Principal:  extras.Principal,
 					AuthTime:   extras.AuthTime,
+
+					AuthenticationMethods: extras.AuthenticationMethods,
 				})
 				if err != nil {
 					return nil, err

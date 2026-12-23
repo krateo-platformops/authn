@@ -356,6 +356,8 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 			// The verified ID token's auth_time (checkStepUp refused a step-up
 			// without one), never the request time or iat.
 			AuthTime: tok.authTime,
+
+			AuthenticationMethods: tok.proof.Methods(),
 		})
 		if err != nil {
 			// Success has already answered with IssuanceFailed.
