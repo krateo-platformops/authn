@@ -1787,7 +1787,12 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   lacked, never the other way round; a blocked reservation is no plain reservation any more (release leaves it). With
   no Secret and no `people.namespace` there is nowhere to record the block: `409 PeopleNamespaceNotSet`.
 - The answer is `200 {"ended": …, "blocked": …, "held": …}` (`held`: a reservation still holds the name). A failure
-  after the first write is `503` and **repeating the call finishes the job**.
+  after the first write is `503` and **repeating the call finishes the job**. Repeat until `200`, and report a person as
+  ended or blocked only then: after a `503` the block can be recorded while a Secret still has its credential and its
+  old valid-after, so a consumer still serves the person.
+- **Don't delete a session Secret by hand** to end someone's access: valid-after goes with it. A request that needs the
+  credential is refused, but a consumer that checks only the token (an open live connection, for example) accepts it
+  until it expires. Use `/sessions/end`.
 
 **`POST /sessions/unblock`** (`username`, optional `claimant`, optional `cause`) removes the annotation from the Secrets
 first (each one changes, `authn.krateo.io/unblocked-at`, also one without the block), then the object, then the Secrets
