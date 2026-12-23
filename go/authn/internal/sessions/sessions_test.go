@@ -395,3 +395,32 @@ func TestUnblockChangesEverySecretBeforeAndAfterTheObject(t *testing.T) {
 	assert.False(t, changed)
 	assert.Empty(t, states)
 }
+
+// A local account and a provider's person can share a name. The claimant says
+// which one is meant: the other's sign-in is not ended, and nobody is blocked.
+func TestEndOfALocalAccountNeverHitsAProvidersPerson(t *testing.T) {
+	local := &Claimant{Strategy: storage.StrategyBasic, Issuer: ns, Subject: "alice"}
+
+	theirs := session(t, "alice-clientconfig", "alice") // signed in through oidc
+	unclaimed := theirs.DeepCopy()
+	delete(unclaimed.Annotations, storage.ClaimAnnotation) // written before claims
+	for name, sec := range map[string]*corev1.Secret{"claimed": theirs, "before claims": unclaimed} {
+		t.Run(name, func(t *testing.T) {
+			c, st := fake.NewSimpleClientset(sec), newMem()
+			_, err := End(t.Context(), opts(c, st), EndRequest{Username: "alice", Block: true, Claimant: local})
+			require.ErrorIs(t, err, ErrNameClaimed)
+			assert.True(t, storage.HasCredential(get(t, c, "alice-clientconfig")), "untouched")
+			assert.Nil(t, st.objs["alice"], "nobody is blocked")
+		})
+	}
+
+	mine := session(t, "alice-clientconfig", "alice")
+	mine.Annotations[storage.StrategyAnnotation] = "basic"
+	mine.Annotations[storage.ClaimAnnotation] = storage.EncodeClaim(storage.StrategyBasic, ns, "alice")
+	c, st := fake.NewSimpleClientset(mine), newMem()
+	res, err := End(t.Context(), opts(c, st), EndRequest{Username: "alice", Block: true, Claimant: local})
+	require.NoError(t, err)
+	assert.True(t, res.Ended)
+	assert.False(t, storage.HasCredential(get(t, c, "alice-clientconfig")))
+	assert.Equal(t, people.Blocked, st.objs["alice"].State)
+}

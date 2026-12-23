@@ -1799,6 +1799,13 @@ to be; it is the one truth. The label `identity.krateo.io/access=none` on a name
 access"; rules about namespaces read it. A `Person` that is `Blocked` means "this account may not sign in on this
 installation"; rules about signing in read it. Neither of the two is derived from the other.
 
+**Local accounts.** Both calls work for a basic `User`'s person too; the `claimant` is then `{"strategy": "basic",
+"issuer": "<the User's namespace>", "subject": "<the User's name>"}`. Always send it: a local account can have the same
+name as a person of an identity provider, and without it the call ends whoever holds the name. The block and the
+`User`'s `spec.disabled` are two things, and neither changes the other: `disabled` only refuses that account's
+password sign-in and ends nothing; the block refuses the username, whichever way it signs in, and ends what is open.
+The block stays when the `User` is deleted, so an account created again under the name can't sign in until an unblock.
+
 **If `people.namespace` is emptied later**, authn no longer reads the Person objects: a person who has a session Secret
 stays blocked by its annotation, and blocked people who have none (the object was the only record) can sign in. **A
 missing Person kind** (the CRD is not installed) counts as "nobody is blocked", with a warning in the log (at most one a

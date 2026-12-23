@@ -148,9 +148,11 @@ func parse(req *http.Request, end bool) (request, error) {
 	out.username = *b.Username
 	if b.Claimant != nil {
 		s := storage.Strategy(b.Claimant.Strategy)
-		if b.Claimant.Issuer == "" || b.Claimant.Subject == "" || !kubeconfig.Reservable(s) {
+		// basic too, unlike a reservation's claimant: a local account can share its
+		// name with a person of an identity provider, and the caller means one.
+		if b.Claimant.Issuer == "" || b.Claimant.Subject == "" || !(kubeconfig.Reservable(s) || s == storage.StrategyBasic) {
 			return out, status.BadRequest(CauseInvalidRequestBody,
-				errors.New(`the "claimant" must carry "strategy" (oidc, ldap or oauth), "issuer" and "subject"`))
+				errors.New(`the "claimant" must carry "strategy" (oidc, ldap, oauth or basic), "issuer" and "subject"`))
 		}
 		out.claimant = &sessions.Claimant{Strategy: s, Issuer: b.Claimant.Issuer, Subject: b.Claimant.Subject}
 	}

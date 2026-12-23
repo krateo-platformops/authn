@@ -181,6 +181,12 @@ func (o Options) find(ctx context.Context, username string, who *Claimant) ([]ow
 			!storage.SameClaim(have, storage.EncodeClaim(who.Strategy, who.Issuer, who.Subject)) {
 			return nil, ErrNameClaimed
 		}
+		// A Secret from before claims says at least which way of signing in
+		// wrote it: another than the claimant's is another identity.
+		if s := storage.Strategy(sec.GetAnnotations()[storage.StrategyAnnotation]); who != nil && s != "" && s != storage.StrategyUnknown && s != who.Strategy &&
+			sec.GetAnnotations()[storage.ClaimAnnotation] == "" {
+			return nil, ErrNameClaimed
+		}
 		k := kindSession
 		switch {
 		case storage.IsStepUpSecretName(n):
