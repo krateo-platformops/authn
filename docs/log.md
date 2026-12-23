@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — see the second factor before requiring it at step-up
+- **Added:** OIDCConfig `spec.secondFactor.stepUp`, `Require` (default, as before) or `Record`: a step-up whose token proves no second factor is
+  granted, and the log and the audit record say which methods the provider sent. For checking on a running installation that the provider sends
+  the values before every step-up depends on them. `secondFactor.requiredGroups` is not affected.
+- **Added:** where an OIDCConfig has `spec.secondFactor`, the log line `step-up granted` carries `secondFactorProven` and `methods`.
+
 ## 2026-12-23 (unreleased) — end a sign-in, block a person (authn#260, step 2)
 - **Added:** the internal routes `POST /sessions/end` (`block` required) and `POST /sessions/unblock`, for a service
   whose mapping sets the new `spec.sessionEnd.allowed` (both CRD copies). End writes `authn.krateo.io/valid-after` and

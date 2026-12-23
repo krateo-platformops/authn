@@ -263,6 +263,42 @@ func TestStepUpChecksTheMethodToo(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 		assert.Equal(t, "InsufficientAssurance", causeOf(t, rec))
 	})
+	recording := `"stepUp":` + stepUpGold + `,` + strings.Replace(keycloakSecondFactor, `{"methods"`, `{"stepUp":"Record","methods"`, 1)
+	t.Run("Record: without a method it is granted, and the record says what came", func(t *testing.T) {
+		rec, gen, real := stepUp(t, recording, fresh([]any{"pwd"}, "devs"))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, 1, real.CSRs())
+		assert.Equal(t, []string{"password"}, methodsOf(auditlogtest.Only(t, gen.records)))
+	})
+	t.Run("Record: with the method the record says so", func(t *testing.T) {
+		rec, gen, _ := stepUp(t, recording, fresh([]any{"pwd", "otp"}, "devs"))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, []string{"password", "otp"}, methodsOf(auditlogtest.Only(t, gen.records)))
+	})
+	t.Run("Record: no claim at all is granted, with no method on the record", func(t *testing.T) {
+		rec, gen, _ := stepUp(t, recording, fresh(nil, "devs"))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Empty(t, methodsOf(auditlogtest.Only(t, gen.records)))
+	})
+	t.Run("Record: the level is still required", func(t *testing.T) {
+		c := fresh([]any{"pwd", "otp"}, "devs")
+		c["acr"] = "silver"
+		rec, _, real := stepUp(t, recording, c)
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Equal(t, "InsufficientAssurance", causeOf(t, rec))
+		assert.Zero(t, real.CSRs())
+	})
+	t.Run("Record: a listed person needs the proof all the same", func(t *testing.T) {
+		rec, _, real := stepUp(t, recording, fresh([]any{"pwd"}, "/admins"), "/admins")
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Equal(t, "SecondFactorRequired", causeOf(t, rec))
+		assert.Zero(t, real.CSRs())
+	})
+	t.Run("an unknown stepUp value is a fault of the configuration", func(t *testing.T) {
+		rec, _, real := stepUp(t, strings.Replace(recording, `"Record"`, `"Maybe"`, 1), fresh([]any{"pwd", "otp"}, "devs"))
+		require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+		assert.Zero(t, real.CSRs())
+	})
 	t.Run("an OIDCConfig without the block is as it was", func(t *testing.T) {
 		rec, _, real := stepUp(t, `"stepUp":`+stepUpGold, fresh([]any{"pwd"}, "devs"))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

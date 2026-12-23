@@ -147,8 +147,8 @@ func checkStepUp(cfg *stepUpConfig, tok idToken, now time.Time) error {
 	// the OIDCConfig reads the provider's methods (spec.secondFactor), the
 	// token must also hold a value that proves a second factor, for everybody
 	// and not only for listed groups (authn#255). Without the block, step-up
-	// is as it was.
-	if tok.proof.Stated() && !tok.proof.Proven() {
+	// is as it was; with stepUp: Record the proof is recorded, not required.
+	if tok.proof.Stated() && !tok.proof.Proven() && !tok.proof.StepUpOnlyRecords() {
 		return kubeconfig.Refused(kubeconfig.RefusalInsufficientAssurance,
 			status.Refused(CauseSecondFactorRequired, errors.New("the ID token reached the level without a value that proves a second factor (spec.secondFactor)")))
 	}
@@ -362,6 +362,11 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 			log.Err(err).Msg("step-up access token creation failure")
 			return
 		}
-		log.Info().Str("name", req.URL.Query().Get("name")).Time("notAfter", notAfter).Msg("step-up granted")
+		granted := log.Info().Str("name", req.URL.Query().Get("name")).Time("notAfter", notAfter)
+		if tok.proof.Stated() {
+			// The mapping's own method names, never what the provider sent.
+			granted = granted.Bool("secondFactorProven", tok.proof.Proven()).Strs("methods", tok.proof.Methods())
+		}
+		granted.Msg("step-up granted")
 	}
 }
