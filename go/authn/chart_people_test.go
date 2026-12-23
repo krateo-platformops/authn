@@ -172,7 +172,7 @@ func TestChartPeopleIncludeGroups(t *testing.T) {
 // and authn included: it is the only record of the block for a person with no
 // session Secret. The namespace controller is the one exception, so that
 // deleting the namespace doesn't hang. (The behaviour itself is tested on kind
-// in CI: delete a Blocked object as cluster-admin, then delete the namespace.)
+// in CI, hack/people-policy/people-policy.sh.)
 func TestChartPeoplePolicyRefusesToDeleteABlockedObject(t *testing.T) {
 	out, err := renderChart(t, "people.namespace=people")
 	require.NoError(t, err, out)
@@ -195,6 +195,7 @@ func TestChartPeoplePolicyRefusesToDeleteABlockedObject(t *testing.T) {
 	expr := rule["expression"].(string)
 	assert.Contains(t, expr, "request.operation != 'DELETE'")
 	assert.Contains(t, expr, "oldObject.status.state == 'Blocked'")
+	assert.Contains(t, expr, "oldObject == null", "a deletecollection asks once without an object")
 	assert.Contains(t, expr, "system:serviceaccount:kube-system:namespace-controller")
 	assert.NotContains(t, expr, "authn", "the rule names no exception for authn or for anyone else")
 	assert.Contains(t, rule["message"], "unblock")

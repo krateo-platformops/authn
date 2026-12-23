@@ -99,6 +99,9 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
           kind version
       - name: shellcheck
-        run: shellcheck -x go/authn/hack/chart-crd/chart-crd.sh
+        run: shellcheck -x go/authn/hack/chart-crd/chart-crd.sh go/authn/hack/people-policy/people-policy.sh
       - name: the generated CRD on kind
         run: go/authn/hack/chart-crd/chart-crd.sh
+      # Who may write and delete a Person object, and that nobody deletes a Blocked one.
+      - name: the people namespace's admission policy on kind
+        run: go/authn/hack/people-policy/people-policy.sh

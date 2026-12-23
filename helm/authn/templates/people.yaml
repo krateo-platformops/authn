@@ -84,14 +84,17 @@ spec:
   - expression: >-
       request.operation == 'DELETE'
       ? (request.userInfo.username != {{ $authn | quote }}
+      || oldObject == null
       || (has(oldObject.status) && has(oldObject.status.state) && oldObject.status.state == 'Reserved'))
       : request.userInfo.username == {{ $authn | quote }}
     message: "Person objects are written by authn only, and authn deletes only a Reserved one."
   # A Blocked object is deleted by nobody, authn and an administrator with every right included: for a person without a
   # session Secret it is the only record of the block. Unblock first. The namespace controller is the one exception, so
-  # that deleting the whole namespace does not hang.
+  # that deleting the whole namespace does not hang. A deletecollection asks once without an object, then once for each:
+  # the first has nothing to judge.
   - expression: >-
       request.operation != 'DELETE'
+      || oldObject == null
       || !(has(oldObject.status) && has(oldObject.status.state) && oldObject.status.state == 'Blocked')
       || request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'
     message: "A blocked person's object can't be deleted: unblock the person first (POST /sessions/unblock)."
