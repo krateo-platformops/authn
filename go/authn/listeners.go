@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/answerby"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/middlewares/cors"
 	"github.com/krateo-platformops/authn/internal/routes"
@@ -52,6 +53,13 @@ func listenerHandlers(o routeOptions, log zerolog.Logger, edgeHeader string) (pu
 	return public, auditlog.Middleware(routes.Serve(buildInternalRoutes(o), log)), edge, nil
 }
 
+// The servers' write timeouts: an answer written later is never received. Each
+// request carries its server's (answerby), which bounds an issuance's wait.
+const (
+	publicWriteTimeout   = 50 * time.Second
+	internalWriteTimeout = 20 * time.Second
+)
+
 // newServers builds the public server on publicPort, the internal one on
 // internalPort and the edge one on edgePort, each with its own handler. No two
 // may share a port: the internal listener has its own Service, which no public
@@ -70,18 +78,18 @@ func newServers(public, internal, edge http.Handler, publicPort, internalPort, e
 	publicServer := func(addr int, h http.Handler) *http.Server {
 		return &http.Server{
 			Addr:         fmt.Sprintf(":%d", addr),
-			Handler:      h,
+			Handler:      answerby.Handler(h, publicWriteTimeout),
 			ReadTimeout:  10 * time.Second,
-			WriteTimeout: 50 * time.Second,
+			WriteTimeout: publicWriteTimeout,
 			IdleTimeout:  30 * time.Second,
 		}
 	}
 	return publicServer(publicPort, public), &http.Server{
 		Addr:         fmt.Sprintf(":%d", internalPort),
-		Handler:      internal,
+		Handler:      answerby.Handler(internal, internalWriteTimeout),
 		TLSConfig:    internalTLS,
 		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 20 * time.Second,
+		WriteTimeout: internalWriteTimeout,
 		IdleTimeout:  30 * time.Second,
 	}, publicServer(edgePort, edge), nil
 }

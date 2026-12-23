@@ -43,7 +43,7 @@ func TestWaitForCertificateReturnsWhenIssued(t *testing.T) {
 	}()
 
 	start := time.Now()
-	crt, err := WaitForCertificate(cli, testCSRName, testCSRUID)
+	crt, err := WaitForCertificate(cli, testCSRName, testCSRUID, time.Now().Add(10*time.Second))
 	if err != nil {
 		t.Fatalf("WaitForCertificate: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestWaitForCertificateAlreadyIssued(t *testing.T) {
 	issued := pendingCSR()
 	issued.Status.Certificate = []byte("cert")
 
-	crt, err := WaitForCertificate(fake.NewClientset(issued), testCSRName, testCSRUID)
+	crt, err := WaitForCertificate(fake.NewClientset(issued), testCSRName, testCSRUID, time.Now().Add(10*time.Second))
 	if err != nil {
 		t.Fatalf("WaitForCertificate: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestWaitForCertificateRefused(t *testing.T) {
 			csr.Status.Conditions = append(csr.Status.Conditions,
 				certv1.CertificateSigningRequestCondition{Type: tc.cond, Status: "True", Reason: "Test"})
 
-			_, err := WaitForCertificate(fake.NewClientset(csr), testCSRName, testCSRUID)
+			_, err := WaitForCertificate(fake.NewClientset(csr), testCSRName, testCSRUID, time.Now().Add(10*time.Second))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want one saying %q", err, tc.want)
 			}

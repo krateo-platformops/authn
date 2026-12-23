@@ -22,9 +22,8 @@ import (
 )
 
 const (
-	certificateWaitTimeout = 5 * time.Minute
-	resourceAnnotationKey  = "krateo.user.id"
-	customSignerName       = "kubernetes.io/kube-apiserver-client"
+	resourceAnnotationKey = "krateo.user.id"
+	customSignerName      = "kubernetes.io/kube-apiserver-client"
 )
 
 func NewPrivateKey() (*rsa.PrivateKey, error) {
@@ -115,9 +114,10 @@ func ApproveCertificateSigningRequest(client kubernetes.Interface, csr *certv1.C
 // certificate. It watches the CSR, so it returns as soon as the certificate
 // exists rather than on a poll tick, and a denied or failed CSR ends it at once.
 // A certificate issued before the watch starts isn't missed: client-go lists
-// the CSR first.
-func WaitForCertificate(client kubernetes.Interface, name string, uid types.UID) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), certificateWaitTimeout)
+// the CSR first. until ends the wait: the request that needs the certificate
+// must still be answered after it (answerby).
+func WaitForCertificate(client kubernetes.Interface, name string, uid types.UID, until time.Time) ([]byte, error) {
+	ctx, cancel := context.WithDeadline(context.Background(), until)
 	defer cancel()
 
 	crt, err := csrutil.WaitForCertificate(ctx, client, name, uid)

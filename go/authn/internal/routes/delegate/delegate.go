@@ -443,7 +443,7 @@ func (r *route) issueCredential(req *http.Request, log zerolog.Logger, strategy 
 	// groups were stripped of every reserved group and carry the marker once
 	// (the token's own): the identity is built from them as they are.
 	person := &userinfo.DefaultUser{Name: subject.Username, Groups: groups}
-	issued, err := r.opts.Generator.GenerateDelegated(strategy, person, actor, claim, ttl, kubeconfig.Logger(log))
+	issued, err := r.opts.Generator.GenerateDelegated(strategy, person, actor, claim, ttl, kubeconfig.Logger(log), kubeconfig.AnswerTo(req.Context()))
 	r.opts.Audit.Issuance(req, auditlog.ActionDelegateCredential, person, subject.Principal, issued, err)
 	return issued, err
 }
