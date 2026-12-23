@@ -91,6 +91,9 @@ return:
 }
 ```
 
+`user.avatarURL` is what the identity source or the basic `User` says, and empty when it says nothing. An LDAP
+sign-in never has one: authn makes no address up, and the portal draws the person's initials.
+
 - `strategy` names the login that issued the session, in `/strategies`' terms. Each login
   route sets it on `encode.Extras`; `name` is absent for `basic` and `serviceaccount`,
   and a step-up sets none.
