@@ -1,6 +1,8 @@
 # Build environment
 # -----------------
-FROM golang:1.26-trixie as builder
+# The builder runs on the building machine's own platform and cross-compiles: no emulation.
+# Nothing in this stage may run the compiled binary.
+FROM --platform=$BUILDPLATFORM golang:1.26-trixie AS builder
 LABEL stage=builder
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -29,10 +31,15 @@ COPY *.go ./
 # them (a PR validation or a local build) reports "dev".
 ARG VERSION=dev
 ARG BUILD=unknown
-RUN CGO_ENABLED=0 GO111MODULE=on go build -a \
-      -ldflags "-X main.Version=${VERSION} -X main.Build=${BUILD}" \
+# The platform the image is for. -s -w leaves the symbol table and the debug information out:
+# the builder's strip can't read another platform's binary.
+# The last line checks the binary: with no TARGETARCH go builds for the builder's own
+# platform, and an arm64 image with an amd64 binary in it would pass unnoticed.
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GO111MODULE=on GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -a \
+      -ldflags "-s -w -X main.Version=${VERSION} -X main.Build=${BUILD}" \
       -o /bin/server . && \
-    strip /bin/server
+    : "${TARGETARCH:?not set in this stage}" && go version -m /bin/server | grep "GOARCH=${TARGETARCH}$"
 
 # Deployment environment
 # ----------------------
