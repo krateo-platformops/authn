@@ -99,6 +99,10 @@ type Result struct {
 	// Stripped counts Secrets whose expired credential was stripped
 	// (credentialstrip): left alone, not an error.
 	Stripped int
+	// StrippedUnnamed counts those of Stripped that don't record whose they are
+	// (no storage.UsernameAnnotation): stripped by authn 0.88.0 or earlier with
+	// legacy naming. With exact naming those people are refused their own name.
+	StrippedUnnamed int
 	// Reserved counts reservations (storage.IsReservation: a name held for an
 	// identity that hasn't signed in): left alone, not an error.
 	Reserved int
@@ -167,6 +171,9 @@ func Run(ctx context.Context, o Options) (Result, error) {
 					continue
 				}
 				res.Stripped++
+				if sec.GetAnnotations()[storage.UsernameAnnotation] == "" {
+					res.StrippedUnnamed++
+				}
 				continue
 			}
 
