@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — no avatar address for LDAP sign-ins
+- **Changed:** the login answer of an LDAP sign-in has an empty `user.avatarURL`. authn no longer builds the address
+  of a picture service from the person's name; the portal draws the initials.
+
 ## 2026-12-23 (unreleased) — the Person object (authn#260, step 1)
 - **Added:** the `Person` kind (`person.authn.krateo.io/v1alpha1`, namespaced) and the chart value
   `people.namespace` (default empty: nothing is rendered or written). With it set, authn writes one object per

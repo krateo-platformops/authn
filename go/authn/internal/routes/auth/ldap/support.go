@@ -401,13 +401,13 @@ func ldapResult(err error) error {
 
 // ldapEntryToUserInfo is the identity of the user entry, with groups (from the
 // group search). NewDefaultUser drops reserved groups (krateo:loa:). Its
-// subject is the entry's DN, issued by the LDAPConfig named config.
+// subject is the entry's DN, issued by the LDAPConfig named config. It has no
+// avatar address: a directory entry carries none, and authn never makes one up
+// from the person's data (a browser would send that data to whoever serves it).
 func ldapEntryToUserInfo(entry *ldap.Entry, groups []string, config string) userinfo.Info {
 	exts := userinfo.Extensions{}
 	exts.Add("name", entry.GetAttributeValue("cn"))
 	exts.Add("email", entry.GetAttributeValue("mail"))
-	exts.Add("avatarUrl",
-		fmt.Sprintf("https://ui-avatars.com/api/?name=%s&size=128&bold=true&background=random&rounded=true", entry.GetAttributeValue("cn")))
 
 	uid, _ := shortid.Generate()
 	nfo := userinfo.NewDefaultUser(
