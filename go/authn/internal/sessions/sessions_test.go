@@ -227,7 +227,10 @@ func TestEndBeforeIsBoundedAndNeverMovesValidAfterBack(t *testing.T) {
 	require.NoError(t, err)
 	got := get(t, c, "alice-clientconfig")
 	assert.True(t, storage.HasCredential(got), "issued after before: kept")
-	assert.Equal(t, 1, res.CredentialsRemaining)
+	assert.Zero(t, res.CredentialsRemoved)
+	assert.Zero(t, res.CredentialsRemaining, "kept on purpose, not left over")
+	assert.Equal(t, before, res.IssuedBefore)
+	assert.Equal(t, claim("alice"), res.Claim)
 	assert.Equal(t, endpoints.FormatValidAfter(later), got.Annotations[endpoints.ValidAfterAnnotation], "never moved back")
 
 	// No issued-at counts as issued before.
@@ -283,8 +286,10 @@ func TestEndPartialFailureIsFinishedByARepeat(t *testing.T) {
 		return false, nil, nil
 	})
 	st := newMem()
-	_, err := End(t.Context(), opts(c, st), EndRequest{Username: "alice", Block: true})
+	res, err := End(t.Context(), opts(c, st), EndRequest{Username: "alice", Block: true})
 	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, 1, res.CredentialsRemoved, "counted although the call failed")
+	assert.Equal(t, 1, res.CredentialsRemaining)
 	assert.Equal(t, people.Blocked, st.objs["alice"].State, "the block was written first")
 	assert.False(t, storage.HasCredential(get(t, c, "alice-clientconfig")))
 	assert.True(t, storage.HasCredential(get(t, c, "alice-clientconfig-stepup")))
@@ -303,7 +308,7 @@ func TestUnblockLiftsTheAnnotationThenTheObjectAndRestoresNothing(t *testing.T) 
 
 	changed, err := Unblock(t.Context(), opts(c, st), UnblockRequest{Username: "alice"})
 	require.NoError(t, err)
-	assert.True(t, changed)
+	assert.True(t, changed.Changed)
 	got := get(t, c, "alice-clientconfig")
 	assert.Empty(t, got.Annotations[storage.BlockedAnnotation])
 	assert.False(t, storage.HasCredential(got), "restores nothing")
@@ -312,7 +317,7 @@ func TestUnblockLiftsTheAnnotationThenTheObjectAndRestoresNothing(t *testing.T) 
 
 	changed, err = Unblock(t.Context(), opts(c, st), UnblockRequest{Username: "alice"})
 	require.NoError(t, err)
-	assert.False(t, changed, "repeat: nothing")
+	assert.False(t, changed.Changed, "repeat: nothing")
 }
 
 func TestUnblockOfANameNobodyUsedLeavesNothingAndOfAReservationKeepsIt(t *testing.T) {
@@ -322,7 +327,7 @@ func TestUnblockOfANameNobodyUsedLeavesNothingAndOfAReservationKeepsIt(t *testin
 	require.NoError(t, err)
 	changed, err := Unblock(t.Context(), opts(c, st), UnblockRequest{Username: "alice"})
 	require.NoError(t, err)
-	assert.True(t, changed)
+	assert.True(t, changed.Changed)
 	assert.Nil(t, st.objs["alice"], "gone")
 
 	c = fake.NewSimpleClientset(reservation("bob-clientconfig", "bob"))
@@ -384,7 +389,7 @@ func TestUnblockChangesEverySecretBeforeAndAfterTheObject(t *testing.T) {
 	})
 	changed, err := Unblock(t.Context(), opts(c, st), UnblockRequest{Username: "alice"})
 	require.NoError(t, err)
-	assert.True(t, changed)
+	assert.True(t, changed.Changed)
 	assert.Equal(t, []people.State{people.Blocked, people.Active}, states)
 	assert.NotEmpty(t, get(t, c, "alice-clientconfig").Annotations[storage.UnblockedAtAnnotation])
 
@@ -392,7 +397,7 @@ func TestUnblockChangesEverySecretBeforeAndAfterTheObject(t *testing.T) {
 	states = nil
 	changed, err = Unblock(t.Context(), opts(c, st), UnblockRequest{Username: "alice"})
 	require.NoError(t, err)
-	assert.False(t, changed)
+	assert.False(t, changed.Changed)
 	assert.Empty(t, states)
 }
 
@@ -423,4 +428,19 @@ func TestEndOfALocalAccountNeverHitsAProvidersPerson(t *testing.T) {
 	assert.True(t, res.Ended)
 	assert.False(t, storage.HasCredential(get(t, c, "alice-clientconfig")))
 	assert.Equal(t, people.Blocked, st.objs["alice"].State)
+}
+
+// With "before", an agent's credential issued since then stays: a repeated call
+// never ends what a newer sign-in started.
+func TestEndBeforeKeepsANewerDelegatedCredential(t *testing.T) {
+	before := t0.Add(-time.Minute)
+	for issued, kept := range map[time.Time]bool{before.Add(-time.Second): false, before: true, t0: true} {
+		d := delegated("alice")
+		d.Annotations[storage.IssuedAtAnnotation] = issued.Format(time.RFC3339)
+		c := fake.NewSimpleClientset(d)
+		_, err := End(t.Context(), opts(c, nil), EndRequest{Username: "alice", Before: before})
+		require.NoError(t, err)
+		_, err = c.CoreV1().Secrets(ns).Get(t.Context(), d.Name, metav1.GetOptions{})
+		assert.Equal(t, kept, err == nil, "issued %s", issued)
+	}
 }

@@ -1799,6 +1799,14 @@ to be; it is the one truth. The label `identity.krateo.io/access=none` on a name
 access"; rules about namespaces read it. A `Person` that is `Blocked` means "this account may not sign in on this
 installation"; rules about signing in read it. Neither of the two is derived from the other.
 
+**What is recorded.** Every call of a verified service is one audit record, `authn.session.end` or
+`authn.session.unblock`, whether it succeeded, was refused or failed. The service is `user.name`, the person is
+`krateo.audit.affected_user.name` (missing only when the request named none that can be read), and the identity is the one
+on the person's Secret, never what the caller typed. An end says how many credentials it removed
+(`krateo.audit.session.credentials_removed`; a call that failed part of the way also how many are left), whether it blocked the
+person, and the moment before which nothing counts. The caller's `cause` is recorded as its statement
+(`krateo.audit.asserted.cause_ref.*`); authn doesn't check it.
+
 **Local accounts.** Both calls work for a basic `User`'s person too; the `claimant` is then `{"strategy": "basic",
 "issuer": "<the User's namespace>", "subject": "<the User's name>"}`. Always send it: a local account can have the same
 name as a person of an identity provider, and without it the call ends whoever holds the name. The block and the

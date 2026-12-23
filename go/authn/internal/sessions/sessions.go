@@ -104,8 +104,14 @@ type EndResult struct {
 	// Held: the name is still held by a reservation.
 	Held bool
 
-	CredentialsRemoved   int
+	// CredentialsRemoved is how many credentials were taken out or deleted.
+	CredentialsRemoved int
+	// CredentialsRemaining is how many could not be: only with an error.
 	CredentialsRemaining int
+	// Claim is the identity on the Secrets found, "" when none says.
+	Claim string
+	// IssuedBefore is the moment before which nothing counts.
+	IssuedBefore time.Time
 }
 
 // owned is a Secret of the username, as read.
@@ -223,6 +229,9 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 		limit = req.Before
 	}
 	validAfter := endpoints.FormatValidAfter(limit)
+	if t, err := time.Parse(time.RFC3339, validAfter); err == nil {
+		res.IssuedBefore = t
+	}
 	res.Blocked = req.Block
 	blockedAt := now.UTC().Format(time.RFC3339)
 
@@ -242,9 +251,15 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 				continue
 			}
 			did[f.name] = true
-			stripped, remains, err := o.endOne(ctx, f, req, validAfter, blockedAt, now)
+			if res.Claim == "" {
+				res.Claim = f.sec.GetAnnotations()[storage.ClaimAnnotation]
+			}
+			stripped, err := o.endOne(ctx, f, req, validAfter, blockedAt, now)
 			if err != nil {
 				failure = err
+				if storage.HasCredential(f.sec) {
+					res.CredentialsRemaining++
+				}
 				continue
 			}
 			if f.kind == kindReservation {
@@ -254,9 +269,6 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 			res.Ended = true
 			if stripped {
 				res.CredentialsRemoved++
-			}
-			if remains {
-				res.CredentialsRemaining++
 			}
 		}
 	}
@@ -269,9 +281,13 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 		return res, partial(err)
 	}
 	endAll(again)
-	removed, derr := o.deleteDelegated(ctx, req.Username)
+	removed, remaining, claim, derr := o.deleteDelegated(ctx, req.Username, req.Before)
 	if derr != nil {
 		failure = derr
+	}
+	res.CredentialsRemaining += remaining
+	if res.Claim == "" {
+		res.Claim = claim
 	}
 	if removed > 0 {
 		res.Ended = true
@@ -294,17 +310,17 @@ func partial(err error) error { return fmt.Errorf("%w: %w", ErrPartial, err) }
 // endOne is one Secret's end: valid-after, the block's annotation, the strip,
 // in one update that names the resourceVersion read, read again after a
 // conflict. A reservation takes only the block.
-func (o Options) endOne(ctx context.Context, f owned, req EndRequest, validAfter, blockedAt string, now time.Time) (stripped, remains bool, err error) {
+func (o Options) endOne(ctx context.Context, f owned, req EndRequest, validAfter, blockedAt string, now time.Time) (stripped bool, err error) {
 	for attempt := 0; attempt < attempts; attempt++ {
 		sec, gerr := o.Client.CoreV1().Secrets(o.Namespace).Get(ctx, f.name, metav1.GetOptions{})
 		if apierrors.IsNotFound(gerr) {
-			return false, false, nil
+			return false, nil
 		}
 		if gerr != nil {
-			return false, false, kerr.Wrap("reading the person's Secret", gerr)
+			return false, kerr.Wrap("reading the person's Secret", gerr)
 		}
 		if !o.Naming.Owns(sec, req.Username) {
-			return false, false, nil // another's by now: left alone
+			return false, nil // another's by now: left alone
 		}
 		c := sec.DeepCopy()
 		if c.Annotations == nil {
@@ -326,35 +342,31 @@ func (o Options) endOne(ctx context.Context, f owned, req EndRequest, validAfter
 			} else {
 				set(endpoints.ValidAfterAnnotation, validAfter)
 			}
-			if storage.HasCredential(c) {
-				if keep := issuedAtOrAfter(c, req.Before); keep {
-					remains = true
-				} else {
-					// The strip would orphan ownership of a Secret known only by its
-					// certificate: say whose it is first.
-					if c.Annotations[storage.UsernameAnnotation] == "" {
-						c.Annotations[storage.UsernameAnnotation] = req.Username
-					}
-					c = storage.StripCredential(c, now)
-					stripped, changed = true, true
+			if storage.HasCredential(c) && !issuedAtOrAfter(c, req.Before) {
+				// The strip would orphan ownership of a Secret known only by its
+				// certificate: say whose it is first.
+				if c.Annotations[storage.UsernameAnnotation] == "" {
+					c.Annotations[storage.UsernameAnnotation] = req.Username
 				}
+				c = storage.StripCredential(c, now)
+				stripped, changed = true, true
 			}
 		}
 		if !changed {
-			return false, remains, nil
+			return false, nil
 		}
 		c.ResourceVersion = sec.ResourceVersion
 		_, uerr := o.Client.CoreV1().Secrets(o.Namespace).Update(ctx, c, metav1.UpdateOptions{})
 		if apierrors.IsConflict(uerr) {
-			stripped, remains = false, false
+			stripped = false
 			continue
 		}
 		if uerr != nil {
-			return false, false, kerr.Wrap("ending the person's Secret", uerr)
+			return false, kerr.Wrap("ending the person's Secret", uerr)
 		}
-		return stripped, remains, nil
+		return stripped, nil
 	}
-	return false, false, kerr.Wrap("ending the person's Secret", apierrors.NewConflict(corev1.Resource("secrets"), f.name, errors.New("kept changing")))
+	return false, kerr.Wrap("ending the person's Secret", apierrors.NewConflict(corev1.Resource("secrets"), f.name, errors.New("kept changing")))
 }
 
 // issuedAtOrAfter: the Secret's credential was issued at or after before
@@ -367,26 +379,28 @@ func issuedAtOrAfter(sec *corev1.Secret, before time.Time) bool {
 	return err == nil && !t.Before(before)
 }
 
-// deleteDelegated deletes the delegated Secrets issued for username, listing
+// deleteDelegated deletes the delegated Secrets issued for username (with
+// before, only those issued before it), listing
 // the namespace page by page, each with its own uid and resourceVersion as
 // precondition.
-func (o Options) deleteDelegated(ctx context.Context, username string) (int, error) {
+func (o Options) deleteDelegated(ctx context.Context, username string, before time.Time) (removed, remaining int, claim string, failure error) {
 	page := o.PageSize
 	if page <= 0 {
 		page = 500
 	}
 	opts := metav1.ListOptions{Limit: page}
-	removed := 0
-	var failure error
 	for {
 		list, err := o.Client.CoreV1().Secrets(o.Namespace).List(ctx, opts)
 		if err != nil {
-			return removed, kerr.Wrap("listing the delegated Secrets", err)
+			return removed, remaining, claim, kerr.Wrap("listing the delegated Secrets", err)
 		}
 		for i := range list.Items {
 			sec := &list.Items[i]
-			if !storage.IsDelegatedSecretName(sec.Name) || sec.GetAnnotations()[storage.UsernameAnnotation] != username {
+			if !storage.IsDelegatedSecretName(sec.Name) || sec.GetAnnotations()[storage.UsernameAnnotation] != username || issuedAtOrAfter(sec, before) {
 				continue
+			}
+			if claim == "" {
+				claim = sec.GetAnnotations()[storage.ClaimAnnotation]
 			}
 			uid, rv := sec.UID, sec.ResourceVersion
 			err := o.Client.CoreV1().Secrets(o.Namespace).Delete(ctx, sec.Name, metav1.DeleteOptions{
@@ -395,15 +409,15 @@ func (o Options) deleteDelegated(ctx context.Context, username string) (int, err
 			case err == nil:
 				removed++
 			case apierrors.IsNotFound(err):
-			case apierrors.IsConflict(err):
-				// Replaced meanwhile by a newer one: a repeat finds and deletes it.
-				failure = kerr.Wrap("deleting a delegated Secret", err)
 			default:
+				// A conflict too: replaced meanwhile by a newer one, which a
+				// repeat finds and deletes.
+				remaining++
 				failure = kerr.Wrap("deleting a delegated Secret", err)
 			}
 		}
 		if list.Continue == "" {
-			return removed, failure
+			return removed, remaining, claim, failure
 		}
 		opts.Continue = list.Continue
 	}
@@ -415,18 +429,30 @@ type UnblockRequest struct {
 	Claimant *Claimant
 }
 
+// UnblockResult is what an unblock did.
+type UnblockResult struct {
+	// Changed: a block was there and was lifted.
+	Changed bool
+	// Claim is the identity on the Secrets found, "" when none says.
+	Claim string
+}
+
 // Unblock lifts username's block: the annotation on its Secrets first, then
 // the Person object (Active with a session, Reserved with only a reservation,
 // gone for a name nobody used). It restores nothing: valid-after stays, and a
 // credential taken out stays out. It reports whether anything changed. A
 // failure part of the way is an ErrPartial: repeat it.
-func Unblock(ctx context.Context, o Options, req UnblockRequest) (bool, error) {
+func Unblock(ctx context.Context, o Options, req UnblockRequest) (UnblockResult, error) {
+	var res UnblockResult
 	found, err := o.find(ctx, req.Username, req.Claimant)
 	if err != nil {
-		return false, err
+		return res, err
 	}
 	marked, hasSession, hasReservation := false, false, false
 	for _, f := range found {
+		if res.Claim == "" {
+			res.Claim = f.sec.GetAnnotations()[storage.ClaimAnnotation]
+		}
 		marked = marked || f.sec.GetAnnotations()[storage.BlockedAnnotation] != ""
 		if f.kind == kindReservation {
 			hasReservation = true
@@ -437,13 +463,14 @@ func Unblock(ctx context.Context, o Options, req UnblockRequest) (bool, error) {
 	if o.People != nil && !marked {
 		p, err := o.People.Get(ctx, req.Username)
 		if err != nil && !errors.Is(err, people.ErrKindMissing) {
-			return false, partial(err)
+			return res, partial(err)
 		}
 		marked = p != nil && p.State == people.Blocked
 	}
 	if !marked {
-		return false, nil
+		return res, nil
 	}
+	res.Changed = true
 	// The Secrets, the object, the Secrets again. A reconcile copies the block
 	// from either home to the other, from what it read before: every Secret
 	// changes before the object does, so a write of the block from an older read
@@ -460,17 +487,17 @@ func Unblock(ctx context.Context, o Options, req UnblockRequest) (bool, error) {
 	if err := lift(); err != nil {
 		// The Secret that still says blocked would make the reconcile block the
 		// object again: stop before the object.
-		return true, partial(err)
+		return res, partial(err)
 	}
 	if o.People != nil {
 		if _, err := people.Unblock(ctx, o.People, req.Username, hasSession, hasReservation); err != nil {
-			return true, partial(err)
+			return res, partial(err)
 		}
 		if err := lift(); err != nil {
-			return true, partial(err)
+			return res, partial(err)
 		}
 	}
-	return true, nil
+	return res, nil
 }
 
 // unmark takes the block's annotation off one Secret and always changes it

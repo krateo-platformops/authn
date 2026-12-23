@@ -46,6 +46,7 @@ type PAMExchangeRecord struct {
 // cause's own name. The body no longer carries the cause for lack of a reason,
 // but it stays: it is a closed set and tells a reader of the log line apart.
 var pamDenialReasons = map[string]string{
+	"session_ended":             audit.DenialReasonSessionEnded,
 	"stepup_missing":            audit.DenialReasonStepUpRequired,
 	"stepup_stale":              audit.DenialReasonStaleAuthentication,
 	"invalid_request":           audit.DenialReasonInvalidRequest,

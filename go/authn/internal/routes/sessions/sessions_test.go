@@ -118,7 +118,7 @@ func TestOnlyAMappedCallerThatOptedInMayEnd(t *testing.T) {
 func TestEndAnswersEndedBlockedHeld(t *testing.T) {
 	c := fake.NewSimpleClientset(secret("alice-clientconfig", "alice"))
 	st := &memStore{objs: map[string]*people.Person{}}
-	rec := call(t, optedIn, c, st, EndPath, `{"username":"alice","block":true,"cause":"left the company"}`)
+	rec := call(t, optedIn, c, st, EndPath, `{"username":"alice","block":true,"cause":{"group":"identity.krateo.io","version":"v1alpha1","resource":"userlifecycles","name":"alice","uid":"u-1","generation":3}}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 	assert.JSONEq(t, `{"ended":true,"blocked":true,"held":false}`, rec.Body.String())
@@ -140,11 +140,15 @@ func TestRequestRefusals(t *testing.T) {
 		"block required":         {EndPath, `{"username":"alice"}`, string(CauseMissingBlock), 400},
 		"unknown field":          {EndPath, `{"username":"alice","block":false,"x":1}`, "InvalidRequestBody", 400},
 		"before not a time":      {EndPath, `{"username":"alice","block":false,"before":"yesterday"}`, "InvalidRequestBody", 400},
-		"before too far":         {EndPath, `{"username":"alice","block":false,"before":"2026-12-23T10:05:00Z"}`, string(CauseBeforeTooFar), 400},
+		"before too far":         {EndPath, `{"username":"alice","block":false,"claimant":{"strategy":"oidc","issuer":"idp","subject":"sub-alice"},"before":"2026-12-23T10:05:00Z"}`, string(CauseBeforeTooFar), 400},
 		"claimant incomplete":    {EndPath, `{"username":"alice","block":false,"claimant":{"strategy":"oidc"}}`, "InvalidRequestBody", 400},
 		"claimant mismatch":      {EndPath, `{"username":"alice","block":true,"claimant":{"strategy":"oidc","issuer":"idp","subject":"other"}}`, string(CauseNameClaimed), 409},
-		"not a person":           {EndPath, `{"username":"krateo:pam:user:x","block":false}`, string(CauseNotAPerson), 409},
+		"not a person":           {EndPath, `{"username":"krateo:pam:user:x","block":true}`, string(CauseNotAPerson), 409},
 		"block with no place":    {EndPath, `{"username":"nobody","block":true}`, string(CausePeopleNamespaceNotSet), 409},
+		"no claimant, no block":  {EndPath, `{"username":"alice","block":false}`, "InvalidRequestBody", 400},
+		"cause is a text":        {EndPath, `{"username":"alice","block":true,"cause":"left"}`, "InvalidRequestBody", 400},
+		"cause names nothing":    {EndPath, `{"username":"alice","block":true,"cause":{"group":"x"}}`, "InvalidRequestBody", 400},
+		"username too long":      {EndPath, `{"username":"` + strings.Repeat("a", 254) + `","block":true}`, "InvalidRequestBody", 400},
 		"unblock takes no block": {UnblockPath, `{"username":"alice","block":true}`, "InvalidRequestBody", 400},
 	} {
 		t.Run(name, func(t *testing.T) {

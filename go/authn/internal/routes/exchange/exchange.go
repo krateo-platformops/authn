@@ -215,7 +215,7 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 			iat = claims.IssuedAt.Time
 		}
 		if err := kubeconfig.CheckTokenEnded(req.Context(), r.opts.Lookup, r.opts.Naming, claims.Username, iat); err != nil {
-			rec.Outcome, rec.Cause = audit.OutcomeDenied, string(status.CauseSessionEnded)
+			rec.Outcome, rec.Cause = audit.OutcomeDenied, "session_ended"
 			if status.FromError(err).Code != http.StatusUnauthorized {
 				rec.Outcome, rec.Cause = audit.OutcomeFailure, ""
 			}

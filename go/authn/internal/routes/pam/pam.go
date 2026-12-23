@@ -313,7 +313,7 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 		if err == nil {
 			return false
 		}
-		rec.Outcome, rec.Cause = audit.OutcomeDenied, string(status.CauseSessionEnded)
+		rec.Outcome, rec.Cause = audit.OutcomeDenied, "session_ended"
 		if status.FromError(err).Code != http.StatusUnauthorized {
 			rec.Outcome, rec.Cause = audit.OutcomeFailure, ""
 		}

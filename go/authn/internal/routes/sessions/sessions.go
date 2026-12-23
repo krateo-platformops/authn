@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/krateo-platformops/audit"
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
+	"github.com/krateo-platformops/authn/internal/auditlog"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
@@ -37,8 +39,12 @@ const (
 
 const maxBody = 4 << 10
 
-// maxCause bounds the free text a caller gives as the reason.
-const maxCause = 200
+// maxUsername bounds the username: no longer one is a name authn issues, and
+// what the caller sent is recorded.
+const maxUsername = 253
+
+// maxCauseField bounds each field of the object a caller names as the cause.
+const maxCauseField = 253
 
 // Causes of a refused or failed call besides the caller's (the contract with
 // the caller, docs/api.md).
@@ -71,6 +77,8 @@ type Options struct {
 	// Audience the caller's projected ServiceAccount token must carry.
 	Audience string
 	Naming   storage.Naming
+	// Audit records every decision about a verified caller; nil records none.
+	Audit *auditlog.Recorder
 	// People is the Person store; nil when people.namespace is empty.
 	People people.Store
 	// Client and Namespace are the Secrets' (the cluster's and the operator
@@ -118,7 +126,31 @@ type requestBody struct {
 	Claimant *claimantBody `json:"claimant"`
 	Block    *bool         `json:"block"`
 	Before   *string       `json:"before"`
-	Cause    string        `json:"cause"`
+	Cause    *causeBody    `json:"cause"`
+}
+
+// causeBody is the object the caller says caused the call: recorded as the
+// caller's statement, not verified, and nothing is decided from it.
+type causeBody struct {
+	Group      string `json:"group"`
+	Version    string `json:"version"`
+	Resource   string `json:"resource"`
+	Namespace  string `json:"namespace"`
+	Name       string `json:"name"`
+	UID        string `json:"uid"`
+	Generation int64  `json:"generation"`
+}
+
+func (c *causeBody) ref() (audit.CauseRef, error) {
+	for _, v := range []string{c.Group, c.Version, c.Resource, c.Namespace, c.Name, c.UID} {
+		if len(v) > maxCauseField {
+			return audit.CauseRef{}, fmt.Errorf(`each field of "cause" is at most %d characters`, maxCauseField)
+		}
+	}
+	if c.Resource == "" || c.Name == "" || c.Generation < 0 {
+		return audit.CauseRef{}, errors.New(`"cause" must name an object: "resource" and "name", and "group", "version", "namespace", "uid" and "generation" if it has them`)
+	}
+	return audit.CauseRef{Group: c.Group, Version: c.Version, Resource: c.Resource, Namespace: c.Namespace, Name: c.Name, UID: c.UID, Generation: c.Generation}, nil
 }
 
 // request is a parsed body.
@@ -127,7 +159,7 @@ type request struct {
 	claimant *sessions.Claimant
 	block    bool
 	before   time.Time
-	cause    string
+	cause    audit.CauseRef
 }
 
 func parse(req *http.Request, end bool) (request, error) {
@@ -145,6 +177,9 @@ func parse(req *http.Request, end bool) (request, error) {
 	if b.Username == nil || *b.Username == "" {
 		return out, status.BadRequest(CauseMissingUsername, errors.New(`the body must carry "username"`))
 	}
+	if len(*b.Username) > maxUsername {
+		return out, status.BadRequest(CauseInvalidRequestBody, fmt.Errorf(`"username" is at most %d characters`, maxUsername))
+	}
 	out.username = *b.Username
 	if b.Claimant != nil {
 		s := storage.Strategy(b.Claimant.Strategy)
@@ -156,15 +191,21 @@ func parse(req *http.Request, end bool) (request, error) {
 		}
 		out.claimant = &sessions.Claimant{Strategy: s, Issuer: b.Claimant.Issuer, Subject: b.Claimant.Subject}
 	}
-	if len(b.Cause) > maxCause {
-		return out, status.BadRequest(CauseInvalidRequestBody, fmt.Errorf(`"cause" is at most %d characters`, maxCause))
+	if b.Cause != nil {
+		if out.cause, err = b.Cause.ref(); err != nil {
+			return out, status.BadRequest(CauseInvalidRequestBody, err)
+		}
 	}
-	out.cause = b.Cause
 	if end {
 		if b.Block == nil {
 			return out, status.BadRequest(CauseMissingBlock, errors.New(`the body must carry "block": true or false`))
 		}
 		out.block = *b.Block
+		if !out.block && out.claimant == nil {
+			// Without a block nothing else says whose sign-in is meant, and a
+			// name can have passed to another identity.
+			return out, status.BadRequest(CauseInvalidRequestBody, errors.New(`"claimant" is required with "block": false`))
+		}
 		if b.Before != nil {
 			t, err := time.Parse(time.RFC3339, *b.Before)
 			if err != nil {
@@ -179,51 +220,101 @@ func parse(req *http.Request, end bool) (request, error) {
 }
 
 func (r *route) Handler() http.HandlerFunc {
+	what, action := "session unblock", auditlog.ActionSessionUnblock
+	if r.end {
+		what, action = "session end", auditlog.ActionSessionEnd
+	}
 	return func(wri http.ResponseWriter, req *http.Request) {
 		log := zerolog.Ctx(req.Context())
-		what := "session unblock"
-		if r.end {
-			what = "session end"
-		}
-		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.Audience, func(serviceaccount.Verified) {}, what)
+		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.Audience, func(v serviceaccount.Verified) {
+			if v.User == "" {
+				return
+			}
+			outcome := audit.OutcomeFailure
+			if v.Denial != auditlog.NoMappingDenial {
+				outcome = audit.OutcomeDenied
+			}
+			r.opts.Audit.SessionUnmapped(req, action, v.User, outcome, v.Denial, v.LookupStatus)
+		}, what)
 		if !ok {
 			return
 		}
+		// Every decision about a mapped caller is one record.
+		record := func(rec auditlog.SessionRecord) {
+			r.opts.Audit.Session(req, action, caller, serviceaccount.Principal(caller), rec)
+		}
+		// What can be read is on the record of a refusal too.
+		in, err := parse(req, r.end)
 		if !allowed(caller) {
+			record(auditlog.SessionRecord{Username: in.username, Outcome: audit.OutcomeDenied, Why: auditlog.SessionEndNotAllowed, Cause: in.cause})
 			failRequest(wri, req, status.Refused(CauseSessionEndNotAllowed,
 				errors.New("the caller's ServiceAccount mapping doesn't set spec.sessionEnd.allowed")), what+" refused")
 			return
 		}
-		in, err := parse(req, r.end)
 		if err != nil {
+			record(auditlog.SessionRecord{Username: in.username, Outcome: audit.OutcomeDenied, Why: auditlog.SessionInvalidRequest, Cause: in.cause})
 			failRequest(wri, req, err, what+" request refused")
 			return
 		}
+		var res result
 		o, err := r.options(*log)
+		if err == nil {
+			res, err = r.do(req, o, in)
+		}
+		rec := res.record
+		rec.Username, rec.Cause = in.username, in.cause
 		if err != nil {
-			failRequest(wri, req, failed(err), what+" failed")
+			answer := cause(err)
+			rec.Outcome, rec.StatusCode = audit.OutcomeFailure, status.FromError(answer).Code
+			if why := denial(err); why != auditlog.NoSessionDenial {
+				rec = auditlog.SessionRecord{Username: in.username, Outcome: audit.OutcomeDenied, Why: why, Cause: in.cause}
+			}
+			record(rec)
+			failRequest(wri, req, answer, what+" refused or failed")
 			return
 		}
+		rec.Outcome, rec.StatusCode = audit.OutcomeSuccess, http.StatusOK
+		record(rec)
+		// No identity in the log line: the audit record carries it.
+		log.Info().Bool("blocked", rec.Blocked).Int("removed", rec.Removed).Bool("changed", rec.Changed).Msg(what + " done")
 		wri.Header().Set("Content-Type", "application/json")
 		wri.Header().Set("Cache-Control", "no-store")
-		if r.end {
-			res, err := sessions.End(req.Context(), o, sessions.EndRequest{Username: in.username, Claimant: in.claimant, Block: in.block, Before: in.before})
-			if err != nil {
-				failRequest(wri, req, cause(err), what+" refused or failed")
-				return
-			}
-			log.Info().Bool("ended", res.Ended).Bool("blocked", res.Blocked).Int("removed", res.CredentialsRemoved).Msg(what + " done")
-			_ = json.NewEncoder(wri).Encode(EndResponse{Ended: res.Ended, Blocked: res.Blocked, Held: res.Held})
-			return
-		}
-		changed, err := sessions.Unblock(req.Context(), o, sessions.UnblockRequest{Username: in.username, Claimant: in.claimant})
-		if err != nil {
-			failRequest(wri, req, cause(err), what+" refused or failed")
-			return
-		}
-		log.Info().Bool("changed", changed).Msg(what + " done")
-		_ = json.NewEncoder(wri).Encode(UnblockResponse{Changed: changed})
+		_ = json.NewEncoder(wri).Encode(res.answer)
 	}
+}
+
+// result is what a call did: its answer, and what its audit record says of it.
+type result struct {
+	answer any
+	record auditlog.SessionRecord
+}
+
+func (r *route) do(req *http.Request, o sessions.Options, in request) (result, error) {
+	if !r.end {
+		res, err := sessions.Unblock(req.Context(), o, sessions.UnblockRequest{Username: in.username, Claimant: in.claimant})
+		return result{
+			answer: UnblockResponse{Changed: res.Changed},
+			record: auditlog.SessionRecord{Changed: res.Changed, Claim: res.Claim},
+		}, err
+	}
+	res, err := sessions.End(req.Context(), o, sessions.EndRequest{Username: in.username, Claimant: in.claimant, Block: in.block, Before: in.before})
+	return result{
+		answer: EndResponse{Ended: res.Ended, Blocked: res.Blocked, Held: res.Held},
+		record: auditlog.SessionRecord{Blocked: res.Blocked, Claim: res.Claim, IssuedBefore: res.IssuedBefore,
+			Counted: err == nil || errors.Is(err, sessions.ErrPartial), Removed: res.CredentialsRemoved, Remaining: res.CredentialsRemaining},
+	}, err
+}
+
+// denial is the reason of an error that is a refusal of the request, "" for a
+// failure: a missing people.namespace is one, the request was fine.
+func denial(err error) auditlog.SessionDenial {
+	switch {
+	case errors.Is(err, sessions.ErrNameClaimed):
+		return auditlog.SessionNameClaimed
+	case errors.Is(err, sessions.ErrNotAPerson), errors.Is(err, sessions.ErrBeforeTooFar):
+		return auditlog.SessionInvalidRequest
+	}
+	return auditlog.NoSessionDenial
 }
 
 func (r *route) options(log zerolog.Logger) (sessions.Options, error) {

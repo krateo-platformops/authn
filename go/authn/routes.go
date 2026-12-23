@@ -294,7 +294,7 @@ func pamRoute(o routeOptions) (routes.Route, error) {
 // sessionsOptions are the end and unblock routes': the Person store is the
 // recorder's, nil when people.namespace is empty.
 func sessionsOptions(o routeOptions) sessionsroute.Options {
-	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, Naming: o.Naming}
+	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, Naming: o.Naming, Audit: o.Audit.WithNaming(o.Naming)}
 	if o.People != nil {
 		opts.People = o.People.Store
 	}

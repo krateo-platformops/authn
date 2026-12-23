@@ -29,11 +29,9 @@ Curated history, newest first. Durable decisions live in
   never the other way round.
 - **Fixed:** two sign-ins of one person at the same moment could answer `500` for one of them with
   `exactUsernames.enabled` (authn#276): the write that loses the race is read and sent again.
-- **Audit:** `session_ended` and `account_blocked` carry the nearest existing denial reasons until the audit schema has
-  their own.
-## 2026-12-23 (unreleased) — no avatar address for LDAP sign-ins
-- **Changed:** the login answer of an LDAP sign-in has an empty `user.avatarURL`. authn no longer builds the address
-  of a picture service from the person's name; the portal draws the initials.
+- **Audit** (v0.29.0): every call is one record, `authn.session.end` or `authn.session.unblock`: the service as the
+  actor, the person as `krateo.audit.affected_user.name`, how many credentials went and whether the person was blocked.
+  The refusals at authn's endpoints have reasons of their own, `session_ended` and `account_blocked`.
 
 ## 2026-12-23 (unreleased) — the Person object (authn#260, step 1)
 - **Added:** the `Person` kind (`person.authn.krateo.io/v1alpha1`, namespaced) and the chart value
