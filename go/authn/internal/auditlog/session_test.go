@@ -83,6 +83,42 @@ func TestSessionRecords(t *testing.T) {
 	}
 }
 
+// Credentials from before identities were recorded have no claim. An end that
+// removes one says so on the record (the audit library's marker), and the claim
+// is never filled in from elsewhere.
+func TestAnEndThatRemovedAnUnclaimedCredentialIsMarked(t *testing.T) {
+	caller := &sav1alpha1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "identity-lifecycle-controller"}}
+	for name, tc := range map[string]struct {
+		claim   string
+		removed int
+		marked  bool
+	}{
+		"no claim":                 {"", 1, true},
+		"a malformed claim":        {"alice", 1, true},
+		"no claim, nothing to end": {"", 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, rec := newRecorder(t)
+			r.Session(post("/sessions/end"), ActionSessionEnd, caller, jwtutil.PrincipalController,
+				SessionRecord{Username: "alice", Outcome: audit.OutcomeSuccess, StatusCode: 200, Counted: true, Removed: tc.removed, Claim: tc.claim})
+			got := rec.Only(t)
+			var opts []audittest.Option
+			if tc.marked {
+				opts = append(opts, audittest.AllowIncomplete(audit.KeyAffectedUserClaim))
+			}
+			audittest.AssertConformant(t, audit.WriterRequest, got, opts...)
+			attrs := audittest.Attributes(got)
+			_, has := attr(t, attrs, audit.KeyAffectedUserClaim)
+			assert.False(t, has)
+			v, has := attr(t, attrs, audit.KeyIncomplete)
+			assert.Equal(t, tc.marked, has)
+			if has {
+				assert.Contains(t, v.String(), audit.MarkerAffectedUserClaim)
+			}
+		})
+	}
+}
+
 // A caller without a mapping is recorded under its own name, and the person
 // isn't known.
 func TestSessionUnmapped(t *testing.T) {
