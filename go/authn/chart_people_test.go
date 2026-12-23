@@ -195,7 +195,6 @@ func TestChartPeoplePolicyRefusesToDeleteABlockedObject(t *testing.T) {
 	expr := rule["expression"].(string)
 	assert.Contains(t, expr, "request.operation != 'DELETE'")
 	assert.Contains(t, expr, "oldObject.status.state == 'Blocked'")
-	assert.Contains(t, expr, "oldObject == null", "a deletecollection asks once without an object")
 	assert.Contains(t, expr, "system:serviceaccount:kube-system:namespace-controller")
 	assert.NotContains(t, expr, "authn", "the rule names no exception for authn or for anyone else")
 	assert.Contains(t, rule["message"], "unblock")

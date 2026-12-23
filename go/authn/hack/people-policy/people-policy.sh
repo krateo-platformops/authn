@@ -44,6 +44,8 @@ expect() {
 there() { if kubectl -n $NS get people "person-$1" >/dev/null 2>&1; then echo yes; else echo no; fi; }
 is() { if [[ $(there "$1") == "$2" ]]; then echo "  ok: $1 exists: $2"; else echo "  FAILED: $1 exists: $(there "$1"), wanted $2"; FAILED=1; fi; }
 create() { person "$1" "$2" | kubectl "${@:3}" create -f -; }
+# As authn writes: read, changed, sent back whole (update; its Role has no patch).
+unblock() { kubectl -n $NS get people "person-$1" -o json | jq '.status.state="Active" | .metadata.labels["authn.krateo.io/state"]="Active"' | kubectl replace -f - "${@:2}"; }
 ONLY="written by authn only"
 BLOCKED="unblock the person first"
 
@@ -79,7 +81,8 @@ expect deny "an administrator deletes all at once" "$BLOCKED" kubectl delete --r
 is blocked1 yes; is blocked2 yes
 
 echo "== the way out: unblock, then delete"
-expect allow "authn lifts a block" "" kubectl -n $NS patch people person-blocked2 --type=merge -p '{"status":{"state":"Active"}}' --as=$AUTHN
+expect deny "an administrator lifts a block by hand" "$ONLY" unblock blocked2
+expect allow "authn lifts a block" "" unblock blocked2 --as=$AUTHN
 expect allow "an administrator deletes the one that was blocked" "" kubectl -n $NS delete people person-blocked2
 
 echo "== the namespace can still go, with a Blocked one in it"
