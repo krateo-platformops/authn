@@ -505,7 +505,9 @@ func main() {
 				Int("stamped", res.Stamped).
 				Int("skipped", res.Skipped).
 				Int("owned", res.Owned).
-				Int("orphaned", res.Orphaned)
+				Int("orphaned", res.Orphaned).
+				Int("stripped", res.Stripped).
+				Int("strippedUnnamed", res.StrippedUnnamed)
 			if naming.Exact {
 				evt = evt.Int("inconsistent", res.Inconsistent)
 			}

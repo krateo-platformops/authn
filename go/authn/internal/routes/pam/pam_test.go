@@ -33,6 +33,7 @@ import (
 	"github.com/stretchr/testify/require"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -618,6 +619,26 @@ func TestGrantReadFailureIsRefusedNotPassed(t *testing.T) {
 	rec := auditlogtest.OnlyAction(t, f.audits, auditlog.ActionPAMExchange)
 	assert.Equal(t, audit.OutcomeFailure, auditlogtest.String(rec, "krateo.audit.outcome"))
 	assert.NotContains(t, attrKeys(rec), audit.KeyApproverUserName)
+}
+
+// A credentials namespace that isn't there, or authn's missing right to it, is
+// a logged and recorded 500 on the exchange, never a token.
+func TestAMissingCredentialsNamespaceIsRefused(t *testing.T) {
+	for name, err := range map[string]error{
+		"no namespace": apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, credNS),
+		"no right":     apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", assert.AnError),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, grantObj(nil))
+			f.kube.PrependReactor("*", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, err })
+			res := f.exchange(f.fresh(), grantName)
+			assert.Equal(t, 500, res.code, res.body)
+			assert.Equal(t, "exchange_failed", res.cause)
+			res.assertClean(t)
+			rec := auditlogtest.OnlyAction(t, f.audits, auditlog.ActionPAMExchange)
+			assert.Equal(t, audit.OutcomeFailure, auditlogtest.String(rec, "krateo.audit.outcome"))
+		})
+	}
 }
 
 // The configuration's prefixes can't leave the reserved one.

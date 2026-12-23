@@ -71,6 +71,25 @@ func TestChartPAMGrantsAuthnExactlyThat(t *testing.T) {
 	assert.Equal(t, 1, secretRules, "one Role in the credentials namespace")
 }
 
+// With pam.createRole false nothing is rendered in the credentials namespace,
+// so the release doesn't need it; the exchange stays on, and so does the read
+// of Grants.
+func TestChartPAMWithoutTheRole(t *testing.T) {
+	out, err := renderChart(t, "pam.credentialsNamespace=krateo-pam-credentials", "pam.createRole=false")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, `AUTHN_PAM_CREDENTIALS_NAMESPACE: "krateo-pam-credentials"`)
+	assert.Contains(t, out, "breakglass.krateo.io")
+	for _, d := range docs(t, out) {
+		kind, name, ns := meta(d)
+		assert.NotEqual(t, "krateo-pam-credentials", ns, "%s %s", kind, name)
+	}
+
+	// Values kept from a release before the switch existed don't take authn's rights away.
+	out, err = renderChart(t, "pam.credentialsNamespace=krateo-pam-credentials", "pam.createRole=null")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "-pam-exchange")
+}
+
 // The prefixes can't leave the reserved one, at render time too.
 func TestChartPAMRefusesUnreservedPrefixes(t *testing.T) {
 	_, err := renderChart(t, "pam.credentialsNamespace=ns", "pam.certGroupPrefix=system:")

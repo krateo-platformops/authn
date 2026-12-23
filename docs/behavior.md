@@ -195,6 +195,29 @@ RBAC (chart, only with `pam.credentialsNamespace`): a ClusterRole `get` on `gran
 (cluster-scoped objects), and a Role in the credentials namespace only: `get` and `create` on Secrets. Nothing
 else: authn never updates or deletes a break-glass Secret.
 
+The Role needs the credentials namespace, which another chart creates: without it the API server refuses authn's whole
+release, and a new installation has no sign-in because of an optional feature. With `pam.createRole: false` the chart
+renders neither the Role nor its RoleBinding, and the namespace's owner grants them:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: authn-credentials, namespace: <pam.credentialsNamespace>}
+rules:
+- {apiGroups: [""], resources: ["secrets"], verbs: ["get", "create"]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: authn-credentials, namespace: <pam.credentialsNamespace>}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: authn-credentials}
+subjects:
+- {kind: ServiceAccount, name: <authn's ServiceAccount>, namespace: <authn's namespace>}
+```
+
+authn asks nothing about the namespace when it starts. While it, or the right to it, is missing, sign-ins work and an
+exchange is answered `500` `exchange_failed`. To switch an installation over: first the owner's Role and RoleBinding,
+**under names of their own** (not `<release>-pam-exchange`, the names this chart uses: Helm deletes those with the switch), then `pam.createRole: false`.
+
 ### The audience exchange (`/exchange`)
 
 Served only when `--audience-exchange-file` (`AUTHN_AUDIENCE_EXCHANGE_FILE`, rendered by the chart from
@@ -1914,6 +1937,9 @@ What a stripped Secret does elsewhere in authn:
   against the shape (a claim and a strategy, no credential), and counts it `stripped`, not
   `skipped`: no certificate to read is not an error there. A marker on a Secret that
   isn't shaped so is warned about by `secret.uid`, counted `skipped` and not written.
+  Its line at start, `identity annotation backfill done`, carries `stripped` and `strippedUnnamed`: how many of them
+  don't record their username. **Before switching `exactUsernames` on, `strippedUnnamed` must be 0**; each one is a person
+  who would be refused their own name until an administrator adds `authn.krateo.io/username`.
 - **Readers** (snowplow, core-provider) find a Secret with no certificate where they
   expect an expired one; either way the person has no valid credential until they sign in.
 

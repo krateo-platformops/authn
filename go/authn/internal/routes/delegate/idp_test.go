@@ -488,8 +488,6 @@ func TestExchangeSkipsAnUnresolvableSource(t *testing.T) {
 // the OIDCConfig; the log does.
 func TestExchangeFailures(t *testing.T) {
 	k, kc := newKeys(t), newRealm(t)
-	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
 	discovery := `"discoveryURL":"` + kc.issuer + `/.well-known/openid-configuration"`
 	for _, tc := range []struct {
 		name       string
@@ -516,7 +514,7 @@ func TestExchangeFailures(t *testing.T) {
 			assert.Equal(t, "IssuanceFailed", cause(t, rec))
 			assert.Empty(t, rec.Header().Get("Retry-After"))
 			assert.Contains(t, rec.Body.String(), tc.answer)
-			for _, private := range []string{kc.issuer, gone.URL, "keycloak", "userinfo"} {
+			for _, private := range []string{kc.issuer, "keycloak", "userinfo"} {
 				assert.NotContains(t, rec.Body.String(), private)
 			}
 
@@ -557,9 +555,10 @@ func TestExchangeOfAKeyNotYetKnown(t *testing.T) {
 	})
 
 	t.Run("the only source's provider is unreachable, discovery not yet cached", func(t *testing.T) {
-		gone := httptest.NewServer(http.NotFoundHandler())
-		gone.Close()
-		down := idpAPIServerWith(t, idpDelegation, map[string]string{"keycloak": `{"discoveryURL":"` + gone.URL + `/.well-known/openid-configuration"}`})
+		// Nothing listens there. Not a test server's address after its Close: its
+		// port is free, and the next server the test starts can get it and answer.
+		const gone = "http://127.0.0.1:1"
+		down := idpAPIServerWith(t, idpDelegation, map[string]string{"keycloak": `{"discoveryURL":"` + gone + `/.well-known/openid-configuration"}`})
 		h, records := k.idpRoute(t, down, signedIn)
 		rec := exchange(h, "sa", idpForm(kc.accessToken(t, kc.key, jwt.SigningMethodRS256, nil)))
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
@@ -567,7 +566,7 @@ func TestExchangeOfAKeyNotYetKnown(t *testing.T) {
 		assertRetryAfter(t, rec)
 		secs, _ := strconv.Atoi(rec.Header().Get("Retry-After"))
 		assert.GreaterOrEqual(t, secs, 25, "when the discovery failure lapses (30 s)")
-		assert.NotContains(t, rec.Body.String(), gone.URL)
+		assert.NotContains(t, rec.Body.String(), gone)
 		assert.NotContains(t, rec.Body.String(), "keycloak")
 		assert.Equal(t, audit.OutcomeFailure, auditlogtest.String(auditlogtest.OnlyAction(t, records, auditlog.ActionDelegate), "krateo.audit.outcome"))
 	})

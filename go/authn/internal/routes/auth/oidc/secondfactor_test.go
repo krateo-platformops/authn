@@ -49,6 +49,8 @@ func withAmr(groups []any, amr any) map[string]any {
 // nothing, and is one denied record.
 func TestLoginSecondFactor(t *testing.T) {
 	listed := []any{"/admins", "/devs"}
+	// Long enough that a random certificate in the answer never holds it by chance.
+	const unknown = "unknown-second-factor"
 	for _, tc := range []struct {
 		name    string
 		groups  []any
@@ -64,7 +66,7 @@ func TestLoginSecondFactor(t *testing.T) {
 		{"the claim is missing", listed, nil, http.StatusForbidden, nil},
 		{"the claim is one string", listed, "otp", http.StatusForbidden, nil},
 		{"the claim holds a non-string", listed, []any{"pwd", 1, "otp"}, http.StatusForbidden, nil},
-		{"only values the mapping doesn't know", listed, []any{"mfa", "hwk"}, http.StatusForbidden, nil},
+		{"only values the mapping doesn't know", listed, []any{unknown, "hwk"}, http.StatusForbidden, nil},
 		{"an empty claim, after the methods' maximum age", listed, []any{}, http.StatusForbidden, nil},
 		{"an unlisted person needs none", []any{"/devs"}, []any{"pwd"}, http.StatusOK, []string{"password"}},
 		{"a look-alike group needs none", []any{"/admins2", "admins"}, []any{"pwd"}, http.StatusOK, []string{"password"}},
@@ -75,7 +77,7 @@ func TestLoginSecondFactor(t *testing.T) {
 			require.Equal(t, tc.want, rec.Code, rec.Body.String())
 			r := auditlogtest.Only(t, records)
 			assert.Equal(t, tc.methods, methodsOf(r))
-			assert.NotContains(t, rec.Body.String(), "mfa", "an unknown value is never answered")
+			assert.NotContains(t, rec.Body.String(), unknown, "an unknown value is never answered")
 			if tc.want == http.StatusOK {
 				assert.Equal(t, 1, real.CSRs())
 				assert.Equal(t, "success", auditlogtest.String(r, "krateo.audit.outcome"))

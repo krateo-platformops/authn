@@ -603,7 +603,7 @@
       "type": "object",
       "title": "Break-glass exchange",
       "additionalProperties": false,
-      "description": "POST /pam/exchange: a person's fresh step-up token for one approved Grant's credential (a client certificate in the Secret pam-<grant>) and a short token for audience krateo-pam. Off unless credentialsNamespace is set. With it authn gets get on grants.breakglass.krateo.io (cluster-scoped) and get/create on Secrets in that namespace only; the namespace must exist.",
+      "description": "POST /pam/exchange: a person's fresh step-up token for one approved Grant's credential (a client certificate in the Secret pam-<grant>) and a short token for audience krateo-pam. Off unless credentialsNamespace is set. With it authn gets get on grants.breakglass.krateo.io (cluster-scoped) and get/create on Secrets in that namespace only; the namespace must exist, unless createRole is false.",
       "properties": {
         "credentialsNamespace": {
           "type": "string",
@@ -611,6 +611,12 @@
           "description": "The namespace of the credential Secrets pam-<grant>. A DNS-1123 label; empty turns the exchange off.",
           "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
           "maxLength": 63
+        },
+        "createRole": {
+          "type": "boolean",
+          "title": "Create the Role",
+          "description": "Create the Role and RoleBinding in credentialsNamespace. false: the namespace's owner grants authn's ServiceAccount get and create on Secrets there, and this release does not need the namespace.",
+          "default": true
         },
         "certSubjectPrefix": {
           "type": "string",

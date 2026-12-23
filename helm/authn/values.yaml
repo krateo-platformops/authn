@@ -347,6 +347,12 @@ oauthClients:
 pam:
   # Namespace of the credential Secrets. Empty: the exchange is off.
   credentialsNamespace: ""
+  # true: this chart creates the Role and RoleBinding in that namespace, which must then exist before this release, or
+  # the release is refused and authn is not installed. false: this chart creates nothing there, and the namespace's owner
+  # grants this release's ServiceAccount get and create on Secrets in it. authn then installs, starts and signs people in
+  # without the namespace; only POST /pam/exchange fails until it is there. Switching from true to false: the owner's
+  # Role first, then the switch.
+  createRole: true
   # The certificate's CN is <certSubjectPrefix><username>, its O exactly one value, <certGroupPrefix><grant>:<grant UID>
   # (the UID keeps a re-created Grant from re-binding an old certificate's group). Both must start
   # with the reserved krateo:pam: (authn refuses to start otherwise). Unset: the defaults below.

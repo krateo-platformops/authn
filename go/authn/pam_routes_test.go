@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"net/http"
+	"net/http/httptest"
 	"sort"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,6 +94,34 @@ func TestPAMExchangeSurface(t *testing.T) {
 	for _, r := range buildInternalRoutes(routeOptions{RestConfig: &rest.Config{}}) {
 		assert.NotEqual(t, pam.Path, r.Pattern())
 	}
+}
+
+// The exchange asks the cluster nothing when authn starts, so a credentials
+// namespace that isn't there keeps nobody from signing in.
+func TestPAMExchangeAsksNothingAtStart(t *testing.T) {
+	var asked atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		http.Error(w, "no", http.StatusNotFound)
+	}))
+	defer api.Close()
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	healthy := int32(1)
+	all, err := buildRoutes(routeOptions{
+		RestConfig: &rest.Config{Host: api.URL}, Generator: &mintCounter{},
+		PrivateKey: key, KeyID: "k", JwtDuration: time.Hour, ServiceAccountAudience: "authn",
+		SelfUsername: "authn", SnowplowURL: "http://127.0.0.1:1", Healthy: &healthy, Version: "test",
+		ServiceName: "authn", PAM: &PAMConfig{CredentialsNamespace: "not-there"},
+	})
+	require.NoError(t, err)
+	assert.Zero(t, asked.Load())
+	var served bool
+	for _, r := range all {
+		served = served || r.Pattern() == pam.Path
+	}
+	assert.True(t, served)
 }
 
 // A certificate subject or group outside the reserved prefix refuses to start.
