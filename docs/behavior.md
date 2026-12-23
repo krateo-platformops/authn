@@ -1794,6 +1794,19 @@ once more, so that a reconcile under way can't write the block back. The object 
 nobody used: it is made `Reserved` and then deleted, the one deletion the policy allows). It restores nothing:
 valid-after stays and a credential taken out stays out. `200 {"changed": …}`; a failure is `503` and repeatable.
 
+**Before `spec.sessionEnd.allowed` is set for any service:**
+- `people.namespace` is set: a person who never signed in has no Secret, and the block is then on the `Person` object only.
+- Every component that uses a person's credential from the session Secret compares the token's `iat` with
+  `authn.krateo.io/valid-after` first (`endpoints.CheckValidAfter`, plumbing 1.147.0). Without that, `block: false` is not
+  safe: a token from before the end works again there as soon as the person signs in anew and the Secret holds a credential
+  once more. For Krateo's API this needs a snowplow version that checks valid-after (krateo-platformops/snowplow#1934),
+  not yet released. A Secret without a credential is refused by snowplow 1.12.96 and later, so with `block: true`, where no
+  new credential comes, an older token gets nothing there.
+- The portal version knows the causes `SessionEnded` and `AccountBlocked`.
+
+Going back to an authn without these calls lifts every block and every valid-after: it doesn't know them, and the next
+sign-in's write drops the annotations.
+
 **Three words that are not the same.** The `UserLifecycle` object of the identity-lifecycle process says what is supposed
 to be; it is the one truth. The label `identity.krateo.io/access=none` on a namespace means "this namespace gives no
 access"; rules about namespaces read it. A `Person` that is `Blocked` means "this account may not sign in on this
