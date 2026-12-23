@@ -30,6 +30,10 @@ func IsReservation(sec *corev1.Secret) bool {
 	if ann[ClaimAnnotation] == "" || ann[StrategyAnnotation] != "" {
 		return false
 	}
+	// A blocked reservation is no plain reservation any more: release leaves it.
+	if _, ok := ann[BlockedAnnotation]; ok {
+		return false
+	}
 	if _, ok := ann[CredentialStrippedAtAnnotation]; ok {
 		return false
 	}

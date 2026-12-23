@@ -311,7 +311,11 @@ func TestEveryRefusalHasADenialReason(t *testing.T) {
 			v, has := attr(t, audittest.Attributes(got), audit.KeyDenialReason)
 			require.True(t, has, "every refusal carries its reason")
 			assert.Equal(t, want, v.AsString())
-			assert.Equal(t, string(why), v.AsString(), "authn's refusal names are the schema's")
+			// authn#260: the schema has no reason of its own for these two yet
+			// (asked of observability); until it does they carry the nearest.
+			if why != config.RefusalAccountBlocked && why != config.RefusalSessionEnded {
+				assert.Equal(t, string(why), v.AsString(), "authn's refusal names are the schema's")
+			}
 		})
 	}
 	assert.Len(t, denialReasons, len(config.Refusals), "no stale entries")

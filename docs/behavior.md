@@ -1709,7 +1709,11 @@ when the leader starts).
 The chart (see [configuration](./configuration.md)) renders a ValidatingAdmissionPolicy that lets only authn's
 ServiceAccount create or update a Person, and delete one only when it is `Reserved`. A delete by anybody else is left
 to RBAC (the removal process, the namespace controller and the garbage collector need it); a process that removes a
-person needs the `delete` verb on `people` in that namespace from its own Role.
+person needs the `delete` verb on `people` in that namespace from its own Role. **Nobody deletes a `Blocked` object, an
+administrator with every right and authn included**: a second rule of the policy refuses it with "unblock the person
+first", because for a person who has no session Secret the object is the only record of the block. The one exception
+is the namespace controller (`system:serviceaccount:kube-system:namespace-controller`), so that deleting the whole
+namespace does not hang.
 
 Every credential Secret authn writes for a session, a step-up or a delegated token carries the annotation
 `authn.krateo.io/issued-at`: when the stored credential was issued, RFC 3339 UTC in whole seconds. A delegated
@@ -1738,6 +1742,67 @@ The chart gives authn, in that namespace only, `get`, `create` and `update` on C
 `OwnerReferencesPermissionEnforcement` is on); `TestChartLoginTimesGrantsAuthnExactlyThat` fails on anything wider.
 If a person is removed some other way than by deleting their RoleBinding, their objects stay: they are tiny, and authn
 has no event for a removal.
+
+### Ending a sign-in and blocking a person (authn#260)
+
+A service that opted in (`spec.sessionEnd.allowed` on its ServiceAccount mapping, default no) calls two routes on
+the **internal listener**: `POST /sessions/end` and `POST /sessions/unblock`. They are for an identity-lifecycle
+process that removes a person; neither is on the public listener.
+
+**What "end" does**, for the person's Secrets only: the session Secret under each of its names (exact and legacy), the
+step-up Secret, the delegated Secrets issued for the person, and a reservation of the name.
+
+- It writes `authn.krateo.io/valid-after` (RFC 3339, whole seconds, UTC; rounded up) on the session and step-up Secrets,
+  and **a token or a sign-in issued before it counts for nothing** at `/delegate` (an authn token, a delegated one
+  included, and an identity provider's token), `/exchange` and `/pam/exchange`: `401 SessionEnded`. A Secret whose
+  valid-after can't be read refuses too. Without `before`, the moment is now; `before` (RFC 3339, at most a minute
+  ahead of authn's clock, else `400`) ends only what was issued before it: a credential issued at or after it is kept,
+  but valid-after is `before` all the same, and it never moves backwards. No `issued-at` counts as issued before.
+- It takes the credential out of those Secrets with the same strip the expiry job uses (the claim, the username, the CA
+  and the server stay, the credential keys go) and deletes the delegated Secrets, each with its uid and
+  resourceVersion as preconditions. A Secret is written once, with the resourceVersion it read, and read again after a
+  conflict. A Secret that is not the person's (neither its username annotation nor its certificate's CommonName is
+  exactly the username, or, with a `claimant`, its claim is another's) is **left alone**; a claim that differs is
+  `409 NameClaimed` and nothing is written. When the strip would leave a Secret known only by its certificate, the
+  username annotation is added first. A reserved or prefixed username (`krateo:pam:`, `krateo:delegated:`, `system:`)
+  or a service identity's Secret is `409 NotAPerson`.
+- A sign-in that was under way when "end" ran (its request arrived before valid-after) stores nothing and is answered
+  `401 SessionEnded`; nothing sleeps or waits, and a request in the same second is refused once. "End" looks for the
+  person's Secrets a second time at the end, for one a sign-in created meanwhile. A person's very first sign-in that
+  is under way and writes after that has no Secret with a limit to read: with `block: false` it completes, and
+  `block: true` refuses it.
+- An exchange that was under way is checked again once its credential is issued, before a token is answered: at
+  `/delegate` the delegated Secret just written is deleted (`401 SessionEnded`, or `403 AccountBlocked`), at
+  `/pam/exchange` no token is answered (the Secret is the Grant's and ends with it).
+- A person can have two session Secrets, a legacy and an exact one. The later valid-after of both counts, and a block
+  on either; the first write under the exact name takes both over. Only Secrets that are provably the person's count
+  (`endpoints.OwnsSecret`), so a credential that is taken out leaves the username annotation behind.
+- `block` is **required**. With `block: true` the person is blocked, in two places: the `Person` object is written
+  `Blocked` first, and every Secret above gets `authn.krateo.io/blocked` (the time), in the same update that strips it.
+  Each Secret keeps the annotation at every later write, as it keeps valid-after. A blocked person's sign-in, step-up
+  and identity provider token exchange are refused: `403 AccountBlocked`; if the person cannot be looked up the answer
+  is `503` (it fails closed, after 2 seconds and one retry). **Either home says blocked and only an unblock lifts it**:
+  the reconcile makes an object `Blocked` from a blocked Secret and gives a Secret the annotation its `Blocked` object
+  lacked, never the other way round; a blocked reservation is no plain reservation any more (release leaves it). With
+  no Secret and no `people.namespace` there is nowhere to record the block: `409 PeopleNamespaceNotSet`.
+- The answer is `200 {"ended": …, "blocked": …, "held": …}` (`held`: a reservation still holds the name). A failure
+  after the first write is `503` and **repeating the call finishes the job**.
+
+**`POST /sessions/unblock`** (`username`, optional `claimant`, optional `cause`) removes the annotation from the Secrets
+first (each one changes, `authn.krateo.io/unblocked-at`, also one without the block), then the object, then the Secrets
+once more, so that a reconcile under way can't write the block back. The object becomes what it was (`Active` when a session Secret exists, `Reserved` for only a reservation, deleted for a name
+nobody used: it is made `Reserved` and then deleted, the one deletion the policy allows). It restores nothing:
+valid-after stays and a credential taken out stays out. `200 {"changed": …}`; a failure is `503` and repeatable.
+
+**Three words that are not the same.** The `UserLifecycle` object of the identity-lifecycle process says what is supposed
+to be; it is the one truth. The label `identity.krateo.io/access=none` on a namespace means "this namespace gives no
+access"; rules about namespaces read it. A `Person` that is `Blocked` means "this account may not sign in on this
+installation"; rules about signing in read it. Neither of the two is derived from the other.
+
+**If `people.namespace` is emptied later**, authn no longer reads the Person objects: a person who has a session Secret
+stays blocked by its annotation, and blocked people who have none (the object was the only record) can sign in. **A
+missing Person kind** (the CRD is not installed) counts as "nobody is blocked", with a warning in the log (at most one a
+minute).
 
 ### Expired credentials are stripped, never deleted
 A person's session Secret, `<username>-clientconfig`, holds the credential (the client

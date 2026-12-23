@@ -140,24 +140,8 @@ func person(s storage.Strategy) bool {
 	return false
 }
 
-// nonCredential are the keys of a session Secret that grant nothing: where the
-// cluster is. Every other key is credential material and is removed (the
-// certificate, the key, and any kubeconfig or token a Secret might hold).
-var nonCredential = map[string]bool{
-	storage.CALabel:        true,
-	storage.ServerUrlLabel: true,
-	storage.ProxyUrlLabel:  true,
-}
-
 // HasCredential reports whether sec still holds credential material.
-func HasCredential(sec *corev1.Secret) bool {
-	for k := range sec.Data {
-		if !nonCredential[k] {
-			return true
-		}
-	}
-	return len(sec.StringData) > 0
-}
+func HasCredential(sec *corev1.Secret) bool { return storage.HasCredential(sec) }
 
 // Marked reports whether sec carries the strip's marker
 // (storage.CredentialStrippedAtAnnotation): authn stripped it on purpose.
@@ -256,18 +240,8 @@ func Strip(ctx context.Context, o Options) (Result, error) {
 				continue
 			}
 
-			next := sec.DeepCopy()
-			for k := range next.Data {
-				if !nonCredential[k] {
-					delete(next.Data, k)
-				}
-			}
-			next.StringData = nil
 			// The marker: an intentional strip, told from format drift.
-			if next.Annotations == nil {
-				next.Annotations = map[string]string{}
-			}
-			next.Annotations[storage.CredentialStrippedAtAnnotation] = now().UTC().Format(time.RFC3339)
+			next := storage.StripCredential(sec, now())
 			// next carries the resourceVersion read: a login that rewrote the
 			// Secret since the list wins with a conflict.
 			code, err := update(ctx, next)

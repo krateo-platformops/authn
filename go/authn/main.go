@@ -398,6 +398,7 @@ func main() {
 		Audit:                  auditRec,
 		Naming:                 naming,
 		People:                 comps.People,
+		Blocks:                 comps.Blocks,
 	}
 	if n := len(audienceExchange.Audiences); n > 0 {
 		ro.AudienceExchange = audienceExchange

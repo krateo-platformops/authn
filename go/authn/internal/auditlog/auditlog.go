@@ -332,6 +332,14 @@ var denialReasons = map[config.Refusal]string{
 	// authn#255: a sign-in by a method that can't prove the second factor its
 	// groups need. (One that could and didn't is RefusalInsufficientAssurance.)
 	config.RefusalSignInMethodNotAllowed: audit.DenialReasonSignInMethodNotAllowed,
+
+	// authn#260: until the audit library has reasons of its own, a blocked
+	// person's refusal is account_disabled (the person's account can't sign in)
+	// and a sign-in that was ended is credential_invalid (what the person holds
+	// no longer counts). The audit library is asked for session_ended and
+	// account_blocked.
+	config.RefusalAccountBlocked: audit.DenialReasonAccountDisabled,
+	config.RefusalSessionEnded:   audit.DenialReasonSubjectTokenExpired,
 }
 
 // SignInCause is why authn refused a sign-in before, or instead of, writing a

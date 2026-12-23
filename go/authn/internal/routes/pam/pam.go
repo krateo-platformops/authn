@@ -28,6 +28,8 @@ import (
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/helpers/encode"
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
@@ -149,6 +151,11 @@ type Options struct {
 	TokenTTL time.Duration
 
 	Audit *auditlog.Recorder
+	// Lookup and Naming read the person's session Secrets, whose valid-after
+	// voids a token issued before the sign-in was ended (authn#260). Nil
+	// Lookup compares nothing.
+	Lookup kubeconfig.NameLookup
+	Naming storage.Naming
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -294,6 +301,34 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// authn#260: a token issued before the person's sign-in was ended counts for
+	// nothing, and neither does one when the person's Secrets can't be read.
+	// ended answers the refusal itself when the person's sign-in was ended after
+	// the moment given.
+	ended := func(since time.Time) bool {
+		if r.opts.Lookup == nil {
+			return false
+		}
+		err := kubeconfig.CheckTokenEnded(req.Context(), r.opts.Lookup, r.opts.Naming, requester, since)
+		if err == nil {
+			return false
+		}
+		rec.Outcome, rec.Cause = audit.OutcomeDenied, string(status.CauseSessionEnded)
+		if status.FromError(err).Code != http.StatusUnauthorized {
+			rec.Outcome, rec.Cause = audit.OutcomeFailure, ""
+		}
+		r.opts.Audit.PAMExchange(req, rec)
+		fail(err, "break-glass exchange refused")
+		return true
+	}
+	var iat time.Time
+	if claims.IssuedAt != nil {
+		iat = claims.IssuedAt.Time
+	}
+	if ended(iat) {
+		return
+	}
+
 	// 3. The Grant, read live, and every check of it.
 	g, err := r.opts.Grants.Get(req.Context(), grantName)
 	switch {
@@ -336,6 +371,13 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 		return
 	case err != nil:
 		failed("break-glass exchange failed storing the credential", err)
+		return
+	}
+
+	// Issuing takes seconds: the person's sign-in may have been ended since this
+	// request arrived. Then no token is answered. The Secret stays: it is the
+	// Grant's, ends with it, and nothing serves it without a token.
+	if ended(now) {
 		return
 	}
 

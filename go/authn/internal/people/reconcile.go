@@ -13,6 +13,7 @@ import (
 	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/rs/zerolog"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -48,6 +49,7 @@ type ReconcileResult struct {
 	Written      int // objects created or corrected
 	Deleted      int // Reserved objects whose reservation is gone
 	Failed       int // writes that failed (logged once)
+	Annotated    int // Secrets given the block their Blocked object had and they lacked
 }
 
 // session is what a person's session Secret says, from its annotations: no
@@ -56,6 +58,10 @@ type session struct {
 	username, strategy, principal string
 	until                         time.Time
 	groups                        []string
+	// validAfter is the Secret's authn.krateo.io/valid-after, as stored ("" for none).
+	validAfter string
+	// blocked is the Secret's authn.krateo.io/blocked, as stored ("" for none).
+	blocked string
 }
 
 func isSessionName(name string) bool {
@@ -102,6 +108,12 @@ func readSession(sec *corev1.Secret) (s session, isPerson, named bool) {
 	}
 	principal, _ := storage.PrincipalFor(strategy, "")
 	s = session{username: username, strategy: string(strategy), principal: principal, groups: groups}
+	s.blocked = ann[storage.BlockedAnnotation]
+	if v := ann[endpoints.ValidAfterAnnotation]; v != "" {
+		if _, err := time.Parse(time.RFC3339, v); err == nil {
+			s.validAfter = v
+		}
+	}
 	if t, err := time.Parse(time.RFC3339, ann[storage.NotAfterAnnotation]); err == nil {
 		s.until = t
 	} else if crt, err := kube.ParseCertificateBase64(string(sec.Data[storage.ClientCertLabel])); err == nil {
@@ -118,7 +130,7 @@ func sameContent(a, b *Person) bool {
 }
 
 // applySession is what a session Secret makes of an object. It never touches
-// a Blocked state or validAfter, never moves credentialUntil back (a Secret
+// a Blocked state, moves validAfter forward only, never moves credentialUntil back (a Secret
 // older than the object is a stale read), and returns nil when nothing differs.
 func applySession(s session, includeGroups bool) func(cur *Person) *Person {
 	return func(cur *Person) *Person {
@@ -128,6 +140,11 @@ func applySession(s session, includeGroups bool) func(cur *Person) *Person {
 		}
 		if next.State == "" || next.State == Reserved {
 			next.State = Active
+		}
+		// The Secret's block makes the object Blocked, whatever it said: in doubt,
+		// blocked wins, and only an unblock lifts it.
+		if s.blocked != "" {
+			next.State = Blocked
 		}
 		stale := false
 		if cur != nil && cur.CredentialUntil != "" && !s.until.IsZero() {
@@ -145,11 +162,32 @@ func applySession(s session, includeGroups bool) func(cur *Person) *Person {
 		if !includeGroups {
 			next.IssuedGroups = nil
 		}
+		// valid-after is a copy of the Secret's: it moves forward only, whatever
+		// the object says, and a Secret without one never removes it.
+		if s.validAfter != "" {
+			if later, err := endpoints.LaterValidAfter(next.ValidAfter, s.validAfter); err == nil {
+				next.ValidAfter = later
+			}
+		}
 		if cur != nil && sameContent(cur, &next) {
 			return nil
 		}
 		return &next
 	}
+}
+
+// applyBlocked is what a blocked Secret that is no person's session (a blocked
+// reservation) makes of an object: Blocked, created if there is none.
+func applyBlocked(cur *Person) *Person {
+	if cur != nil && cur.State == Blocked {
+		return nil
+	}
+	next := Person{}
+	if cur != nil {
+		next = *cur
+	}
+	next.State = Blocked
+	return &next
 }
 
 // applyReservation creates the object of a reservation when there is none.
@@ -166,7 +204,8 @@ func applyReservation(cur *Person) *Person {
 // whose reservation is gone. It lists the objects ONCE, page by page, and
 // compares in memory: only what differs goes through Upsert (which reads it
 // fresh), so a pass over unchanged people reads and writes nothing. It never
-// touches a Blocked state or validAfter, and deletes nothing else.
+// touches a Blocked state, and moves validAfter forward only; it deletes
+// nothing else.
 //
 // The objects are listed BEFORE the Secrets, so a reservation made meanwhile
 // (its Secret first, its object after) is never taken for a gone one. An
@@ -212,6 +251,66 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 		}
 	}
 
+	// stillBlocked reads the Secret now: does it still carry the block? The list
+	// may be older than an unblock. A read that fails is no: the next pass
+	// decides, and the sign-in reads the Secret itself.
+	stillBlocked := func(sec *corev1.Secret) bool {
+		rctx, cancel := context.WithTimeout(ctx, writeTimeout)
+		defer cancel()
+		now, err := o.Client.CoreV1().Secrets(sec.Namespace).Get(rctx, sec.Name, metav1.GetOptions{})
+		return err == nil && now.GetAnnotations()[storage.BlockedAnnotation] != ""
+	}
+	// blockFrom is apply for a Secret with the block's annotation, asked again
+	// where it would turn an object Blocked: inside Upsert, after the object was
+	// read, so an unblock in between (the Secrets first, then the object) is
+	// either seen on the Secret or a conflict on the object.
+	blockFrom := func(sec *corev1.Secret, apply func(*Person) *Person) func(*Person) *Person {
+		return func(cur *Person) *Person {
+			next := apply(cur)
+			if next != nil && next.State == Blocked && (cur == nil || cur.State != Blocked) && !stillBlocked(sec) {
+				return nil
+			}
+			return next
+		}
+	}
+
+	annotate := func(sec *corev1.Secret, username string) {
+		if p := objects[username]; p == nil || p.State != Blocked {
+			return
+		}
+		// Both read now, the Secret first: an unblock changes every Secret before
+		// the object, so one that ran since the lists shows on the object, and
+		// one that runs now makes the update below a conflict.
+		rctx, rcancel := context.WithTimeout(ctx, writeTimeout)
+		defer rcancel()
+		live, err := o.Client.CoreV1().Secrets(sec.Namespace).Get(rctx, sec.Name, metav1.GetOptions{})
+		if err != nil || live.UID != sec.UID || live.GetAnnotations()[storage.BlockedAnnotation] != "" {
+			return
+		}
+		if p, err := o.Store.Get(rctx, username); err != nil || p == nil || p.State != Blocked {
+			return
+		}
+		c := live.DeepCopy()
+		if c.Annotations == nil {
+			c.Annotations = map[string]string{}
+		}
+		c.Annotations[storage.BlockedAnnotation] = time.Now().UTC().Format(time.RFC3339)
+		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+		defer cancel()
+		// The resourceVersion just read: a conflict means the Secret changed, and
+		// the next pass reads it again.
+		if _, err := o.Client.CoreV1().Secrets(sec.Namespace).Update(wctx, c, metav1.UpdateOptions{}); err != nil {
+			if !apierrors.IsConflict(err) {
+				res.Failed++
+				if res.Failed == 1 {
+					o.Log.Warn().Err(err).Msg("people reconcile: a Secret couldn't be given its person's block; the next pass tries again")
+				}
+			}
+			return
+		}
+		res.Annotated++
+	}
+
 	seen := map[string]bool{}
 	for _, ns := range o.Namespaces {
 		if ns == "" || seen[ns] {
@@ -231,7 +330,19 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 				case isPerson && named:
 					res.Sessions++
 					held[s.username] = true
-					write(s.username, applySession(s, o.IncludeGroups))
+					write(s.username, blockFrom(sec, applySession(s, o.IncludeGroups)))
+					// An object Blocked on a Secret that doesn't say so: the Secret
+					// is told, never the other way round.
+					if s.blocked == "" {
+						annotate(sec, s.username)
+					}
+				case !isPerson && isSessionName(sec.Name) && sec.GetAnnotations()[storage.BlockedAnnotation] != "" &&
+					sec.GetAnnotations()[storage.UsernameAnnotation] != "":
+					// A blocked reservation: no longer a plain one, and a block.
+					u := sec.GetAnnotations()[storage.UsernameAnnotation]
+					res.Reservations++
+					held[u] = true
+					write(u, blockFrom(sec, applyBlocked))
 				case isPerson:
 					res.Unnamed++
 				case storage.IsReservation(sec) && isSessionName(sec.Name):
@@ -240,6 +351,7 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 						res.Reservations++
 						held[u] = true
 						write(u, applyReservation)
+						annotate(sec, u)
 					}
 				}
 			}

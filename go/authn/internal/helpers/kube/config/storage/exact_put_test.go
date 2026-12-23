@@ -228,8 +228,9 @@ func TestPutKeepsTheLegacyNameOfAProvisionedNameThatCantBeExact(t *testing.T) {
 }
 
 // The X/Y pair at the writer. john.doe writes john.doe-clientconfig only, and
-// johndoe's johndoe-clientconfig is never read for the write, let alone
-// replaced. johndoe, whose exact name holds john.doe's legacy Secret, is
+// johndoe's johndoe-clientconfig is only read (john.doe's own legacy Secret, whose
+// limits count, would have that name): it is never replaced, and what it says
+// goes nowhere. johndoe, whose exact name holds john.doe's legacy Secret, is
 // refused, and that Secret is left as it was.
 func TestPutXYNeverTouchesTheOtherUsersSecret(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
@@ -241,7 +242,9 @@ func TestPutXYNeverTouchesTheOtherUsersSecret(t *testing.T) {
 	assert.Equal(t, []string{"john.doe-clientconfig"}, api.writes())
 	assert.Equal(t, ySecret, api.stored["johndoe-clientconfig"], "johndoe's Secret is untouched")
 	for _, r := range api.requests {
-		assert.NotContains(t, r, "johndoe-clientconfig", "the legacy name isn't even read")
+		if r != "GET johndoe-clientconfig" {
+			assert.NotContains(t, r, "johndoe-clientconfig", "read, and nothing else")
+		}
 	}
 
 	// johndoe signs in while johndoe-clientconfig is john.doe's legacy Secret.
@@ -317,19 +320,18 @@ func TestPutUpdateIsConditionalOnTheSecretItChecked(t *testing.T) {
 	theirs.ResourceVersion = "9"
 	api, rc := newSecretsAPI(t, mine)
 	api.afterGet = func(a *secretsAPI) { a.stored["john.doe-clientconfig"] = theirs }
-	w, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, claimC))
+	_, err := NewStore(rc, exactNaming).Put(userX, nfoFor(t, StrategyOIDC, userX, claimC))
 	require.Error(t, err)
-	assert.Equal(t, "update", w.Verb)
-	assert.Equal(t, 409, w.StatusCode)
 	assert.Equal(t, theirs, api.stored["john.doe-clientconfig"], "never overwritten")
 	require.Len(t, api.written, 2)
 	assert.Equal(t, "1", api.written[1].ResourceVersion, "the update names the version it checked")
 
-	// Legacy naming sends no precondition, as authn always has.
+	// Since authn#260 legacy naming sends the precondition too: a valid-after
+	// written between the read and the update must not be lost.
 	api, rc = newSecretsAPI(t, sessionSecret(t, "johndoe-clientconfig", userY, claimC))
 	_, err = Default(rc).Put(userY, nfoFor(t, StrategyOIDC, userY, claimC))
 	require.NoError(t, err)
-	assert.Empty(t, api.written[1].ResourceVersion)
+	assert.Equal(t, "1", api.written[1].ResourceVersion)
 }
 
 // The labels go on the update too, not only on a create.

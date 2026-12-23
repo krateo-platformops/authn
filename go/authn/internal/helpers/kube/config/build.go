@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -122,7 +123,21 @@ type IssueOptions struct {
 	// Proof is what the sign-in's validated token said about how the person
 	// signed in (see WithSecondFactorProof). The zero value proves nothing.
 	Proof SecondFactorProof
+	// Arrived is when the request that asks for the credential arrived (see
+	// ArrivedAt); zero: when the issuance began.
+	Arrived time.Time
+	// Iat and CheckIat: the token an exchange vouches for was issued at Iat and
+	// must not be older than the person's valid-after (see TokenIssuedAt).
+	Iat      time.Time
+	CheckIat bool
 }
+
+// ArrivedAt tells the generator when the sign-in's request arrived, before it
+// read the person's groups from the identity source. If the person's sign-in
+// was ended (valid-after) after that, nothing is stored and the sign-in is
+// refused SessionEnded: what it holds is stale (authn#260). Without it the
+// moment is when the issuance began.
+func ArrivedAt(t time.Time) IssueOption { return func(o *IssueOptions) { o.Arrived = t } }
 
 // Logger makes the issuance log with l, the request's logger, instead of the
 // generator's own: its lines then carry the request's session.id and trace,
@@ -213,6 +228,21 @@ type PersonRecorder interface {
 func People(r PersonRecorder) GeneratorOption {
 	return func(g *kubeconfigGenerator) {
 		g.people = r
+	}
+}
+
+// BlockReader says whether a person is blocked (internal/people.Blocker). A
+// read that fails is an error, and the sign-in is refused: it can't tell.
+type BlockReader interface {
+	Blocked(ctx context.Context, username string) (bool, error)
+}
+
+// Blocks makes Generate and GenerateStepUp refuse a person r says is blocked,
+// before a credential is minted and again after it is written, when the
+// credential is taken back (authn#260). Without it nobody is blocked.
+func Blocks(r BlockReader) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.blocks = r
 	}
 }
 
@@ -359,6 +389,8 @@ type kubeconfigGenerator struct {
 	// people records a person's sign-in and step-up on the Person object; nil
 	// records nothing.
 	people PersonRecorder
+	// blocks says whether a person is blocked; nil blocks nobody.
+	blocks BlockReader
 	// reservedPrefixes are the delegation policies' group prefixes
 	// (ReservedGroupPrefixes).
 	reservedPrefixes []string
@@ -484,10 +516,14 @@ func (g *kubeconfigGenerator) recordLogin(user userinfo.Info, claim string, o Is
 }
 
 func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo userinfo.Info, opts ...IssueOption) (Issued, error) {
+	began := time.Now()
 	target := g.secretFor(userInfo, false)
 	o := NewIssueOptions(opts...)
 	log := o.logger(g.log)
 	if err := g.checkReserved(userInfo, ""); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
+	}
+	if err := g.checkBlocked(strategy, userInfo, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := g.checkGroups(strategy, userInfo, groupsSession, log); err != nil {
@@ -507,9 +543,15 @@ func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo useri
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 
+	if o.Arrived.IsZero() {
+		o.Arrived = began
+	}
 	certInfo, clusterInfo, notAfter, written, err := g.issue(strategy, userInfo, g.certDuration, false, "", o, claim, log)
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
+	}
+	if err := g.checkBlockedAfter(strategy, userInfo, written, log); err != nil {
+		return Issued{NotAfter: notAfter, Secret: written}, err
 	}
 
 	c := KubeConfig{
@@ -559,10 +601,14 @@ func (g *kubeconfigGenerator) GenerateStepUp(strategy storage.Strategy, userInfo
 }
 
 func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo userinfo.Info, ttl time.Duration, opts ...IssueOption) (Issued, error) {
+	began := time.Now()
 	target := g.secretFor(userInfo, true)
 	o := NewIssueOptions(opts...)
 	log := o.logger(g.log)
 	if err := g.checkReserved(userInfo, ""); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
+	}
+	if err := g.checkBlocked(strategy, userInfo, log); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	if err := g.checkGroups(strategy, userInfo, groupsStepUp, log); err != nil {
@@ -582,11 +628,22 @@ func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	// A step-up credential has no owner: it expires, and the sweep deletes it.
-	_, _, notAfter, written, err := g.issue(strategy, userInfo, ttl, true, "", IssueOptions{Principal: o.Principal}, claim, log)
+	_, _, notAfter, written, err := g.issue(strategy, userInfo, ttl, true, "", IssueOptions{Principal: o.Principal, Arrived: arrivedOr(o.Arrived, began)}, claim, log)
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
 	}
+	if err := g.checkBlockedAfter(strategy, userInfo, written, log); err != nil {
+		return Issued{NotAfter: notAfter, Secret: written}, err
+	}
 	return Issued{NotAfter: notAfter, Secret: written}, nil
+}
+
+// arrivedOr is t, or def when t is not set.
+func arrivedOr(t, def time.Time) time.Time {
+	if t.IsZero() {
+		return def
+	}
+	return t
 }
 
 func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userInfo userinfo.Info, actor, claim string, ttl time.Duration, opts ...IssueOption) (Issued, error) {
@@ -840,7 +897,7 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 		return certInfo, clusterInfo, notAfter, storage.Written{}, err
 	}
 
-	written, err := g.storeCertAndClusterInfo(strategy, userInfo.GetUserName(), certInfo, clusterInfo, stepUp, actor, o.Owner, o.Principal, claim)
+	written, err := g.storeCertAndClusterInfo(strategy, userInfo.GetUserName(), certInfo, clusterInfo, stepUp, actor, o.Owner, o.Principal, claim, o.Arrived)
 	switch {
 	case errors.Is(err, storage.ErrClaimedByAnother):
 		// Another identity claimed the name between the guard and this write.
@@ -848,6 +905,12 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 		log.Warn().Str("strategy", string(strategy)).Str("refusal", string(RefusalClaimed)).
 			Err(err).Msg("username refused")
 		err = refused(RefusalClaimed, status.RefusedPrivately(status.CauseUsernameUnavailable, errUsernameUnavailable, err))
+	case errors.Is(err, storage.ErrSessionEnded):
+		// The person's sign-in was ended after this request arrived: what it
+		// read (their groups) is stale, and nothing was stored.
+		log.Warn().Str("strategy", string(strategy)).Str("refusal", string(RefusalSessionEnded)).Msg("sign-in ended while under way")
+		err = refused(RefusalSessionEnded, status.CauseError{Code: http.StatusUnauthorized, Cause: status.CauseSessionEnded,
+			Err: errSessionEnded})
 	case errors.Is(err, storage.ErrHeldByAnother):
 		// The unclaimed Secret under this name holds another name's
 		// certificate: never replaced.
@@ -866,8 +929,9 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 	return certInfo, clusterInfo, notAfter, written, err
 }
 
-func (g *kubeconfigGenerator) storeCertAndClusterInfo(strategy storage.Strategy, name string, certInfo CertInfo, clusterInfo ClusterInfo, stepUp bool, actor string, owner *metav1.OwnerReference, principal, claim string) (storage.Written, error) {
+func (g *kubeconfigGenerator) storeCertAndClusterInfo(strategy storage.Strategy, name string, certInfo CertInfo, clusterInfo ClusterInfo, stepUp bool, actor string, owner *metav1.OwnerReference, principal, claim string, arrived time.Time) (storage.Written, error) {
 	nfo := storage.AuthInfo{
+		Arrived:   arrived,
 		Actor:     actor,
 		Claim:     claim,
 		Owner:     owner,

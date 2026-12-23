@@ -149,6 +149,15 @@ const (
 	// CauseSystemGroupNotAllowed: the identity carries a `system:` group,
 	// which Kubernetes reserves for identities the apiserver vouches for.
 	CauseSystemGroupNotAllowed CauseType = "SystemGroupNotAllowed"
+
+	// CauseSessionEnded (401): the person's sign-in was ended (authn#260): the
+	// token was issued before the moment their session Secret says nothing
+	// counts before, or the sign-in was under way when it was ended. They sign in
+	// again.
+	CauseSessionEnded CauseType = "SessionEnded"
+	// CauseAccountBlocked (403): the person is blocked: no sign-in is accepted
+	// until it is lifted (authn#260).
+	CauseAccountBlocked CauseType = "AccountBlocked"
 	// CausePlatformGroupNotAllowed: an identity source (LDAP, OAuth, OIDC)
 	// asserted a `krateo:` group. Those carry platform rights and come only
 	// from identities an administrator provisions.

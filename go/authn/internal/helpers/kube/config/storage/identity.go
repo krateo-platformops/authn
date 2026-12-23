@@ -34,6 +34,20 @@ const (
 	// Secret and so removes it.
 	CredentialStrippedAtAnnotation = "authn.krateo.io/credential-stripped-at"
 
+	// BlockedAnnotation marks a session Secret (and a reservation) of a blocked
+	// person (authn#260): its value is when, RFC 3339. It is the block's second
+	// home next to the Person object: either says "blocked" and the person is
+	// refused, and only an unblock removes it. Every write of the Secret keeps
+	// it, as it keeps valid-after.
+	BlockedAnnotation = "authn.krateo.io/blocked"
+
+	// UnblockedAtAnnotation is when a block was lifted, RFC 3339 with
+	// nanoseconds. Nothing is decided from it. An unblock writes it on every
+	// session Secret of the person, those without the block's annotation too, so
+	// that each of them changes: a reconcile that read the Secret before then
+	// meets a conflict instead of writing the block again.
+	UnblockedAtAnnotation = "authn.krateo.io/unblocked-at"
+
 	groupSeparator = "\n"
 )
 

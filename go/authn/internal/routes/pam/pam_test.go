@@ -22,8 +22,11 @@ import (
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/configtest"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/logtest"
+	"github.com/krateo-platformops/authn/internal/status"
+	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -703,4 +706,77 @@ func TestCertificateGroupCarriesTheGrantUID(t *testing.T) {
 	assert.Equal(t, []string{"krateo:pam:" + grantName + ":uid-of-a-recreated-grant"}, b)
 	assert.NotEqual(t, a, b)
 	assert.Equal(t, "p:g:u", CertGroup("p:", "g", "u"))
+}
+
+type limitLookup struct {
+	sec *corev1.Secret
+	err error
+}
+
+func (l limitLookup) SessionSecret(context.Context, string) (*corev1.Secret, error) {
+	return l.sec, l.err
+}
+func (l limitLookup) Secret(context.Context, string) (*corev1.Secret, error) { return l.sec, l.err }
+func (l limitLookup) Provisioned(context.Context, string) (bool, error)      { return false, nil }
+func (l limitLookup) BoundAsUser(context.Context, string) (bool, error)      { return false, nil }
+
+// authn#260: a step-up token issued before the person's valid-after is
+// refused 401 SessionEnded and nothing is created; an unreadable Secret is a 503.
+func TestAnEndedSessionsTokenIsNotExchangedForBreakGlass(t *testing.T) {
+	secret := func(limit time.Time) *corev1.Secret {
+		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "x", Annotations: map[string]string{
+			storage.UsernameAnnotation:     requester,
+			storage.ClaimAnnotation:        storage.EncodeClaim(storage.StrategyOIDC, "idp", "sub"),
+			endpoints.ValidAfterAnnotation: limit.UTC().Format(time.RFC3339),
+		}}}
+	}
+	f := newFixtureWith(t, grantObj(nil), func(o *Options) { o.Lookup = limitLookup{sec: secret(time.Now().Add(time.Hour))} })
+	res := f.exchange(f.fresh(), grantName)
+	assert.Equal(t, http.StatusUnauthorized, res.code)
+	assert.Equal(t, string(status.CauseSessionEnded), res.cause)
+	assert.Empty(t, *f.csrs, "no certificate was asked for")
+
+	f = newFixtureWith(t, grantObj(nil), func(o *Options) { o.Lookup = limitLookup{sec: secret(time.Now().Add(-time.Hour))} })
+	assert.Equal(t, http.StatusOK, f.exchange(f.fresh(), grantName).code)
+
+	f = newFixtureWith(t, grantObj(nil), func(o *Options) { o.Lookup = limitLookup{err: assert.AnError} })
+	assert.Equal(t, http.StatusServiceUnavailable, f.exchange(f.fresh(), grantName).code)
+}
+
+// countingLookup answers the first reads with one Secret and the later ones
+// with another: the person's sign-in is ended while the certificate is issued.
+type countingLookup struct {
+	limitLookup
+	reads *int
+	after int
+	later *corev1.Secret
+}
+
+func (l countingLookup) SessionSecret(ctx context.Context, u string) (*corev1.Secret, error) {
+	*l.reads++
+	if *l.reads > l.after {
+		return l.later, nil
+	}
+	return l.limitLookup.SessionSecret(ctx, u)
+}
+
+// authn#260: a sign-in ended while the certificate is being issued gets no
+// token, though its token was good when it was checked.
+func TestASignInEndedDuringTheExchangeGetsNoBreakGlassToken(t *testing.T) {
+	secret := func(limit time.Time) *corev1.Secret {
+		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "x", Annotations: map[string]string{
+			storage.UsernameAnnotation:     requester,
+			endpoints.ValidAfterAnnotation: limit.UTC().Format(time.RFC3339),
+		}}}
+	}
+	reads := 0
+	f := newFixtureWith(t, grantObj(nil), func(o *Options) {
+		o.Lookup = countingLookup{limitLookup: limitLookup{sec: secret(time.Now().Add(-time.Hour))}, reads: &reads, after: 1,
+			later: secret(time.Now().Add(time.Hour))}
+	})
+	res := f.exchange(f.fresh(), grantName)
+	assert.Equal(t, 2, reads, "before and after issuing")
+	assert.Len(t, *f.csrs, 1, "the certificate was issued")
+	assert.Equal(t, http.StatusUnauthorized, res.code)
+	assert.Equal(t, string(status.CauseSessionEnded), res.cause)
 }

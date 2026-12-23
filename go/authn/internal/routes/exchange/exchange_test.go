@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -17,13 +18,18 @@ import (
 	"github.com/krateo-platformops/audit/audittest"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/logtest"
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
+	"github.com/krateo-platformops/authn/internal/status"
+	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const (
@@ -401,4 +407,51 @@ func TestExchangeRecordIsNotDelegates(t *testing.T) {
 	for _, kv := range auditlogtest.Keys(rec) {
 		assert.False(t, strings.HasPrefix(kv, "krateo.audit.object_ref"), "object_ref key %s", kv)
 	}
+}
+
+// secretLookup is a NameLookup over one Secret under any name.
+type secretLookup struct {
+	sec *corev1.Secret
+	err error
+}
+
+func (l secretLookup) SessionSecret(context.Context, string) (*corev1.Secret, error) {
+	return l.sec, l.err
+}
+func (l secretLookup) Secret(context.Context, string) (*corev1.Secret, error) { return l.sec, l.err }
+func (l secretLookup) Provisioned(context.Context, string) (bool, error)      { return false, nil }
+func (l secretLookup) BoundAsUser(context.Context, string) (bool, error)      { return false, nil }
+
+// authn#260: a token issued before the person's valid-after is refused 401
+// SessionEnded, audited as denied; one issued after passes; an unreadable
+// Secret is a 503 and no token.
+func TestAnEndedSessionsTokenIsNotExchanged(t *testing.T) {
+	sec := func(limit time.Time) *corev1.Secret {
+		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "x", Annotations: map[string]string{
+			storage.UsernameAnnotation:     person,
+			endpoints.ValidAfterAnnotation: limit.UTC().Format(time.RFC3339),
+		}}}
+	}
+	// Legacy naming: the Secret is read by name and counts when claimed.
+	claimed := func(s *corev1.Secret) *corev1.Secret {
+		s.Annotations[storage.ClaimAnnotation] = storage.EncodeClaim(storage.StrategyOIDC, "idp", "sub")
+		return s
+	}
+	f := newFixture(t, func(o *Options) {
+		o.Lookup = secretLookup{sec: claimed(sec(time.Now().Add(time.Hour)))}
+	})
+	res := f.exchange(f.fresh(), aud)
+	assert.Equal(t, http.StatusUnauthorized, res.code)
+	assert.Equal(t, string(status.CauseSessionEnded), res.cause)
+	assert.Equal(t, audit.OutcomeDenied, auditlogtest.String(f.rec(), "krateo.audit.outcome"))
+
+	f = newFixture(t, func(o *Options) {
+		o.Lookup = secretLookup{sec: claimed(sec(time.Now().Add(-time.Hour)))}
+	})
+	assert.Equal(t, http.StatusOK, f.exchange(f.fresh(), aud).code)
+
+	f = newFixture(t, func(o *Options) { o.Lookup = secretLookup{err: errors.New("down")} })
+	res = f.exchange(f.fresh(), aud)
+	assert.Equal(t, http.StatusServiceUnavailable, res.code)
+	assert.NotContains(t, res.body, "access_token")
 }

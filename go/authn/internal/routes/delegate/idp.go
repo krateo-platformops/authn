@@ -257,7 +257,19 @@ func (r *route) verifyIdPSubject(ctx context.Context, log zerolog.Logger, actor 
 		return failed("this OIDCConfig's spec.secondFactor is invalid", fmt.Errorf("OIDCConfig %q: %w", source.OIDCConfig, mapErr))
 	}
 	proof := kubeconfig.WithSecondFactorProof(mapping.Read(claims))
-	claim, err = kubeconfig.VouchForExchange(ctx, lookup, r.opts.Naming, r.opts.GroupNames, log, storage.StrategyOIDC, user, admit, proof)
+	// authn#260: the provider's token counts only if it was issued at or after
+	// the moment the person's sign-in was ended; one without an iat has already
+	// been refused above (errNoIssuedAt).
+	var tokenIat time.Time
+	if iat, err := claims.GetIssuedAt(); err == nil && iat != nil {
+		tokenIat = iat.Time
+	}
+	claim, err = kubeconfig.VouchForExchange(ctx, lookup, r.opts.Naming, r.opts.GroupNames, log, storage.StrategyOIDC, user, admit, proof,
+		kubeconfig.TokenIssuedAt(tokenIat))
+	if err == nil {
+		// A blocked person is refused whatever the token says.
+		err = kubeconfig.RefuseIfBlocked(ctx, r.opts.Blocks, user.GetUserName(), log)
+	}
 	if err != nil {
 		if why := kubeconfig.RefusalOf(err); why == kubeconfig.RefusalInsufficientAssurance {
 			// An offline token doesn't pick up a proof given later: the agent has

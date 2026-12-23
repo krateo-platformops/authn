@@ -68,6 +68,11 @@ const (
 	// secondFactor.requiredGroups and signed in by a method that can't prove
 	// one (basic, LDAP, OAuth, an OIDCConfig without spec.secondFactor).
 	RefusalSignInMethodNotAllowed Refusal = "sign_in_method_not_allowed"
+	// RefusalSessionEnded: the person's sign-in was ended (authn#260): the
+	// token or the sign-in under way is older than valid-after.
+	RefusalSessionEnded Refusal = "session_ended"
+	// RefusalAccountBlocked: the person is blocked (authn#260).
+	RefusalAccountBlocked Refusal = "account_blocked"
 )
 
 // refusedError carries a Refusal beside the status error the caller answers
@@ -88,7 +93,7 @@ func refused(reason Refusal, err error) error { return refusedError{reason: reas
 var Refusals = []Refusal{RefusalNameMissing, RefusalReserved, RefusalNotIssued, RefusalClaimed, RefusalHeldLegacy, RefusalProvisioned,
 	RefusalBound, RefusalSystemGroup, RefusalGroupNotAllowed, RefusalPlatformGroup, RefusalReservedGroup,
 	RefusalStepUpNotEnabled, RefusalInsufficientAssurance, RefusalStaleAuthentication, RefusalNotSignedIn,
-	RefusalSignInMethodNotAllowed}
+	RefusalSignInMethodNotAllowed, RefusalSessionEnded, RefusalAccountBlocked}
 
 // Refused marks err, the status error a caller answers with, as a refusal of a
 // verified identity for reason (see Admit).
