@@ -53,6 +53,8 @@ Curated history, newest first. Durable decisions live in
 - **Added:** a sign-in refused `401 SessionEnded` because it began just before the limit carries `Retry-After`, and so does every refused sign-in that
   names a waiting time; browsers can read the header across origins.
 
+
+
 ## 2026-12-23 (unreleased) — a delegated token ends with the token it came from
 - **Fixed:** the rest of the subject token's life was worked out before the wait for the delegated credential's certificate, so a delegated token could
   end later than the token it was exchanged from by that wait, normally a second or two. It is worked out again afterwards; a subject token that ended
