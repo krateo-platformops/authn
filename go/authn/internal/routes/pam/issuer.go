@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/answerby"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/rs/zerolog"
 	"k8s.io/client-go/kubernetes"
@@ -13,8 +14,8 @@ import (
 // session credentials are minted.
 type CSRIssuer struct{ Client kubernetes.Interface }
 
-func (i CSRIssuer) Issue(_ context.Context, log zerolog.Logger, grantUID, username string, groups []string, life time.Duration) ([]byte, []byte, time.Time, error) {
-	crt, key, leaf, err := kubeconfig.ClientCertificate(i.Client, log, grantUID, username, groups, life)
+func (i CSRIssuer) Issue(ctx context.Context, log zerolog.Logger, grantUID, username string, groups []string, life time.Duration) ([]byte, []byte, time.Time, error) {
+	crt, key, leaf, err := kubeconfig.ClientCertificate(i.Client, log, grantUID, username, groups, life, answerby.WaitUntil(ctx))
 	if err != nil {
 		return nil, nil, time.Time{}, err
 	}

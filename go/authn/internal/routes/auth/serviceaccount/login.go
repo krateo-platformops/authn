@@ -122,7 +122,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		// The mapping's declared kind is the Secret's principal label (with exact
 		// naming on, authn#140, authn#144): never human, whatever its groups.
 		issued, err := r.gen.Generate(storage.StrategyServiceAccount, user, kubeconfig.OwnedBy(owner),
-			kubeconfig.AsPrincipal(string(principal)), kubeconfig.Logger(*log))
+			kubeconfig.AsPrincipal(string(principal)), kubeconfig.Logger(*log), kubeconfig.AnswerTo(req.Context()))
 		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyServiceAccount), user, principal, issued, err)
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)

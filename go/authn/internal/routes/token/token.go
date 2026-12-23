@@ -408,7 +408,7 @@ func (r *route) issue(req *http.Request, c *Client) ([]byte, *refusal) {
 	nfo.Subject = userinfo.Subject{Issuer: SubjectIssuer, ID: c.ClientID}
 
 	issued, err := r.opts.Generator.Generate(storage.StrategyServiceAccount, nfo,
-		kubeconfig.AsPrincipal(c.Principal), kubeconfig.Logger(*log))
+		kubeconfig.AsPrincipal(c.Principal), kubeconfig.Logger(*log), kubeconfig.AnswerTo(req.Context()))
 	r.opts.Audit.Issuance(req, auditlog.LoginAction(storage.StrategyServiceAccount), nfo, jwtutil.Principal(c.Principal), issued, err)
 	if err != nil {
 		if st := status.FromError(err); st.Code == http.StatusForbidden {

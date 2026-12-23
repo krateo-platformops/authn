@@ -99,7 +99,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		// authn marks the person's sign-in (userinfo.HumanGroup).
 		admit := admitGroups(cfg, nfo)
 		nfo = userinfo.NewHumanUser(nfo)
-		issued, err := r.gen.Generate(storage.StrategyOIDC, nfo, admit, kubeconfig.ArrivedAt(arrived), kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
+		issued, err := r.gen.Generate(storage.StrategyOIDC, nfo, admit, kubeconfig.ArrivedAt(arrived), kubeconfig.AnswerTo(req.Context()), kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
 		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyOIDC), nfo, jwtutil.PrincipalHuman, issued, err)
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)

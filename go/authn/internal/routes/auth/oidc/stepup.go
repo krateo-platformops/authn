@@ -327,7 +327,7 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 			ttl = cfg.StepUp.ttl
 		}
 		up := userinfo.NewStepUpUser(nfo, StepUpLevel)
-		issued, err := r.gen.GenerateStepUp(storage.StrategyOIDC, up, ttl, kubeconfig.ArrivedAt(arrived),
+		issued, err := r.gen.GenerateStepUp(storage.StrategyOIDC, up, ttl, kubeconfig.ArrivedAt(arrived), kubeconfig.AnswerTo(req.Context()),
 			admitGroups(cfg, nfo), admitStepUp(cfg.StepUp, tok, time.Now()), kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
 		r.audit.Issuance(req, auditlog.ActionStepUp, up, jwtutil.PrincipalHuman, issued, err)
 		notAfter := issued.NotAfter

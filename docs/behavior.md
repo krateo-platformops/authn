@@ -666,8 +666,11 @@ chart installs (create / get / list / watch / approve / delete / update on
 `certificatesigningrequests`, plus `approve` on the signer — see
 `helm/authn/templates/clusterrole.yaml`; `manifests/rbac.csr.yaml` is the dev-cluster
 equivalent). authn then watches the CSR, so the login continues as soon as the signer
-issues the certificate; a denied or failed CSR ends it at once, and no certificate within
-5 minutes fails it. The minted cert's CN = username and O = groups become the caller's
+issues the certificate; a denied or failed CSR ends it at once. The wait ends 10 seconds
+before the listener that took the request stops accepting its answer (`internal/answerby`):
+40 seconds after the request arrived on the public and edge listeners, 10 on the internal
+one. The caller is then answered `500 IssuanceFailed` ("Retry later"), the CSR is deleted
+and nothing is stored (authn#287). The minted cert's CN = username and O = groups become the caller's
 Kubernetes identity.
 
 ### Kubernetes TokenReview API (intra-service auth)

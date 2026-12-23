@@ -14,6 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-23 (unreleased) — an issuance answers before its listener's limit
+- **Fixed:** an issuance waited up to 5 minutes for the cluster's signer, while the public listener closes a response after 50 seconds and the internal
+  one after 20. With a slow signer the credential was stored and the caller got a connection that ended without a status. The wait now ends 10 seconds
+  before the listener's limit: the caller gets `500 IssuanceFailed`, and nothing is stored (authn#287).
+
 ## 2026-12-23 (unreleased) — a delegated token ends with the token it came from
 - **Fixed:** the rest of the subject token's life was worked out before the wait for the delegated credential's certificate, so a delegated token could
   end later than the token it was exchanged from by that wait, normally a second or two. It is worked out again afterwards; a subject token that ended

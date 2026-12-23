@@ -139,7 +139,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 
 		// A person's sign-in: authn marks it (userinfo.HumanGroup).
 		nfo = userinfo.NewHumanUser(nfo)
-		issued, err := r.gen.Generate(storage.StrategyLDAP, nfo, kubeconfig.Logger(log), kubeconfig.ArrivedAt(arrived))
+		issued, err := r.gen.Generate(storage.StrategyLDAP, nfo, kubeconfig.Logger(log), kubeconfig.ArrivedAt(arrived), kubeconfig.AnswerTo(req.Context()))
 		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyLDAP), nfo, jwtutil.PrincipalHuman, issued, err)
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)

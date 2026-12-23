@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/answerby"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/configmaps"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
@@ -126,6 +127,9 @@ type IssueOptions struct {
 	// Arrived is when the request that asks for the credential arrived (see
 	// ArrivedAt); zero: when the issuance began.
 	Arrived time.Time
+	// Until is when the wait for the certificate ends (see AnswerTo); zero:
+	// answerby.Default from the wait's start.
+	Until time.Time
 	// Iat and CheckIat: the token an exchange vouches for was issued at Iat and
 	// must not be older than the person's valid-after (see TokenIssuedAt).
 	Iat      time.Time
@@ -138,6 +142,14 @@ type IssueOptions struct {
 // refused SessionEnded: what it holds is stale (authn#260). Without it the
 // moment is when the issuance began.
 func ArrivedAt(t time.Time) IssueOption { return func(o *IssueOptions) { o.Arrived = t } }
+
+// AnswerTo ends the issuance's wait for the certificate while ctx's request can
+// still be answered (answerby.WaitUntil): past it, the caller is told that the
+// issuance failed and nothing is stored. Without it the wait is
+// answerby.Default.
+func AnswerTo(ctx context.Context) IssueOption {
+	return func(o *IssueOptions) { o.Until = answerby.WaitUntil(ctx) }
+}
 
 // Logger makes the issuance log with l, the request's logger, instead of the
 // generator's own: its lines then carry the request's session.id and trace,
@@ -628,7 +640,7 @@ func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	// A step-up credential has no owner: it expires, and the sweep deletes it.
-	_, _, notAfter, written, err := g.issue(strategy, userInfo, ttl, true, "", IssueOptions{Principal: o.Principal, Arrived: arrivedOr(o.Arrived, began)}, claim, log)
+	_, _, notAfter, written, err := g.issue(strategy, userInfo, ttl, true, "", IssueOptions{Principal: o.Principal, Arrived: arrivedOr(o.Arrived, began), Until: o.Until}, claim, log)
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
 	}
@@ -683,7 +695,7 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 	if err := requireDelegatedMarker(userInfo); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
-	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal}, claim, log)
+	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal, Until: o.Until}, claim, log)
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
 	}
@@ -892,7 +904,7 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 		g.caData = caCrt
 	}
 
-	certInfo, clusterInfo, notAfter, err := g.generateCertAndClusterInfo(userInfo, duration, log)
+	certInfo, clusterInfo, notAfter, err := g.generateCertAndClusterInfo(userInfo, duration, o.Until, log)
 	if err != nil {
 		return certInfo, clusterInfo, notAfter, storage.Written{}, err
 	}
@@ -948,7 +960,7 @@ func (g *kubeconfigGenerator) storeCertAndClusterInfo(strategy storage.Strategy,
 	return g.store.Put(name, &nfo)
 }
 
-func (g *kubeconfigGenerator) generateCertAndClusterInfo(userInfo userinfo.Info, duration time.Duration, log zerolog.Logger) (certInfo CertInfo, clusterInfo ClusterInfo, notAfter time.Time, err error) {
+func (g *kubeconfigGenerator) generateCertAndClusterInfo(userInfo userinfo.Info, duration time.Duration, until time.Time, log zerolog.Logger) (certInfo CertInfo, clusterInfo ClusterInfo, notAfter time.Time, err error) {
 	if len(g.kubernetesURL) == 0 {
 		host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
 		if len(host) == 0 || len(port) == 0 {
@@ -971,6 +983,7 @@ func (g *kubeconfigGenerator) generateCertAndClusterInfo(userInfo userinfo.Info,
 		username: userInfo.GetUserName(),
 		groups:   userInfo.GetGroups(),
 		duration: duration,
+		until:    until,
 	})
 	if err != nil {
 		return certInfo, clusterInfo, notAfter, err

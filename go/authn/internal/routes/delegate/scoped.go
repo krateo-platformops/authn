@@ -217,7 +217,7 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 	// username is nobody's to claim (no identity source or mapping can take
 	// it), and the name guard isn't consulted.
 	issued, err := r.opts.Generator.GenerateDelegated(storage.StrategyServiceAccount, person, actor.Name, "", ttl,
-		kubeconfig.Logger(log), kubeconfig.ScopedDelegation(group))
+		kubeconfig.Logger(log), kubeconfig.ScopedDelegation(group), kubeconfig.AnswerTo(req.Context()))
 	r.opts.Audit.Issuance(req, auditlog.ActionDelegateCredential, person, jwtutil.PrincipalService, issued, err)
 	if err != nil {
 		if why := kubeconfig.RefusalOf(err); why != "" {
