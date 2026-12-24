@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-24 — 0.98.0: a record says what was shortened
+- **Audit** (v0.33.0): the limits for the length of logged request fields now come from the audit library, and a record says when a value was
+  shortened ([which marks are gaps](./behavior.md#audit-records)).
+
 ## 2026-12-24 — 0.97.0: which usernames an identity has, and which provider session a sign-in came from
 - **Added:** `POST /usernames/lookup` on the internal listener, for a service with `spec.usernameLookup.allowed`: the usernames that belong to an
   identity, and whether the answer is complete (authn#279).

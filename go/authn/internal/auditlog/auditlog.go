@@ -252,7 +252,7 @@ func (r *Recorder) request(req *http.Request, ev *audit.Event, keep []string) {
 			uri += "?" + q
 		}
 	}
-	ev.RequestURI = cutURI(uri)
+	ev.RequestURI = uri
 	ev.SourceIPs = sourceIPs(req)
 	// The one place every record of a received request takes it from: set only
 	// by the edge listener's handler, empty on every other listener.
@@ -261,42 +261,8 @@ func (r *Recorder) request(req *http.Request, ev *audit.Event, keep []string) {
 	ev.ReceivedTime = ReceivedAt(req.Context())
 }
 
-// Every value of a record has a size limit; the library cuts the User-Agent itself.
-const (
-	maxRequestURI     = 4096 // bytes
-	maxSourceIPs      = 32
-	maxSourceIPsBytes = 2048
-
-	// cutSuffix ends a cut URI, as the library's cut User-Agent does.
-	cutSuffix = "...TRUNCATED"
-)
-
-// cutURI is uri, which is percent-encoded and so ASCII, cut to maxRequestURI,
-// cutSuffix included. A percent-encoding is never cut in two.
-func cutURI(uri string) string {
-	if len(uri) <= maxRequestURI {
-		return uri
-	}
-	uri = uri[:maxRequestURI-len(cutSuffix)]
-	if i := strings.LastIndexByte(uri, '%'); i > len(uri)-3 {
-		uri = uri[:i]
-	}
-	return uri + cutSuffix
-}
-
-// sourceIPs is the X-Forwarded-For entries, then the peer. Over a limit the
-// last ones stay: each hop adds its own at the end.
+// sourceIPs is the X-Forwarded-For entries, then the peer.
 func sourceIPs(req *http.Request) []string {
-	all := allSourceIPs(req)
-	first, size := len(all), 0
-	for first > 0 && len(all)-first < maxSourceIPs && size+len(all[first-1]) <= maxSourceIPsBytes {
-		first--
-		size += len(all[first])
-	}
-	return all[first:]
-}
-
-func allSourceIPs(req *http.Request) []string {
 	var out []string
 	for _, h := range req.Header.Values("X-Forwarded-For") {
 		for _, ip := range strings.Split(h, ",") {

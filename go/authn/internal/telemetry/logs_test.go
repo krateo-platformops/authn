@@ -3,10 +3,16 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
+	"github.com/krateo-platformops/audit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -81,5 +87,30 @@ func TestFailedExportsAreCounted(t *testing.T) {
 			}
 			assert.Equal(t, tc.want, total)
 		})
+	}
+}
+
+// One request holds at most audit.ExportMaxBatch records: a receiver counts one
+// more request for one more record.
+func TestAnExportHoldsAtMostABatch(t *testing.T) {
+	for records, want := range map[int]int32{audit.ExportMaxBatch: 1, audit.ExportMaxBatch + 1: 2} {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			w.Header().Set("Content-Type", "application/x-protobuf")
+		}))
+		t.Setenv(EnvLogsEnabled, "true")
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
+		lp, shutdown, err := SetupLogs(context.Background(), "authn", "test")
+		require.NoError(t, err)
+		l := lp.Logger("test")
+		for range records {
+			var r log.Record
+			r.SetBody(attribute.StringValue("x"))
+			l.Emit(context.Background(), r)
+		}
+		require.NoError(t, shutdown(context.Background()))
+		srv.Close()
+		assert.Equal(t, want, requests.Load(), "%d records", records)
 	}
 }
