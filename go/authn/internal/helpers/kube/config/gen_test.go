@@ -1,6 +1,9 @@
 package config
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/tls"
 	"crypto/x509"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/configtest"
 	"sync"
@@ -57,4 +60,18 @@ func TestConcurrentIssuanceUsesDistinctCSRs(t *testing.T) {
 	left, err := cli.CertificatesV1().CertificateSigningRequests().List(t.Context(), metav1.ListOptions{})
 	require.NoError(t, err)
 	assert.Empty(t, left.Items, "used CSRs are deleted")
+}
+
+// The key is one that every TLS client reads together with its certificate, and
+// P-256: an RSA key would be nearly all of what a sign-in costs.
+func TestClientCertificateHasAP256Key(t *testing.T) {
+	cli, _ := fakeSigner(t)
+	certPEM, keyPEM, _, err := ClientCertificate(cli, zerolog.Nop(), "1", "alice", []string{"devs"}, time.Minute, time.Time{})
+	require.NoError(t, err)
+	assert.Contains(t, string(keyPEM), "-----BEGIN EC PRIVATE KEY-----")
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err, "the key belongs to the certificate")
+	key, ok := pair.PrivateKey.(*ecdsa.PrivateKey)
+	require.True(t, ok, "%T", pair.PrivateKey)
+	assert.Equal(t, elliptic.P256(), key.Curve)
 }

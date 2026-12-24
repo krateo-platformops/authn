@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"encoding/base64"
-	"encoding/pem"
 
 	"github.com/krateo-platformops/authn/internal/answerby"
 	"github.com/krateo-platformops/authn/internal/helpers/kube"
 	"github.com/rs/zerolog"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/keyutil"
 )
 
 type generateClientCertAndKeyOpts struct {
@@ -42,6 +42,11 @@ func generateClientCertAndKey(client kubernetes.Interface, l zerolog.Logger, o g
 	key, err := kube.NewPrivateKey()
 	if err != nil {
 		return "", "", nil, err
+	}
+
+	keyPEM, err := keyutil.MarshalPrivateKeyToPEM(key)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("encoding private key: %w", err)
 	}
 
 	req, err := kube.NewCertificateRequest(key, o.username, o.groups)
@@ -110,11 +115,7 @@ func generateClientCertAndKey(client kubernetes.Interface, l zerolog.Logger, o g
 	}
 
 	crtStr := base64.StdEncoding.EncodeToString(crt)
-	keyStr := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{
-		Type:  "RSA PRIVATE KEY",
-		Bytes: x509.MarshalPKCS1PrivateKey(key),
-	}))
-	return crtStr, keyStr, leaf, nil
+	return crtStr, base64.StdEncoding.EncodeToString(keyPEM), leaf, nil
 }
 
 // ClientCertificate mints a client certificate through the Kubernetes CSR API
