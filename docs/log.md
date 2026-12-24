@@ -14,7 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 2026-12-24 (unreleased) — a basic User says whether its name is its own
+## 2026-12-24 (unreleased) — TLS as an option on the public surface
+- **Added:** `tls.issuerRef`, `tls.port` and `tls.edgePort`. authn serves the public routes and the edge listener over TLS too, on ports of their own
+  inside the cluster, with a certificate from cert-manager. Off by default. The plain ports stay, so callers move one at a time.
+
+## 2026-12-24 — a basic User says whether its name is its own
 - **Added:** the condition `NameAvailable` on a basic `User`, with a column in `kubectl get`. `False` means that the name belongs to somebody else and
   this `User` can't sign in; it never says to whom. authn asks the guard that decides a sign-in, once a minute, on one replica (authn#275).
 - **Changed:** authn's Role gets `update` on `users/status` in its own namespace. `User` has a status subresource: the `authn-crds` of the same

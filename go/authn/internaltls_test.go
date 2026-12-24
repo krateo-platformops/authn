@@ -138,7 +138,7 @@ func TestInternalListenerServesOnlyTLS(t *testing.T) {
 func TestCertReloaderPicksUpRotation(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)
-	r, err := newCertReloader(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), zerolog.Nop())
+	r, err := newCertReloader("internal listener", filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), zerolog.Nop())
 	require.NoError(t, err)
 	serialOf := func() int64 {
 		c, err := r.GetCertificate(nil)

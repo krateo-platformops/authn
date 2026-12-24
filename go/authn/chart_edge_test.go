@@ -23,6 +23,11 @@ var proxyFrom = []string{
 // every port is open ("all"). Policies on the same pods add up.
 func portAccess(t *testing.T, rendered string) map[string]string {
 	t.Helper()
+	return portAccessOf(t, rendered, "http", "internal", "edge")
+}
+
+func portAccessOf(t *testing.T, rendered string, ports ...string) map[string]string {
+	t.Helper()
 	type policy struct {
 		Kind string `json:"kind"`
 		Spec struct {
@@ -56,7 +61,7 @@ func portAccess(t *testing.T, rendered string) map[string]string {
 		}
 	}
 	out := map[string]string{}
-	for _, port := range []string{"http", "internal", "edge"} {
+	for _, port := range ports {
 		switch {
 		case !isolated, open[port]:
 			out[port] = "all"

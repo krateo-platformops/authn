@@ -18,5 +18,12 @@ spec:
       {{- if eq .Values.service.type "NodePort" }}
       nodePort: {{ .Values.service.nodePort }}
       {{- end }}
+    {{- if ((.Values.tls).issuerRef).name }}
+    # The same routes over TLS (values.yaml, tls).
+    - port: {{ .Values.tls.port }}
+      targetPort: https
+      protocol: TCP
+      name: https
+    {{- end }}
   selector:
     {{- include "authn.selectorLabels" . | nindent 4 }}

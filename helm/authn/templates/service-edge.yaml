@@ -21,5 +21,12 @@ spec:
       targetPort: edge
       protocol: TCP
       name: edge
+    {{- if ((.Values.tls).issuerRef).name }}
+    # The edge listener over TLS (values.yaml, tls).
+    - port: {{ .Values.tls.edgePort }}
+      targetPort: edge-https
+      protocol: TCP
+      name: edge-https
+    {{- end }}
   selector:
     {{- include "authn.selectorLabels" . | nindent 4 }}

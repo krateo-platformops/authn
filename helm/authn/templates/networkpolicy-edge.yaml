@@ -37,10 +37,18 @@ spec:
           protocol: TCP
         - port: internal
           protocol: TCP
+        {{- if ((.Values.tls).issuerRef).name }}
+        - port: https
+          protocol: TCP
+        {{- end }}
     {{- end }}
     - ports:
         - port: edge
           protocol: TCP
+        {{- if ((.Values.tls).issuerRef).name }}
+        - port: edge-https
+          protocol: TCP
+        {{- end }}
       from:
         {{- toYaml $edge.networkPolicy.from | nindent 8 }}
 {{- end }}

@@ -1413,6 +1413,23 @@ the TLS it was configured for, and the pod waits for the Secret before it starts
 the issuer's CA through a trust-manager `Bundle` (a ConfigMap of the public CA certificate in
 their namespace), never by reading `<release>-internal-tls`, which holds the private key.
 
+### TLS on the public surface
+
+Off by default. With `tls.issuerRef` set, authn serves two more ports, over TLS 1.2 or later only: `tls.port` has the
+routes of the public port and `tls.edgePort` those of the edge port. Each is built from its plain twin's own handler
+(`publicTLSServers`), so the two never differ, and only the edge's reads the client's address. The internal listener is
+not part of it; it has `internal.tls`.
+
+They are extra ports and not a switch, so callers move one at a time:
+
+1. Set `tls.issuerRef`. The pod waits for the Secret `<release>-tls`; nothing changes for anybody.
+2. Move each caller to `https://<release>.<namespace>.svc:8443`, with the issuer's CA from a trust-manager `Bundle`. The proxy in
+   front of authn moves from `<release>-edge:8092` to `<release>-edge.<namespace>.svc:8444`.
+
+The network policies treat each TLS port as its plain twin. With `edge.networkPolicy.managedExternally`, add `tls.edgePort` to the
+rule made outside. A rotated certificate is served from the next handshake on, as on the internal listener.
+
+**Going back:** first the callers, to their old address, then the setting or the version. A caller still on a TLS port fails.
 
 ### Reserving a username for an identity
 

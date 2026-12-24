@@ -1,0 +1,43 @@
+{{- $ref := (.Values.tls).issuerRef | default dict }}
+{{- if $ref.name }}
+{{- if not (has $ref.kind (list "Issuer" "ClusterIssuer")) }}
+{{- fail (printf "tls.issuerRef.kind must be Issuer or ClusterIssuer, not %q" $ref.kind) }}
+{{- end }}
+{{- $ports := list (int .Values.service.port) (int .Values.internal.port) (int .Values.edge.port) }}
+{{- if has (int .Values.tls.port) $ports }}
+{{- fail (printf "tls.port (%v) must differ from service.port, internal.port and edge.port" .Values.tls.port) }}
+{{- end }}
+{{- if has (int .Values.tls.edgePort) (append $ports (int .Values.tls.port)) }}
+{{- fail (printf "tls.edgePort (%v) must differ from tls.port, service.port, internal.port and edge.port" .Values.tls.edgePort) }}
+{{- end }}
+{{- $name := include "authn.fullname" . }}
+# The certificate of the public surface's TLS ports: one for the public and the
+# edge Service. cert-manager issues and rotates it in <release>-tls, which the
+# Deployment mounts; authn reloads the files on rotation.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-tls
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  secretName: {{ $name }}-tls
+  dnsNames:
+    {{- range $svc := list $name (printf "%s-edge" $name) }}
+    - {{ $svc }}
+    - {{ $svc }}.{{ $.Release.Namespace }}
+    - {{ $svc }}.{{ $.Release.Namespace }}.svc
+    - {{ $svc }}.{{ $.Release.Namespace }}.svc.cluster.local
+    {{- end }}
+  usages:
+    - server auth
+    - digital signature
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    group: cert-manager.io
+    kind: {{ $ref.kind }}
+    name: {{ $ref.name }}
+{{- end }}

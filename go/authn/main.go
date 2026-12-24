@@ -76,6 +76,13 @@ func main() {
 		"certificate the internal listener serves TLS with (authn#145); with internal-tls-key-file, or neither for plain HTTP")
 	internalTLSKey := flag.String("internal-tls-key-file", os.Getenv("AUTHN_INTERNAL_TLS_KEY_FILE"),
 		"private key of internal-tls-cert-file")
+	tlsPort := flag.Int("tls-port", env.Int("AUTHN_TLS_PORT", 8443),
+		"port that serves the public routes over TLS, next to the plain one; only with tls-cert-file")
+	edgeTLSPort := flag.Int("edge-tls-port", env.Int("AUTHN_EDGE_TLS_PORT", 8444),
+		"port that serves the edge listener over TLS, next to the plain one; only with tls-cert-file")
+	tlsCert := flag.String("tls-cert-file", os.Getenv("AUTHN_TLS_CERT_FILE"),
+		"certificate of the public surface's TLS ports; with tls-key-file, or neither for no TLS ports")
+	tlsKey := flag.String("tls-key-file", os.Getenv("AUTHN_TLS_KEY_FILE"), "private key of tls-cert-file")
 	certExpiresIn := flag.Duration("cert-expires",
 		env.Duration("AUTHN_KUBECONFIG_CRT_EXPIRES_IN", time.Hour*24), "requested duration of a login certificate (default: 24h)")
 	serviceCertExpiresIn := flag.Duration("service-cert-expires",
@@ -437,6 +444,14 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("building the listeners")
 	}
+	publicTLS, err := publicTLSConfig(*tlsCert, *tlsKey, log)
+	if err != nil {
+		log.Fatal().Err(err).Msg("configuring the public surface's TLS")
+	}
+	tlsServers, err := publicTLSServers(server, edgeServer, *tlsPort, *edgeTLSPort, publicTLS, *servicePort, *internalPort, *edgePort)
+	if err != nil {
+		log.Fatal().Err(err).Msg("building the public surface's TLS listeners")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), []os.Signal{
 		os.Interrupt,
@@ -595,6 +610,13 @@ func main() {
 			log.Fatal().Err(err).Msgf("could not listen on %s (edge)", edgeServer.Addr)
 		}
 	}()
+	for _, s := range tlsServers {
+		go func() {
+			if err := listenAndServe(s); err != nil && err != http.ErrServerClosed {
+				log.Fatal().Err(err).Msgf("could not listen on %s (TLS)", s.Addr)
+			}
+		}()
+	}
 	go func() {
 		atomic.StoreInt32(&healthy, 1)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -614,8 +636,8 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// All three listeners stop accepting at once and drain together, within ctx.
-	shutdownErr := shutdownServers(ctx, server, internalServer, edgeServer)
+	// Every listener stops accepting at once and drains together, within ctx.
+	shutdownErr := shutdownServers(ctx, append(tlsServers, server, internalServer, edgeServer)...)
 	if shutdownErr != nil {
 		log.Err(shutdownErr).Msg("server forced to shutdown")
 	}

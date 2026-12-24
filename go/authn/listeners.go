@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -92,6 +93,39 @@ func newServers(public, internal, edge http.Handler, publicPort, internalPort, e
 		WriteTimeout: internalWriteTimeout,
 		IdleTimeout:  30 * time.Second,
 	}, publicServer(edgePort, edge), nil
+}
+
+// publicTLSServers are the public surface's encrypted ports: the public server
+// again on tlsPort and the edge one again on edgeTLSPort, over TLS only. Each
+// has the very handler of its plain twin, so the two can never serve different
+// routes, and what holds for the edge port (it alone reads the client's
+// address) holds for its twin. They are extra ports, not a switch: the plain
+// ones stay, and callers move one at a time. With a nil cfg there are none.
+//
+// taken are the ports already in use, the internal listener's among them.
+func publicTLSServers(public, edge *http.Server, tlsPort, edgeTLSPort int, cfg *tls.Config, taken ...int) ([]*http.Server, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+	if tlsPort == edgeTLSPort {
+		return nil, fmt.Errorf("the public and the edge listener must not share the TLS port %d", tlsPort)
+	}
+	for _, p := range []int{tlsPort, edgeTLSPort} {
+		if slices.Contains(taken, p) {
+			return nil, fmt.Errorf("the TLS port %d is already another listener's port", p)
+		}
+	}
+	twin := func(s *http.Server, port int) *http.Server {
+		return &http.Server{
+			Addr:         fmt.Sprintf(":%d", port),
+			Handler:      s.Handler,
+			TLSConfig:    cfg.Clone(),
+			ReadTimeout:  s.ReadTimeout,
+			WriteTimeout: s.WriteTimeout,
+			IdleTimeout:  s.IdleTimeout,
+		}
+	}
+	return []*http.Server{twin(public, tlsPort), twin(edge, edgeTLSPort)}, nil
 }
 
 // shutdownServers stops every server at once: each stops accepting and drains

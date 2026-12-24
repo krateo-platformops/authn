@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,19 +15,31 @@ import (
 // internalTLSConfig is the internal listener's TLS (authn#145): served from
 // certFile and keyFile, which the chart mounts from the cert-manager Secret of
 // the <release>-internal Certificate. With neither set it is nil, and the
-// internal listener stays plain HTTP, as before. With only one set it is an
-// error: a half-configured TLS listener must not quietly fall back to plain
-// HTTP. A certificate that can't be loaded at startup is an error too, so
-// authn never starts serving the internal port without the TLS it was told
-// to serve.
+// internal listener stays plain HTTP, as before.
 func internalTLSConfig(certFile, keyFile string, log zerolog.Logger) (*tls.Config, error) {
+	return listenerTLSConfig("internal listener", certFile, keyFile, log)
+}
+
+// publicTLSConfig is the TLS of the public surface's encrypted ports
+// (publicTLSServers), from the Secret of the <release>-tls Certificate. With
+// neither file set it is nil, and those ports are not served.
+func publicTLSConfig(certFile, keyFile string, log zerolog.Logger) (*tls.Config, error) {
+	return listenerTLSConfig("public surface", certFile, keyFile, log)
+}
+
+// listenerTLSConfig is a listener's TLS from two mounted files, nil when
+// neither is set. With only one set it is an error: a half-configured TLS
+// listener must not quietly fall back to plain HTTP. A certificate that can't
+// be loaded at startup is an error too, so authn never starts without the TLS
+// it was told to serve. what names the listener in errors and logs.
+func listenerTLSConfig(what, certFile, keyFile string, log zerolog.Logger) (*tls.Config, error) {
 	switch {
 	case certFile == "" && keyFile == "":
 		return nil, nil
 	case certFile == "" || keyFile == "":
-		return nil, errors.New("the internal listener's TLS needs both a certificate and a key file")
+		return nil, fmt.Errorf("the %s's TLS needs both a certificate and a key file", what)
 	}
-	r, err := newCertReloader(certFile, keyFile, log)
+	r, err := newCertReloader(what, certFile, keyFile, log)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +54,7 @@ func internalTLSConfig(certFile, keyFile string, log zerolog.Logger) (*tls.Confi
 // kubelet is mid-swap, keeps the last good certificate in service and is tried
 // again on the next handshake.
 type certReloader struct {
+	what              string // the listener, for errors and logs
 	certFile, keyFile string
 	log               zerolog.Logger
 
@@ -66,10 +78,10 @@ func stampOf(path string) (fileStamp, error) {
 	return fileStamp{mod: fi.ModTime(), size: fi.Size()}, nil
 }
 
-func newCertReloader(certFile, keyFile string, log zerolog.Logger) (*certReloader, error) {
-	r := &certReloader{certFile: certFile, keyFile: keyFile, log: log}
+func newCertReloader(what, certFile, keyFile string, log zerolog.Logger) (*certReloader, error) {
+	r := &certReloader{what: what, certFile: certFile, keyFile: keyFile, log: log}
 	if err := r.load(); err != nil {
-		return nil, fmt.Errorf("loading the internal listener's certificate: %w", err)
+		return nil, fmt.Errorf("loading the %s's certificate: %w", what, err)
 	}
 	return r, nil
 }
@@ -102,16 +114,17 @@ func (r *certReloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, e
 	ks, kerr := stampOf(r.keyFile)
 	if cerr == nil && kerr == nil && (cs != r.certStamp || ks != r.keyStamp) {
 		if err := r.load(); err != nil {
-			r.log.Warn().Err(err).Msg("the internal listener's rotated certificate didn't load; serving the previous one")
+			r.log.Warn().Err(err).Msgf("the %s's rotated certificate didn't load; serving the previous one", r.what)
 		} else {
-			r.log.Info().Msg("the internal listener's certificate was rotated")
+			r.log.Info().Msgf("the %s's certificate was rotated", r.what)
 		}
 	}
 	return r.cert, nil
 }
 
 // listenAndServe runs s on its address: over TLS when it has a TLSConfig (the
-// internal listener with authn#145's certificate), plain HTTP otherwise.
+// internal listener with authn#145's certificate, the public surface's
+// encrypted ports), plain HTTP otherwise.
 func listenAndServe(s *http.Server) error {
 	l, err := net.Listen("tcp", s.Addr)
 	if err != nil {
