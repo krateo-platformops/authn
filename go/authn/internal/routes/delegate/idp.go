@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -141,7 +142,7 @@ func (r *route) verifyIdPSubject(ctx context.Context, log zerolog.Logger, actor 
 			fmt.Errorf("OIDCConfig %q sets restActionRef", source.OIDCConfig))
 	}
 
-	keySource := r.idpKeySource(keys.JWKSURI)
+	keySource := r.idpKeySource(keys.JWKSURI, keys.Client)
 	claims := jwt.MapClaims{}
 	parsed, err := jwt.NewParser(jwt.WithValidMethods(idpAlgorithms), jwt.WithIssuer(keys.Issuer),
 		jwt.WithIssuedAt(), jwt.WithExpirationRequired(), jwt.WithLeeway(idpLeeway)).
@@ -332,16 +333,33 @@ func isAccessToken(header map[string]any, claims jwt.MapClaims) bool {
 	return claimed == "Bearer"
 }
 
-// idpKeySource is the identity provider's key source for url, one per URL,
-// so its keys are fetched once and refreshed as the source decides.
-func (r *route) idpKeySource(url string) *jwtutil.JWKSKeySource {
+// idpKeysTimeout bounds one fetch of a provider's keys with a client of its own.
+const idpKeysTimeout = 5 * time.Second
+
+// idpKeysID is what a provider's keys are kept by: where they are, and the
+// client they are read with, one per CA (nil: the system roots).
+type idpKeysID struct {
+	url    string
+	client *http.Client
+}
+
+// idpKeySource is the identity provider's key source for url read with cli, so
+// its keys are fetched once and refreshed as the source decides.
+func (r *route) idpKeySource(url string, cli *http.Client) *jwtutil.JWKSKeySource {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if s, ok := r.idpKeys[url]; ok {
+	id := idpKeysID{url: url, client: cli}
+	if s, ok := r.idpKeys[id]; ok {
 		return s
 	}
-	s := jwtutil.NewJWKSKeySource(url)
-	r.idpKeys[url] = s
+	var opts []jwtutil.JWKSOption
+	if cli != nil {
+		bounded := *cli
+		bounded.Timeout = idpKeysTimeout
+		opts = append(opts, jwtutil.WithJWKSHTTPClient(&bounded))
+	}
+	s := jwtutil.NewJWKSKeySource(url, opts...)
+	r.idpKeys[id] = s
 	return s
 }
 

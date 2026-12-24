@@ -30,7 +30,7 @@ func List(rc *rest.Config, basicListed bool) routes.Route {
 	return &strategiesRoute{
 		rc:          rc,
 		basicListed: basicListed,
-		discovery:   resolvers.NewDiscoveryCache(),
+		discovery:   resolvers.NewDiscoveryCache(rc),
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"math/big"
@@ -49,15 +50,18 @@ type realm struct {
 	key    *rsa.PrivateKey
 	// keysDown makes its JWKS answer 500.
 	keysDown *atomic.Bool
+	srv      *httptest.Server
 }
 
-func newRealm(t *testing.T) realm {
+func newRealm(t *testing.T) realm { return newRealmOn(t, httptest.NewServer) }
+
+func newRealmOn(t *testing.T, serve func(http.Handler) *httptest.Server) realm {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	var issuer string
 	down := &atomic.Bool{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/realms/krateo/.well-known/openid-configuration":
@@ -81,7 +85,7 @@ func newRealm(t *testing.T) realm {
 	}))
 	t.Cleanup(srv.Close)
 	issuer = srv.URL + "/realms/krateo"
-	return realm{issuer: issuer, key: key, keysDown: down}
+	return realm{issuer: issuer, key: key, keysDown: down, srv: srv}
 }
 
 // accessToken is a Keycloak access token for alice, signed by key, with
@@ -141,6 +145,10 @@ func idpAPIServer(t *testing.T, k realm, delegation string, allowedGroups []stri
 		string(allowed) + `}`})
 }
 
+// caSecret is the key of specs holding the base64 of the Secret idp-ca's
+// ca.crt. No OIDCConfig can have this name.
+const caSecret = "Secret/idp-ca"
+
 // idpAPIServerWith is apiserver serving the OIDCConfigs specs, by name; any
 // other OIDCConfig is not found.
 func idpAPIServerWith(t *testing.T, delegation string, specs map[string]string) *rest.Config {
@@ -154,6 +162,9 @@ func idpAPIServerWith(t *testing.T, delegation string, specs map[string]string) 
 			_, _ = w.Write([]byte(reviewOK))
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/serviceaccount.authn.krateo.io/v1alpha1/namespaces/krateo-system/serviceaccounts":
 			_, _ = w.Write([]byte(mapping(delegation)))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/krateo-system/secrets/idp-ca":
+			_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"idp-ca","namespace":"krateo-system"},
+				"data":{"ca.crt":"` + specs[caSecret] + `"}}`))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, configs):
 			name := strings.TrimPrefix(r.URL.Path, configs)
 			spec, ok := specs[name]
@@ -640,4 +651,20 @@ func TestProvidersUnavailable(t *testing.T) {
 	at, ok := providersUnavailable([]error{outage(time.Time{})})
 	assert.True(t, ok)
 	assert.True(t, at.IsZero(), "no retry time known")
+}
+
+// A provider with a private CA (spec.tlsCA): its discovery document and its
+// signing keys are both read with that CA, and without it the exchange fails.
+func TestExchangeAtAProviderWithAPrivateCA(t *testing.T) {
+	k, kc := newKeys(t), newRealmOn(t, httptest.NewTLSServer)
+	ca := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kc.srv.Certificate().Raw}))
+	run := func(tlsCA string) *httptest.ResponseRecorder {
+		rc := idpAPIServerWith(t, idpDelegation, map[string]string{caSecret: ca, "keycloak": `{"discoveryURL":"` + kc.issuer +
+			`/.well-known/openid-configuration","clientID":"krateo-portal","redirectURI":"https://cmp.example/auth"` + tlsCA + `}`})
+		h, _ := k.idpRoute(t, rc, secrets{"alice": claimed(kc.claimOf("uid-alice"))})
+		return exchange(h, "sa", idpForm(kc.accessToken(t, kc.key, jwt.SigningMethodRS256, nil), "agentiko"))
+	}
+	_, nfo := issued(t, k, run(`,"tlsCA":{"name":"idp-ca","namespace":"krateo-system","key":"ca.crt"}`))
+	assert.Equal(t, "alice", nfo.Username)
+	assert.Equal(t, http.StatusServiceUnavailable, run("").Code)
 }

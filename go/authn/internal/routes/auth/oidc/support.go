@@ -46,6 +46,16 @@ type oidcConfig struct {
 	// factor (spec.secondFactor); nil when the OIDCConfig has none, and it
 	// proves nothing.
 	SecondFactor *kubeconfig.SecondFactorMapping
+	// client is what the provider is called with (spec.tlsCA), nil for the
+	// system roots.
+	client *http.Client
+}
+
+func (c *oidcConfig) httpClient() *http.Client {
+	if c.client == nil {
+		return outbound.Client()
+	}
+	return c.client
 }
 
 type TokenResponse struct {
@@ -88,7 +98,7 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 		return &oidcConfig{}, status.CauseError{Code: http.StatusNotFound, Cause: CauseOIDCConfigNotFound,
 			Err: fmt.Errorf("OIDCConfig %q not found", name)}
 	}
-	cfg, err := resolvers.OIDCConfigGet(ctx, rc, name)
+	cfg, client, err := resolvers.OIDCConfigGet(ctx, rc, name)
 	switch {
 	case apierrors.IsNotFound(err):
 		return &oidcConfig{}, status.CauseError{Code: http.StatusNotFound, Cause: CauseOIDCConfigNotFound,
@@ -97,7 +107,7 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 		return &oidcConfig{}, status.Failed(CauseIssuerConflict, err)
 	case errors.Is(err, resolvers.ErrDiscoveryFailed):
 		return &oidcConfig{}, status.Failed(CauseOIDCDiscoveryFailed, err)
-	case errors.Is(err, resolvers.ErrEndpointsMissing):
+	case errors.Is(err, resolvers.ErrEndpointsMissing), errors.Is(err, resolvers.ErrCAInvalid):
 		return &oidcConfig{}, status.Failed(CauseOIDCConfigInvalid, err)
 	case err != nil:
 		return &oidcConfig{}, status.Failed(CauseOIDCConfigLookupFailed, fmt.Errorf("unable to resolve OIDC configuration: %w", err))
@@ -117,6 +127,7 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 		AllowedGroups:    cfg.Spec.AllowedGroups,
 
 		OnlyAllowedGroups: cfg.Spec.OnlyAllowedGroups,
+		client:            client,
 	}
 
 	// spec.onlyAllowedGroups is checked again here: an object may bypass the
@@ -183,7 +194,7 @@ func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (i
 	tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	tokenReq.Header.Set("Accept", "application/json")
 
-	resp, err := outbound.Client().Do(tokenReq)
+	resp, err := cfg.httpClient().Do(tokenReq)
 	if err != nil {
 		return idToken{}, codeexchange.Failed(fmt.Errorf("failed to send request to token endpoint: %v", err))
 	}
@@ -286,7 +297,7 @@ func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (i
 	if token.AccessToken == "" {
 		return idToken{}, codeexchange.Failed(errors.New("the token response has no access_token, which the userinfo call needs"))
 	}
-	userInfo, err := fetchUserInfo(ctx, cfg.UserInfoURL, token.AccessToken)
+	userInfo, err := fetchUserInfo(ctx, cfg.httpClient(), cfg.UserInfoURL, token.AccessToken)
 	if err != nil {
 		return idToken{}, err
 	}
@@ -304,14 +315,14 @@ func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (i
 
 // fetchUserInfo asks the UserInfo endpoint for the claims of the user
 // accessToken belongs to.
-func fetchUserInfo(ctx context.Context, userInfoURL, accessToken string) (map[string]any, error) {
+func fetchUserInfo(ctx context.Context, cli *http.Client, userInfoURL, accessToken string) (map[string]any, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, userInfoURL, nil)
 	if err != nil {
 		return nil, status.Failed(CauseUserInfoFailed, fmt.Errorf("failed to create http request for userinfo endpoint: %v", err))
 	}
 	request.Header.Set("Authorization", "Bearer "+accessToken)
 	request.Header.Set("Accept", "application/json")
-	resp, err := outbound.Client().Do(request)
+	resp, err := cli.Do(request)
 	if err != nil {
 		return nil, status.Failed(CauseUserInfoFailed, fmt.Errorf("failed to send userinfo request: %v", err))
 	}

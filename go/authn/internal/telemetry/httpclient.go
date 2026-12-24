@@ -20,7 +20,13 @@ func HTTPClient() *http.Client {
 	if !TracingEnabled() {
 		return http.DefaultClient
 	}
-	return &http.Client{
-		Transport: otelhttp.NewTransport(http.DefaultTransport),
+	return &http.Client{Transport: Transport(http.DefaultTransport)}
+}
+
+// Transport is base, traced when tracing is on.
+func Transport(base http.RoundTripper) http.RoundTripper {
+	if !TracingEnabled() {
+		return base
 	}
+	return otelhttp.NewTransport(base)
 }

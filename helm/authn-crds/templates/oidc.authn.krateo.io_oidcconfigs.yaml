@@ -287,6 +287,28 @@ spec:
                 required:
                 - acrValues
                 type: object
+              tlsCA:
+                description: |-
+                  TLSCA names a Secret key holding the PEM certificate(s) of the CA that
+                  signs the provider's certificate, trusted instead of the system roots for
+                  every call authn makes to the provider: discovery, token, UserInfo and
+                  signing keys. Set it for a provider with a private CA; omitted, the
+                  system roots verify it.
+                properties:
+                  key:
+                    description: The key to select.
+                    type: string
+                  name:
+                    description: Name of the referenced object.
+                    type: string
+                  namespace:
+                    description: Namespace of the referenced object.
+                    type: string
+                required:
+                - key
+                - name
+                - namespace
+                type: object
               tokenURL:
                 type: string
               userInfoURL:
