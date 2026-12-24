@@ -62,7 +62,7 @@ func TestResolveOIDCConfigIssuer(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &oidcv1alpha1.OIDCConfig{Spec: tc.spec}
-			err := resolveOIDCConfig(context.Background(), cfg)
+			err := resolveOIDCConfig(context.Background(), nil, cfg)
 			if tc.conflict {
 				require.ErrorIs(t, err, ErrIssuerConflict)
 				return
@@ -136,20 +136,23 @@ func TestTokenKeys(t *testing.T) {
 		return c
 	}
 
-	got, err := tokenKeys(context.Background(), cfg(serve(t, full), ""), fetchDiscovery)
+	discover := func(ctx context.Context, url string) (DiscoveryEndpointResponse, error) {
+		return fetchDiscovery(ctx, nil, url)
+	}
+	got, err := tokenKeys(context.Background(), cfg(serve(t, full), ""), discover)
 	require.NoError(t, err)
 	assert.Equal(t, OIDCTokenKeys{Issuer: discoveredIssuer, JWKSURI: "https://idp.example/certs", AllowedGroups: []string{"tenants"}}, got)
 
-	got, err = tokenKeys(context.Background(), cfg(serve(t, full), discoveredIssuer), fetchDiscovery)
+	got, err = tokenKeys(context.Background(), cfg(serve(t, full), discoveredIssuer), discover)
 	require.NoError(t, err, "a matching spec.issuer")
 	assert.Equal(t, discoveredIssuer, got.Issuer)
 
-	_, err = tokenKeys(context.Background(), cfg(serve(t, full), "https://other.example"), fetchDiscovery)
+	_, err = tokenKeys(context.Background(), cfg(serve(t, full), "https://other.example"), discover)
 	assert.ErrorIs(t, err, ErrIssuerConflict)
 
-	_, err = tokenKeys(context.Background(), cfg("", discoveredIssuer), fetchDiscovery)
+	_, err = tokenKeys(context.Background(), cfg("", discoveredIssuer), discover)
 	assert.ErrorIs(t, err, ErrNoJWKS, "no discoveryURL")
 
-	_, err = tokenKeys(context.Background(), cfg(serve(t, map[string]string{"issuer": discoveredIssuer}), ""), fetchDiscovery)
+	_, err = tokenKeys(context.Background(), cfg(serve(t, map[string]string{"issuer": discoveredIssuer}), ""), discover)
 	assert.ErrorIs(t, err, ErrNoJWKS, "no jwks_uri")
 }

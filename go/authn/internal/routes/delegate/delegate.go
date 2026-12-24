@@ -163,7 +163,7 @@ func Route(rc *rest.Config, opts Options) routes.Route {
 		keys[k.KID] = k.Pub
 	}
 	return &route{rc: rc, opts: opts, keys: keys, tokenKeys: resolvers.NewTokenKeysResolver(rc),
-		idpKeys: map[string]*jwtutil.JWKSKeySource{}}
+		idpKeys: map[idpKeysID]*jwtutil.JWKSKeySource{}}
 }
 
 var _ routes.Route = (*route)(nil)
@@ -175,10 +175,10 @@ type route struct {
 
 	// tokenKeys resolves the actor's subject-token sources (authn#155).
 	tokenKeys *resolvers.TokenKeysResolver
-	// idpKeys caches an identity provider's key source by its JWKS URL, so
-	// its keys are fetched once and refreshed by the source (authn#155).
+	// idpKeys caches an identity provider's key source by its JWKS URL and CA,
+	// so its keys are fetched once and refreshed by the source (authn#155).
 	mu      sync.Mutex
-	idpKeys map[string]*jwtutil.JWKSKeySource
+	idpKeys map[idpKeysID]*jwtutil.JWKSKeySource
 
 	// rate is the per-caller rate limit of scoped issuance.
 	limitOnce sync.Once

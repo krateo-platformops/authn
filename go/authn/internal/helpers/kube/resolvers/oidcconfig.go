@@ -17,6 +17,7 @@ import (
 
 	oidcv1alpha1 "github.com/krateo-platformops/authn/apis/authn/oidc/v1alpha1"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/client"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/secrets"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/helpers/outbound"
 	"golang.org/x/sync/singleflight"
@@ -75,12 +76,45 @@ type DiscoveryEndpointResponse struct {
 	JWKSURI string `json:"jwks_uri"`
 }
 
-func OIDCConfigGet(ctx context.Context, rc *rest.Config, name string) (*oidcv1alpha1.OIDCConfig, error) {
+// OIDCConfigGet reads the OIDCConfig name, completed for a login, and the
+// client to call its provider with.
+func OIDCConfigGet(ctx context.Context, rc *rest.Config, name string) (*oidcv1alpha1.OIDCConfig, *http.Client, error) {
 	res, err := getOIDCConfig(ctx, rc, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return res, resolveOIDCConfig(ctx, res)
+	cli, err := providerClient(ctx, rc, res)
+	if err != nil {
+		return nil, nil, err
+	}
+	return res, cli, resolveOIDCConfig(ctx, cli, res)
+}
+
+// ErrCAInvalid reports an OIDCConfig whose spec.tlsCA holds no certificate.
+var ErrCAInvalid = errors.New("spec.tlsCA holds no PEM certificate")
+
+// ErrCAUnreadable reports an OIDCConfig whose spec.tlsCA Secret couldn't be
+// read. The apiserver's answer is only its text: a missing Secret must not read
+// as a missing OIDCConfig (apierrors.IsNotFound).
+var ErrCAUnreadable = errors.New("spec.tlsCA couldn't be read")
+
+// providerClient is the client to call cfg's provider with: one that trusts
+// spec.tlsCA, or nil, for the system roots, without it. A CA that can't be read
+// is an error, never a reason to use the system roots.
+func providerClient(ctx context.Context, rc *rest.Config, cfg *oidcv1alpha1.OIDCConfig) (*http.Client, error) {
+	ref := cfg.Spec.TLSCA
+	if ref == nil {
+		return nil, nil
+	}
+	sec, err := secrets.Get(ctx, rc, ref)
+	if err != nil {
+		return nil, fmt.Errorf("OIDCConfig %q: %w: %v", cfg.Name, ErrCAUnreadable, err)
+	}
+	cli, err := outbound.Trusting(sec.Data[ref.Key])
+	if err != nil {
+		return nil, fmt.Errorf("OIDCConfig %q: %w: key %q", cfg.Name, ErrCAInvalid, ref.Key)
+	}
+	return cli, nil
 }
 
 // getOIDCConfig reads the OIDCConfig name in the operator namespace, as
@@ -130,6 +164,9 @@ type OIDCTokenKeys struct {
 	// gets only the groups AllowedGroups names.
 	OnlyAllowedGroups     bool
 	MapsThroughRESTAction bool
+	// Client is what the provider's keys are read with, nil for the system roots
+	// (spec.tlsCA).
+	Client *http.Client
 	// SecondFactor is the config's spec.secondFactor, nil when unset: how to
 	// read from the access token whether the person gave a second factor
 	// (authn#255).
@@ -150,18 +187,26 @@ const (
 // provider's discovery document comes from its DiscoveryCache. It is safe for
 // concurrent use.
 type TokenKeysResolver struct {
-	rc *rest.Config
 	*DiscoveryCache
 }
 
 // DiscoveryCache keeps discovery documents, which only the provider changes,
-// by URL. Concurrent callers share one fetch. It is safe for concurrent use.
+// by URL and by the CA they were read with. Concurrent callers share one fetch.
+// It is safe for concurrent use.
 type DiscoveryCache struct {
+	rc  *rest.Config
 	now func() time.Time
 
 	mu     sync.Mutex
-	docs   map[string]cachedDiscovery
+	docs   map[documentKey]cachedDiscovery
 	flight singleflight.Group
+}
+
+// documentKey: outbound.Trusting gives one client per CA, nil is the system
+// roots.
+type documentKey struct {
+	client *http.Client
+	url    string
 }
 
 type cachedDiscovery struct {
@@ -171,11 +216,11 @@ type cachedDiscovery struct {
 }
 
 func NewTokenKeysResolver(rc *rest.Config) *TokenKeysResolver {
-	return &TokenKeysResolver{rc: rc, DiscoveryCache: NewDiscoveryCache()}
+	return &TokenKeysResolver{NewDiscoveryCache(rc)}
 }
 
-func NewDiscoveryCache() *DiscoveryCache {
-	return &DiscoveryCache{now: time.Now, docs: map[string]cachedDiscovery{}}
+func NewDiscoveryCache(rc *rest.Config) *DiscoveryCache {
+	return &DiscoveryCache{rc: rc, now: time.Now, docs: map[documentKey]cachedDiscovery{}}
 }
 
 // TokenKeys reads the OIDCConfig name and its provider's discovery document
@@ -185,30 +230,39 @@ func (r *TokenKeysResolver) TokenKeys(ctx context.Context, name string) (OIDCTok
 	if err != nil {
 		return OIDCTokenKeys{}, err
 	}
-	return tokenKeys(ctx, cfg, r.discovery)
+	cli, err := providerClient(ctx, r.rc, cfg)
+	if err != nil {
+		return OIDCTokenKeys{}, err
+	}
+	keys, err := tokenKeys(ctx, cfg, func(ctx context.Context, url string) (DiscoveryEndpointResponse, error) {
+		return r.discovery(ctx, cli, url)
+	})
+	keys.Client = cli
+	return keys, err
 }
 
-// discovery is the discovery document at url, from the cache while it is
-// fresh. Otherwise one fetch serves every caller waiting on url. The fetch is
-// bounded by discoveryTimeout, not by a caller's context, so its outcome,
-// a timeout included, is always the provider's and is cached. A caller that
-// gives up stops waiting without abandoning the fetch for the others.
-func (r *DiscoveryCache) discovery(ctx context.Context, url string) (DiscoveryEndpointResponse, error) {
+// discovery is the discovery document at url, read with cli, from the cache
+// while it is fresh. Otherwise one fetch serves every caller waiting on it. The
+// fetch is bounded by discoveryTimeout, not by a caller's context, so its
+// outcome, a timeout included, is always the provider's and is cached. A caller
+// that gives up stops waiting without abandoning the fetch for the others.
+func (r *DiscoveryCache) discovery(ctx context.Context, cli *http.Client, url string) (DiscoveryEndpointResponse, error) {
+	key := documentKey{client: cli, url: url}
 	r.mu.Lock()
-	c, ok := r.docs[url]
+	c, ok := r.docs[key]
 	r.mu.Unlock()
 	if ok && r.now().Before(c.until) {
 		return c.doc, c.err
 	}
-	fetched := r.flight.DoChan(url, func() (any, error) {
-		doc, err := fetchDiscovery(context.WithoutCancel(ctx), url)
+	fetched := r.flight.DoChan(fmt.Sprintf("%p %s", cli, url), func() (any, error) {
+		doc, err := fetchDiscovery(context.WithoutCancel(ctx), cli, url)
 		until := r.now().Add(DiscoveryTTL)
 		if err != nil {
 			until = r.now().Add(DiscoveryFailureTTL)
 			err = retryAtError{err: err, at: until}
 		}
 		r.mu.Lock()
-		r.docs[url] = cachedDiscovery{doc: doc, err: err, until: until}
+		r.docs[key] = cachedDiscovery{doc: doc, err: err, until: until}
 		r.mu.Unlock()
 		return doc, err
 	})
@@ -258,7 +312,7 @@ func tokenKeys(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig,
 // endpoints are applied only when some endpoint is not set, as before.
 // cfg.Spec.Issuer stays empty when neither spec.issuer nor discovery provides
 // one; the login refuses such a config.
-func resolveOIDCConfig(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig) error {
+func resolveOIDCConfig(ctx context.Context, cli *http.Client, cfg *oidcv1alpha1.OIDCConfig) error {
 	if cfg.Spec.DiscoveryURL == "" {
 		if cfg.Spec.AuthorizationURL != "" && !strings.Contains(cfg.Spec.AuthorizationURL, "?") {
 			cfg.Spec.AuthorizationURL = authCodeURL(cfg)
@@ -266,7 +320,7 @@ func resolveOIDCConfig(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig) error 
 		return nil
 	}
 
-	doc, err := fetchDiscovery(ctx, cfg.Spec.DiscoveryURL)
+	doc, err := fetchDiscovery(ctx, cli, cfg.Spec.DiscoveryURL)
 	if err != nil {
 		return err
 	}
@@ -301,7 +355,7 @@ func OIDCConfigListRaw(ctx context.Context, rc *rest.Config) (*oidcv1alpha1.OIDC
 func (r *DiscoveryCache) Endpoints(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig) error {
 	s := &cfg.Spec
 	if s.DiscoveryURL != "" && (s.AuthorizationURL == "" || s.TokenURL == "" || s.UserInfoURL == "") {
-		doc, err := r.discovery(ctx, s.DiscoveryURL)
+		doc, err := r.document(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -311,11 +365,20 @@ func (r *DiscoveryCache) Endpoints(ctx context.Context, cfg *oidcv1alpha1.OIDCCo
 		s.AuthorizationURL = authCodeURL(cfg)
 	}
 	if s.EndSessionURL == "" && s.DiscoveryURL != "" {
-		if doc, err := r.discovery(ctx, s.DiscoveryURL); err == nil {
+		if doc, err := r.document(ctx, cfg); err == nil {
 			s.EndSessionURL = doc.End_session_endpoint
 		}
 	}
 	return nil
+}
+
+// document is cfg's discovery document.
+func (r *DiscoveryCache) document(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig) (DiscoveryEndpointResponse, error) {
+	cli, err := providerClient(ctx, r.rc, cfg)
+	if err != nil {
+		return DiscoveryEndpointResponse{}, err
+	}
+	return r.discovery(ctx, cli, cfg.Spec.DiscoveryURL)
 }
 
 // OIDCConfigsWithoutIssuer names the OIDCConfigs in the operator namespace
@@ -370,7 +433,8 @@ const maxDiscoveryBody = 1 << 20
 // no timeout of its own.
 var discoveryTimeout = 10 * time.Second
 
-func fetchDiscovery(ctx context.Context, discoveryURL string) (DiscoveryEndpointResponse, error) {
+// fetchDiscovery reads the document with cli, nil for the system roots.
+func fetchDiscovery(ctx context.Context, cli *http.Client, discoveryURL string) (DiscoveryEndpointResponse, error) {
 	var doc DiscoveryEndpointResponse
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
@@ -378,7 +442,10 @@ func fetchDiscovery(ctx context.Context, discoveryURL string) (DiscoveryEndpoint
 	if err != nil {
 		return doc, fmt.Errorf("%w: creating the request: %v", ErrDiscoveryFailed, err)
 	}
-	resp, err := outbound.Client().Do(request)
+	if cli == nil {
+		cli = outbound.Client()
+	}
+	resp, err := cli.Do(request)
 	if err != nil {
 		if errors.Is(err, outbound.ErrRedirectRefused) {
 			return doc, fmt.Errorf("%w: %v", ErrDiscoveryFailed, err)

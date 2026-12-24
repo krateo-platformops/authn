@@ -473,7 +473,7 @@ branches they drive, not every line authn can log.
   (`codeexchange.Refusal` on its JSON `error`), and `getConfig` (`oidc/support.go`)
   gives every config failure its cause: `404` `OIDCConfigNotFound`, `500`
   `OIDCConfigLookupFailed`, `OIDCDiscoveryFailed` (`resolvers.ErrDiscoveryFailed`),
-  `OIDCConfigInvalid` (`resolvers.ErrEndpointsMissing`), `ClientSecretLookupFailed`.
+  `OIDCConfigInvalid` (`resolvers.ErrEndpointsMissing`, `resolvers.ErrCAInvalid`), `ClientSecretLookupFailed`.
 
 ## CRDs it reads
 
@@ -645,6 +645,15 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
 - `spec.discoveryURL`, `spec.authorizationURL`, `spec.tokenURL`, `spec.userInfoURL`,
   `spec.additionalScopes`. With `discoveryURL` the document is read on every login
   (it supplies the issuer); its endpoints are applied only when some endpoint is unset.
+- `spec.tlsCA` (optional Secret key selector, #296): PEM certificate(s) of the CA that signs the
+  provider's certificate, trusted **instead of** the system roots for every call authn makes to it:
+  discovery (sign-in, `/strategies`, `/delegate`), token, UserInfo and signing keys. Omitted, the system
+  roots verify it. The certificate is always verified; there is no switch to turn that off. The Secret is
+  read on every sign-in, so a new CA counts from the next one. A Secret that can't be read fails with
+  `500 OIDCConfigLookupFailed`, a key without a certificate with `500 OIDCConfigInvalid`, never with a
+  fall-back to the system roots. With `tlsCA` set, link-local and cloud-metadata addresses are refused as
+  the provider's address (plumbing `dialguard`). `OAuthConfig` has no such field. An `authn-crds` older
+  than the field drops it, and the sign-in then fails with `500 OIDCDiscoveryFailed`.
 - `spec.allowedGroups` (optional) — when non-empty, a user is admitted only if their
   final groups (ID token or RESTAction, reserved `krateo:loa:` groups already stripped)
   include at least one entry. Anyone else gets `403 GroupNotAllowed` at `/oidc/login` and

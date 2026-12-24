@@ -10,6 +10,14 @@ type OIDCConfigSpec struct {
 	//+optional
 	DiscoveryURL string `json:"discoveryURL"`
 
+	// TLSCA names a Secret key holding the PEM certificate(s) of the CA that
+	// signs the provider's certificate, trusted instead of the system roots for
+	// every call authn makes to the provider: discovery, token, UserInfo and
+	// signing keys. Set it for a provider with a private CA; omitted, the
+	// system roots verify it.
+	//+optional
+	TLSCA *core.SecretKeySelector `json:"tlsCA,omitempty"`
+
 	// Issuer is the expected `iss` of the ID token. Required when
 	// discoveryURL is not set; otherwise it is read from the discovery
 	// document, and if set here it must equal the discovered one.

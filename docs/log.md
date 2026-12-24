@@ -14,6 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-24 (unreleased) — an identity provider with a private CA
+- **Added:** `OIDCConfig.spec.tlsCA`, a Secret key with the CA that signs the provider's certificate, as `LDAPConfig` has it. It is trusted instead of
+  the system roots for every call to that provider: discovery, token, UserInfo and signing keys. Omitted, nothing changes. Verification can't be
+  turned off (authn#296). Needs the `authn-crds` of the same release.
+
 ## 2026-12-24 (unreleased) — the list of sign-in methods asks a provider once
 - **Fixed:** `GET /strategies`, which needs no sign-in, fetched every OIDCConfig's discovery document on every call, unlisted ones included. The document
   is now kept for 5 minutes and a failed fetch for 30 seconds, and an unlisted OIDCConfig's isn't fetched (authn#194).

@@ -2,7 +2,9 @@ package resolvers
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +18,7 @@ import (
 	"github.com/krateo-platformops/authn/apis/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
 )
 
 // An OIDCConfig that maps identities through a RESTAction is flagged, so an
@@ -29,12 +32,15 @@ func TestTokenKeysFlagARESTActionMapping(t *testing.T) {
 	cfg := &oidcv1alpha1.OIDCConfig{}
 	cfg.Spec.DiscoveryURL = srv.URL
 
-	got, err := tokenKeys(context.Background(), cfg, fetchDiscovery)
+	discover := func(ctx context.Context, url string) (DiscoveryEndpointResponse, error) {
+		return fetchDiscovery(ctx, nil, url)
+	}
+	got, err := tokenKeys(context.Background(), cfg, discover)
 	require.NoError(t, err)
 	assert.False(t, got.MapsThroughRESTAction)
 
 	cfg.Spec.RESTActionRef = &core.ObjectRef{Name: "userinfo", Namespace: "krateo-system"}
-	got, err = tokenKeys(context.Background(), cfg, fetchDiscovery)
+	got, err = tokenKeys(context.Background(), cfg, discover)
 	require.NoError(t, err)
 	assert.True(t, got.MapsThroughRESTAction)
 	assert.Equal(t, discoveredIssuer, got.Issuer)
@@ -61,7 +67,7 @@ func TestTokenKeysResolverCachesDiscovery(t *testing.T) {
 	ctx := context.Background()
 
 	for range 3 {
-		doc, err := r.discovery(ctx, srv.URL)
+		doc, err := r.discovery(ctx, nil, srv.URL)
 		require.NoError(t, err)
 		assert.Equal(t, "https://idp.example/certs", doc.JWKSURI)
 	}
@@ -69,20 +75,20 @@ func TestTokenKeysResolverCachesDiscovery(t *testing.T) {
 
 	down.Store(true)
 	clock = clock.Add(DiscoveryTTL - time.Second)
-	_, err := r.discovery(ctx, srv.URL)
+	_, err := r.discovery(ctx, nil, srv.URL)
 	require.NoError(t, err, "still fresh")
 	assert.EqualValues(t, 1, fetches.Load())
 
 	clock = clock.Add(2 * time.Second)
 	for range 3 {
-		_, err = r.discovery(ctx, srv.URL)
+		_, err = r.discovery(ctx, nil, srv.URL)
 		assert.ErrorIs(t, err, ErrDiscoveryFailed)
 	}
 	assert.EqualValues(t, 2, fetches.Load(), "a failure is remembered too")
 
 	down.Store(false)
 	clock = clock.Add(DiscoveryFailureTTL + time.Second)
-	_, err = r.discovery(ctx, srv.URL)
+	_, err = r.discovery(ctx, nil, srv.URL)
 	require.NoError(t, err, "the provider is back once the failure lapses")
 	assert.EqualValues(t, 3, fetches.Load())
 }
@@ -103,7 +109,7 @@ func TestTokenKeysResolverSharesOneFetch(t *testing.T) {
 	gaveUp, cancel := context.WithCancel(context.Background())
 	early := make(chan error, 1)
 	go func() {
-		_, err := r.discovery(gaveUp, srv.URL)
+		_, err := r.discovery(gaveUp, nil, srv.URL)
 		early <- err
 	}()
 	require.Eventually(t, func() bool { return fetches.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
@@ -114,7 +120,7 @@ func TestTokenKeysResolverSharesOneFetch(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := r.discovery(context.Background(), srv.URL)
+			_, err := r.discovery(context.Background(), nil, srv.URL)
 			errs <- err
 		}()
 	}
@@ -126,7 +132,7 @@ func TestTokenKeysResolverSharesOneFetch(t *testing.T) {
 	for err := range errs {
 		assert.NoError(t, err)
 	}
-	_, err := r.discovery(context.Background(), srv.URL)
+	_, err := r.discovery(context.Background(), nil, srv.URL)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, fetches.Load(), "one fetch served every caller, and is cached")
 }
@@ -151,10 +157,10 @@ func TestDiscoveryTimesOut(t *testing.T) {
 
 	r := NewTokenKeysResolver(nil)
 	start := time.Now()
-	_, err := r.discovery(context.Background(), srv.URL)
+	_, err := r.discovery(context.Background(), nil, srv.URL)
 	assert.ErrorIs(t, err, ErrDiscoveryFailed)
 	assert.Less(t, time.Since(start), 5*time.Second)
-	_, err = r.discovery(context.Background(), srv.URL)
+	_, err = r.discovery(context.Background(), nil, srv.URL)
 	assert.ErrorIs(t, err, ErrDiscoveryFailed)
 	assert.EqualValues(t, 1, fetches.Load(), "the timeout is cached as the provider's failure")
 }
@@ -193,7 +199,7 @@ func TestDiscoveryFailuresAreClassified(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := fetchDiscovery(context.Background(), tc.url)
+			_, err := fetchDiscovery(context.Background(), nil, tc.url)
 			require.ErrorIs(t, err, ErrDiscoveryFailed)
 			assert.Equal(t, tc.outage, errors.Is(err, ErrProviderUnavailable))
 		})
@@ -202,13 +208,13 @@ func TestDiscoveryFailuresAreClassified(t *testing.T) {
 	clock := time.Now()
 	r := NewTokenKeysResolver(nil)
 	r.now = func() time.Time { return clock }
-	_, err := r.discovery(context.Background(), gone.URL)
+	_, err := r.discovery(context.Background(), nil, gone.URL)
 	at, ok := RetryAt(err)
 	require.True(t, ok)
 	assert.Equal(t, clock.Add(DiscoveryFailureTTL), at)
 	assert.ErrorIs(t, err, ErrProviderUnavailable)
 	clock = clock.Add(10 * time.Second)
-	_, err = r.discovery(context.Background(), gone.URL)
+	_, err = r.discovery(context.Background(), nil, gone.URL)
 	at, _ = RetryAt(err)
 	assert.Equal(t, clock.Add(DiscoveryFailureTTL-10*time.Second), at, "the cached failure keeps its time")
 	_, ok = RetryAt(errors.New("plain"))
@@ -221,7 +227,7 @@ func TestDiscoveryBodyIsCapped(t *testing.T) {
 		_, _ = w.Write([]byte(`{"issuer":"` + discoveredIssuer + `","pad":"` + strings.Repeat("x", maxDiscoveryBody) + `"}`))
 	}))
 	t.Cleanup(srv.Close)
-	_, err := fetchDiscovery(context.Background(), srv.URL)
+	_, err := fetchDiscovery(context.Background(), nil, srv.URL)
 	assert.ErrorIs(t, err, ErrDiscoveryFailed)
 	assert.Contains(t, err.Error(), "more than")
 
@@ -230,7 +236,49 @@ func TestDiscoveryBodyIsCapped(t *testing.T) {
 		_, _ = w.Write([]byte(body + strings.Repeat("x", maxDiscoveryBody-len(body)-2) + `"}`))
 	}))
 	t.Cleanup(exact.Close)
-	doc, err := fetchDiscovery(context.Background(), exact.URL)
+	doc, err := fetchDiscovery(context.Background(), nil, exact.URL)
 	require.NoError(t, err, "a document of exactly the cap is read")
 	assert.Equal(t, discoveredIssuer, doc.Issuer)
+}
+
+// A document is kept by the client it was read with as well as by its URL: one
+// OIDCConfig's CA says nothing about another's.
+func TestDiscoveryIsCachedByClient(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": discoveredIssuer})
+	}))
+	t.Cleanup(srv.Close)
+	r := NewDiscoveryCache(nil)
+
+	_, err := r.discovery(context.Background(), srv.Client(), srv.URL)
+	require.NoError(t, err)
+	_, err = r.discovery(context.Background(), nil, srv.URL)
+	require.ErrorIs(t, err, ErrProviderUnavailable, "the system roots don't verify it, whatever another client read")
+	_, err = r.discovery(context.Background(), srv.Client(), srv.URL)
+	require.NoError(t, err, "nor does that failure count for the one that trusts it")
+}
+
+// GET /strategies reads a provider's document with its spec.tlsCA too.
+func TestEndpointsOfAProviderWithAPrivateCA(t *testing.T) {
+	idp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": discoveredIssuer,
+			"authorization_endpoint": "https://idp.example/auth", "token_endpoint": "https://idp.example/token"})
+	}))
+	t.Cleanup(idp.Close)
+	ca := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw}))
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/namespaces/krateo-system/secrets/idp-ca", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Secret","metadata":{"name":"idp-ca","namespace":"krateo-system"},"data":{"ca.crt":"` + ca + `"}}`))
+	}))
+	t.Cleanup(api.Close)
+	cfg := &oidcv1alpha1.OIDCConfig{}
+	cfg.Spec.DiscoveryURL = idp.URL
+	r := NewDiscoveryCache(&rest.Config{Host: api.URL})
+
+	require.Error(t, r.Endpoints(context.Background(), cfg.DeepCopy()), "without tlsCA")
+
+	cfg.Spec.TLSCA = &core.SecretKeySelector{Name: "idp-ca", Namespace: "krateo-system", Key: "ca.crt"}
+	require.NoError(t, r.Endpoints(context.Background(), cfg))
+	assert.Equal(t, "https://idp.example/token", cfg.Spec.TokenURL)
 }
