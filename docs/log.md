@@ -14,7 +14,9 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 2026-12-24 — 0.98.0: a record says what was shortened
+## 2026-12-24 — 0.98.0: signing in on a full node, and a record says what was shortened
+- **Changed:** the chart's default CPU request is `100m`, not `50m`: on a node whose CPUs are all in use, sign-ins take half as long
+  ([numbers](./configuration.md#memory-and-cpu)). Your own `resources` win.
 - **Audit** (v0.33.0): the limits for the length of logged request fields now come from the audit library, and a record says when a value was
   shortened ([which marks are gaps](./behavior.md#audit-records)).
 
