@@ -99,21 +99,21 @@ round is 1,000 sign-ins; none was refused.
 | 50 at once | 48 MiB | 51 MiB |
 | 100 at once | 69 MiB | 75 MiB |
 
-- **CPU:** next to nothing at rest, about 70 ms for a sign-in (a new key and certificate each time).
-- **Speed:** about 20 sign-ins a second in every round, whatever the number at once: half of them took 1.0, 2.5 and 5.0 seconds.
-  authn used 1.5 cores meanwhile, so the wait is most likely for the cluster to sign the certificates.
-- **A full node:** the CPU request is authn's share when another pod uses every CPU. Measured with 0.97.0 on such a node (8 CPUs),
+- **CPU:** next to nothing at rest, about 10 ms for a sign-in.
+- **Speed:** about 20 sign-ins a second, most likely limited by how fast the cluster signs the certificates.
+- **A full node:** the CPU request is authn's share when another pod uses every CPU. Measured with 0.100.0 on such a node (8 CPUs),
   60 sign-ins in each round, as half of them / 95% of them / the slowest, in seconds:
 
   | CPU request | 1 at a time | 5 at once | 20 at once |
   |---|---|---|---|
-  | none | 1.9 / 4.2 / 5.7 | 9.4 / 26 / 33 | 17 of 60 failed |
-  | `50m` | 1.0 / 1.8 / 2.6 | 4.7 / 10 / 13 | 13 / 25 / 29 |
-  | `100m` (default) | 0.5 / 1.4 / 1.7 | 2.2 / 4.2 / 6.2 | 8.2 / 17 / 21 |
-  | `250m` | 0.2 / 0.6 / 0.7 | 0.9 / 1.8 / 3.3 | 3.2 / 5.1 / 5.9 |
-  | `2000m` | 0.2 / 0.3 / 0.3 | 0.4 / 0.6 / 0.6 | 1.1 / 1.6 / 1.7 |
+  | none | 0.2 / 0.5 / 0.7 | 1.1 / 1.6 / 1.7 | 3.1 / 5.3 / 5.9 |
+  | `50m` | 0.1 / 0.3 / 0.4 | 0.6 / 0.9 / 0.9 | 2.1 / 2.9 / 3.1 |
+  | `100m` (default) | 0.1 / 0.2 / 0.3 | 0.3 / 0.4 / 0.4 | 1.0 / 1.3 / 1.5 |
+  | `250m` | 0.1 / 0.2 / 0.2 | 0.3 / 0.5 / 0.5 | 0.8 / 1.3 / 1.3 |
+  | `2000m` | 0.1 / 0.2 / 0.3 | 0.3 / 0.6 / 0.7 | 0.8 / 1.0 / 1.1 |
 
-  Set `250m` where many people sign in. Don't set a CPU limit: it slows sign-ins down on a node with free CPUs too.
+  More than the default brings next to nothing. Don't set a CPU limit: it slows sign-ins down on a node with free CPUs too.
+  Up to 0.99.0, with an RSA key for each sign-in, `100m` took 0.6 / 1.4 / 1.8, 2.7 / 5.1 / 6.0 and 9.1 / 18 / 28.
 - **A limit:** the memory grows with the local users (about 10 MiB for each 1,000) and with the sign-ins at once. If you set a memory
   limit, leave room: twice the highest value for your numbers.
 
