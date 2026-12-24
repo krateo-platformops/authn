@@ -38,7 +38,7 @@ var ErrDiscoveryFailed = errors.New("OIDC discovery failed")
 // with ErrDiscoveryFailed.
 var ErrProviderUnavailable = errors.New("the identity provider is unavailable")
 
-// retryAtError is a cached discovery failure with when TokenKeysResolver will
+// retryAtError is a cached discovery failure with when DiscoveryCache will
 // fetch the document again.
 type retryAtError struct {
 	err error
@@ -147,11 +147,16 @@ const (
 // TokenKeysResolver resolves OIDCConfigs' OIDCTokenKeys for token exchanges
 // (authn#155). It reads the OIDCConfig on every call, as a sign-in does, so a
 // change to its allowedGroups, issuer or restActionRef applies at once. The
-// provider's discovery document, which only the provider changes, is cached
-// by URL, and concurrent exchanges share one fetch of it. It is safe for
+// provider's discovery document comes from its DiscoveryCache. It is safe for
 // concurrent use.
 type TokenKeysResolver struct {
-	rc  *rest.Config
+	rc *rest.Config
+	*DiscoveryCache
+}
+
+// DiscoveryCache keeps discovery documents, which only the provider changes,
+// by URL. Concurrent callers share one fetch. It is safe for concurrent use.
+type DiscoveryCache struct {
 	now func() time.Time
 
 	mu     sync.Mutex
@@ -166,7 +171,11 @@ type cachedDiscovery struct {
 }
 
 func NewTokenKeysResolver(rc *rest.Config) *TokenKeysResolver {
-	return &TokenKeysResolver{rc: rc, now: time.Now, docs: map[string]cachedDiscovery{}}
+	return &TokenKeysResolver{rc: rc, DiscoveryCache: NewDiscoveryCache()}
+}
+
+func NewDiscoveryCache() *DiscoveryCache {
+	return &DiscoveryCache{now: time.Now, docs: map[string]cachedDiscovery{}}
 }
 
 // TokenKeys reads the OIDCConfig name and its provider's discovery document
@@ -184,7 +193,7 @@ func (r *TokenKeysResolver) TokenKeys(ctx context.Context, name string) (OIDCTok
 // bounded by discoveryTimeout, not by a caller's context, so its outcome,
 // a timeout included, is always the provider's and is cached. A caller that
 // gives up stops waiting without abandoning the fetch for the others.
-func (r *TokenKeysResolver) discovery(ctx context.Context, url string) (DiscoveryEndpointResponse, error) {
+func (r *DiscoveryCache) discovery(ctx context.Context, url string) (DiscoveryEndpointResponse, error) {
 	r.mu.Lock()
 	c, ok := r.docs[url]
 	r.mu.Unlock()
@@ -279,42 +288,34 @@ func resolveOIDCConfig(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig) error 
 }
 
 // OIDCConfigListRaw lists the OIDCConfigs as they are stored, with no
-// discovery: what a start-up check of their spec needs (authn#255).
+// discovery.
 func OIDCConfigListRaw(ctx context.Context, rc *rest.Config) (*oidcv1alpha1.OIDCConfigList, error) {
 	return listOIDCConfigs(ctx, rc)
 }
 
-func OIDCConfigList(rc *rest.Config) (*oidcv1alpha1.OIDCConfigList, error) {
-	res, err := listOIDCConfigs(context.Background(), rc)
-	if err != nil {
-		return res, err
-	}
-
-	for i, item := range res.Items {
-		// Whether the CR itself set every login endpoint, before discovery
-		// fills any of them.
-		explicit := item.Spec.AuthorizationURL != "" && item.Spec.TokenURL != "" && item.Spec.UserInfoURL != ""
-		if (item.Spec.AuthorizationURL == "" || item.Spec.TokenURL == "" || item.Spec.UserInfoURL == "") && item.Spec.DiscoveryURL != "" {
-			err = doDiscovery(context.Background(), &item)
-			res.Items[i].Spec.AuthorizationURL = item.Spec.AuthorizationURL
-			res.Items[i].Spec.TokenURL = item.Spec.TokenURL
-			res.Items[i].Spec.UserInfoURL = item.Spec.UserInfoURL
-			res.Items[i].Spec.EndSessionURL = item.Spec.EndSessionURL
-		} else if item.Spec.AuthorizationURL != "" && !strings.Contains(item.Spec.AuthorizationURL, "?") {
-			res.Items[i].Spec.AuthorizationURL = authCodeURL(&item)
+// Endpoints completes cfg for the list of sign-in methods: the endpoints that
+// its spec leaves to discovery, and the complete authorization request.
+// It fails when a login endpoint can't be found. When the spec sets them all,
+// only endSessionURL can still come from the document, and a failed fetch
+// leaves it unset: it must not cost the sign-in.
+func (r *DiscoveryCache) Endpoints(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig) error {
+	s := &cfg.Spec
+	if s.DiscoveryURL != "" && (s.AuthorizationURL == "" || s.TokenURL == "" || s.UserInfoURL == "") {
+		doc, err := r.discovery(ctx, s.DiscoveryURL)
+		if err != nil {
+			return err
 		}
-		// Every endpoint is set, so nothing above read the discovery
-		// document, but endSessionURL may still come from it. Only that is
-		// taken from it, and a failure only leaves it unset: it must not
-		// drop a config whose login endpoints are all explicit.
-		if res.Items[i].Spec.EndSessionURL == "" && item.Spec.DiscoveryURL != "" && explicit {
-			if doc, derr := fetchDiscovery(context.Background(), item.Spec.DiscoveryURL); derr == nil {
-				res.Items[i].Spec.EndSessionURL = doc.End_session_endpoint
-			}
+		return applyDiscovery(cfg, doc)
+	}
+	if s.AuthorizationURL != "" && !strings.Contains(s.AuthorizationURL, "?") {
+		s.AuthorizationURL = authCodeURL(cfg)
+	}
+	if s.EndSessionURL == "" && s.DiscoveryURL != "" {
+		if doc, err := r.discovery(ctx, s.DiscoveryURL); err == nil {
+			s.EndSessionURL = doc.End_session_endpoint
 		}
 	}
-
-	return res, err
+	return nil
 }
 
 // OIDCConfigsWithoutIssuer names the OIDCConfigs in the operator namespace
@@ -356,18 +357,6 @@ func listOIDCConfigs(ctx context.Context, rc *rest.Config) (*oidcv1alpha1.OIDCCo
 		Do(ctx).
 		Into(res)
 	return res, err
-}
-
-func doDiscovery(ctx context.Context, cfg *oidcv1alpha1.OIDCConfig) error {
-	// Use the discovery API to find the TokenURL and UserInfoURL, if present
-	if cfg.Spec.DiscoveryURL != "" {
-		doc, err := fetchDiscovery(ctx, cfg.Spec.DiscoveryURL)
-		if err != nil {
-			return err
-		}
-		return applyDiscovery(cfg, doc)
-	}
-	return applyDiscovery(cfg, DiscoveryEndpointResponse{})
 }
 
 // maxDiscoveryBody caps how much of a discovery document authn reads. A real
