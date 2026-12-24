@@ -1,6 +1,7 @@
 package strategies
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -29,6 +30,7 @@ func List(rc *rest.Config, basicListed bool) routes.Route {
 	return &strategiesRoute{
 		rc:          rc,
 		basicListed: basicListed,
+		discovery:   resolvers.NewDiscoveryCache(),
 	}
 }
 
@@ -41,6 +43,9 @@ var _ routes.Route = (*strategiesRoute)(nil)
 type strategiesRoute struct {
 	rc          *rest.Config
 	basicListed bool
+	// discovery keeps the providers' documents between calls: nobody has to
+	// sign in to call this route, and it must not reach a provider every time.
+	discovery *resolvers.DiscoveryCache
 }
 
 func (r *strategiesRoute) Name() string {
@@ -74,7 +79,7 @@ func (r *strategiesRoute) Handler() http.HandlerFunc {
 			}
 		}
 
-		all, err := r.forOIDC(log)
+		all, err := r.forOIDC(req.Context(), log)
 		if err == nil {
 			list = append(list, all...)
 		} else {
@@ -117,8 +122,8 @@ func (r *strategiesRoute) countBasicAuthUsers() (int, error) {
 	return len(all), nil
 }
 
-func (r *strategiesRoute) forOIDC(log zerolog.Logger) ([]strategy, error) {
-	all, err := resolvers.OIDCConfigList(r.rc)
+func (r *strategiesRoute) forOIDC(ctx context.Context, log zerolog.Logger) ([]strategy, error) {
+	all, err := resolvers.OIDCConfigListRaw(ctx, r.rc)
 	if err != nil {
 		return []strategy{}, err
 	}
@@ -131,6 +136,11 @@ func (r *strategiesRoute) forOIDC(log zerolog.Logger) ([]strategy, error) {
 	for _, x := range all.Items {
 		// Unlisted: served by name, not advertised (not a security control).
 		if !x.Spec.IsListed() {
+			continue
+		}
+		// A provider that can't be reached costs its own entry, never another's.
+		if err := r.discovery.Endpoints(ctx, &x); err != nil {
+			log.Err(err).Str("name", x.Name).Msg("oidc auth strategy left out")
 			continue
 		}
 		if x.Spec.Graphics == nil {

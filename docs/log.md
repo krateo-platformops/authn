@@ -14,6 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-24 (unreleased) — the list of sign-in methods asks a provider once
+- **Fixed:** `GET /strategies`, which needs no sign-in, fetched every OIDCConfig's discovery document on every call, unlisted ones included. The document
+  is now kept for 5 minutes and a failed fetch for 30 seconds, and an unlisted OIDCConfig's isn't fetched (authn#194).
+- **Fixed:** one identity provider that couldn't be reached could take every OIDC entry off the list, depending on the order. Only its own is left out now.
+
 ## 2026-12-23 (unreleased) — the token states how and when the person signed in
 - **Added:** the token of an OIDC sign-in and of a step-up carries `authentication_methods`, the methods the ID token proved (`spec.secondFactor`),
   and an ordinary OIDC sign-in now carries the provider's `auth_time` too. No claim means the token doesn't say. A provider's clock more than 5

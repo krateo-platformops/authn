@@ -5,9 +5,11 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -228,10 +230,10 @@ func TestOIDCStrategiesDiscoveryFailureOnlyOmitsEndSessionURL(t *testing.T) {
 	assert.NotContains(t, got[0].Extensions, "endSessionURL")
 }
 
-// Each /strategies call fetches a discovery document once per config: a
-// config with an unset endpoint (no end_session_endpoint in the document) and
-// one with every endpoint explicit.
-func TestOIDCStrategiesFetchDiscoveryOncePerConfig(t *testing.T) {
+// Repeated /strategies calls fetch a discovery document once, and every answer
+// has its own state: a config with an unset endpoint (no end_session_endpoint
+// in the document) and one with every endpoint explicit.
+func TestOIDCStrategiesFetchDiscoveryOnce(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	for name, spec := range map[string]string{
 		"unset-endpoint": `"authorizationURL":"https://idp.example/auth","tokenURL":"https://idp.example/token"`,
@@ -262,11 +264,77 @@ func TestOIDCStrategiesFetchDiscoveryOncePerConfig(t *testing.T) {
 			}))
 			t.Cleanup(api.Close)
 
-			rec := httptest.NewRecorder()
-			List(&rest.Config{Host: api.URL}, true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
-			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-			assert.Contains(t, rec.Body.String(), `"clientID": "portal"`)
+			route := List(&rest.Config{Host: api.URL}, true).Handler()
+			states := map[string]bool{}
+			for range 3 {
+				rec := httptest.NewRecorder()
+				route.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var got []strategy
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+				require.Len(t, got, 1)
+				assert.Equal(t, "portal", got[0].Extensions["clientID"])
+				u, err := url.Parse(got[0].Extensions["authCodeURL"])
+				require.NoError(t, err)
+				states[u.Query().Get("state")] = true
+			}
+			assert.Len(t, states, 3)
 			assert.EqualValues(t, 1, fetches.Load())
+		})
+	}
+}
+
+// A provider that is down costs its own entry and nobody else's, wherever it
+// is in the list, and is not asked again on the next call. An unlisted config's
+// provider is never asked.
+func TestOIDCStrategiesKeepProvidersApart(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	provider := func(status int) (string, *atomic.Int32) {
+		var fetches atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fetches.Add(1)
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"authorization_endpoint": "https://idp.example/auth", "token_endpoint": "https://idp.example/token"})
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL, &fetches
+	}
+	item := func(name, discovery, more string) string {
+		return `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig","metadata":{"name":"` + name + `","namespace":"krateo-system"},
+			"spec":{"discoveryURL":"` + discovery + `","redirectURI":"https://portal.example/auth","clientID":"portal"` + more + `}}`
+	}
+	for _, downFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("down first: %v", downFirst), func(t *testing.T) {
+			upURL, _ := provider(http.StatusOK)
+			downURL, downFetches := provider(http.StatusBadGateway)
+			hiddenURL, hiddenFetches := provider(http.StatusOK)
+			items := []string{item("up", upURL, ""), item("hidden", hiddenURL, `,"listed":false`), item("down", downURL, "")}
+			if downFirst {
+				slices.Reverse(items)
+			}
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfigList","metadata":{},"items":[` + strings.Join(items, ",") + `]}`))
+			}))
+			t.Cleanup(api.Close)
+
+			route := List(&rest.Config{Host: api.URL}, true).Handler()
+			for range 2 {
+				rec := httptest.NewRecorder()
+				route.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+				var got []strategy
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+				require.Len(t, got, 1)
+				assert.Equal(t, "up", got[0].Name)
+				assert.Contains(t, got[0].Extensions["authCodeURL"], "https://idp.example/auth?")
+			}
+			assert.EqualValues(t, 1, downFetches.Load())
+			assert.Zero(t, hiddenFetches.Load())
 		})
 	}
 }
