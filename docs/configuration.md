@@ -78,7 +78,7 @@ changes. Every flag of the binary has an env fallback (`go/authn/main.go:49-80`)
 | `delegation.rateLimit` | `{perMinute: 30, burst: 10}` | Per-caller token bucket on scoped issuance (each grant costs a certificate signing request): over it, `429 RateLimited` with `Retry-After`. The bucket is per route instance and per pod (two routes), so with N replicas the effective rate is up to 2 x N times this. |
 | `replicaCount` | `1` | With `autoscaling.enabled: false` (default). |
 | `livenessProbe` / `readinessProbe` | `GET /health` | `/health` flips 200 once the listener goroutine starts, 503 on shutdown — process lifecycle only ([gotchas](./gotchas.md)). |
-| `resources` | requests `cpu: 50m`, `memory: 64Mi`; no limits | See [Memory and CPU](#memory-and-cpu). `resources: null` renders none. |
+| `resources` | requests `cpu: 100m`, `memory: 64Mi`; no limits | See [Memory and CPU](#memory-and-cpu). `resources: null` renders none. |
 | `ingress` | `enabled: false` | Standard chart ingress if you need it. |
 | `jwt.signKeySecretName` / `jwt.signKeySecretKey` | `authn-jwt-signing-key` / `private.pem` | Secret holding the PEM-encoded RSA private key, mounted as a file. |
 | `jwt.kid` | `krateo-authn-key-1` | Key ID (`kid`) stamped into every token header and the JWKS ([jwt-jwks](./jwt-jwks.md)). |
