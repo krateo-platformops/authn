@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 
 // Every value has a size limit, and one within it is written as it came.
 func TestEveryValueHasASizeLimit(t *testing.T) {
-	refused := func(t *testing.T, req *http.Request) (uri string, ips []string, size int) {
+	refused := func(t *testing.T, req *http.Request) (uri string, ips []string, marks string, size int) {
 		t.Helper()
 		r, rec := newRecorder(t)
 		r.Refused(req, Attempt{Action: audit.ActionAuthnLoginOIDC, Cause: SignInCodeRefused})
@@ -29,20 +28,22 @@ func TestEveryValueHasASizeLimit(t *testing.T) {
 		require.True(t, ok)
 		list, ok := attr(t, got, audit.KeySourceIPs)
 		require.True(t, ok)
-		return v.AsString(), list.AsStringSlice(), size
+		m, _ := attr(t, got, audit.KeyIncomplete)
+		return v.AsString(), list.AsStringSlice(), m.AsString(), size
 	}
 
 	t.Run("an ordinary request", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/oidc/login?name=kc&code=c&state=s", nil)
 		req.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.1")
 		req.RemoteAddr = "10.0.0.2:4711"
-		uri, ips, _ := refused(t, req)
+		uri, ips, marks, _ := refused(t, req)
+		assert.Equal(t, "session", marks, "the caller sent no session, nothing was cut")
 		assert.Equal(t, "/oidc/login?name=kc", uri)
 		assert.Equal(t, []string{"203.0.113.7", "10.0.0.1", "10.0.0.2"}, ips)
 	})
 
 	t.Run("the first name, as the route reads it", func(t *testing.T) {
-		uri, _, _ := refused(t, httptest.NewRequest(http.MethodGet, "/oidc/login?name=kc&name=other", nil))
+		uri, _, _, _ := refused(t, httptest.NewRequest(http.MethodGet, "/oidc/login?name=kc&name=other", nil))
 		assert.Equal(t, "/oidc/login?name=kc", uri)
 	})
 
@@ -55,31 +56,21 @@ func TestEveryValueHasASizeLimit(t *testing.T) {
 		req.Header.Set("X-Forwarded-For", strings.Join(hops, ","))
 		req.Header.Set("User-Agent", strings.Repeat("u", 100_000))
 		req.RemoteAddr = "10.9.9.9:4711"
-		uri, ips, size := refused(t, req)
-		assert.Len(t, uri, maxRequestURI)
-		assert.True(t, strings.HasSuffix(uri, "aaa...TRUNCATED"), "a reader sees that it was cut")
-		assert.Equal(t, append(hops[len(hops)-maxSourceIPs+1:], "10.9.9.9"), ips, "the last ones, the peer included")
+		uri, ips, marks, size := refused(t, req)
+		assert.LessOrEqual(t, len(uri), audit.MaxValueBytes)
+		assert.Greater(t, len(uri), audit.MaxValueBytes-64)
+		assert.Equal(t, "session,value_length,source_ips_cut", marks)
+		assert.Equal(t, append(hops[len(hops)-audit.MaxSourceIPs+1:], "10.9.9.9"), ips, "the last ones, the peer included")
 		assert.Less(t, size, 16_384)
 	})
 
 	t.Run("one long entry", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/oidc/login?name=kc", nil)
-		req.Header.Set("X-Forwarded-For", "203.0.113.7, "+strings.Repeat("9", maxSourceIPsBytes)+", 10.0.0.1")
+		req.Header.Set("X-Forwarded-For", "203.0.113.7, "+strings.Repeat("9", audit.MaxSourceIPsBytes)+", 10.0.0.1")
 		req.RemoteAddr = "10.9.9.9:4711"
-		_, ips, _ := refused(t, req)
-		assert.Equal(t, []string{"10.0.0.1", "10.9.9.9"}, ips, "nothing before an entry that doesn't fit: the order would lie")
+		_, ips, marks, _ := refused(t, req)
+		assert.Equal(t, "session,source_ips_cut", marks)
+		assert.Equal(t, []string{"203.0.113.7", strings.Repeat("9", audit.MaxAccessEntryBytes), "10.0.0.1", "10.9.9.9"}, ips,
+			"the entry is cut and keeps its place")
 	})
-}
-
-// Cut anywhere, the text is still a URI that decodes.
-func TestCutURIKeepsPercentEncodingsWhole(t *testing.T) {
-	for shift := range 6 {
-		uri := cutURI("/" + strings.Repeat("a", shift) + url.QueryEscape(strings.Repeat("é", maxRequestURI)))
-		assert.LessOrEqual(t, len(uri), maxRequestURI)
-		assert.Greater(t, len(uri), maxRequestURI-3)
-		_, err := url.PathUnescape(uri)
-		assert.NoError(t, err)
-	}
-	exact := strings.Repeat("a", maxRequestURI)
-	assert.Equal(t, exact, cutURI(exact))
 }
