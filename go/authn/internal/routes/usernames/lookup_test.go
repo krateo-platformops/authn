@@ -60,7 +60,7 @@ func TestLookup(t *testing.T) {
 			answer: "IssuerUnknown", outcome: audit.OutcomeDenied, reason: audit.DenialReasonInvalidRequest},
 		{name: "no name, and the issuers can't be read", spec: mayLookUp, body: asked, undecided: true, code: 503, answer: "UsernameLookupFailed", outcome: audit.OutcomeFailure},
 		{name: "the Secrets can't be read", spec: mayLookUp, body: asked, broken: true, code: 503, answer: "UsernameLookupFailed", outcome: audit.OutcomeFailure},
-		{name: "not opted in", spec: `,"displayName":"x"`, body: asked, code: 403, answer: "UsernameLookupNotAllowed", outcome: audit.OutcomeDenied, reason: string(auditlog.LookupNotAllowed)},
+		{name: "not opted in", spec: `,"displayName":"x"`, body: asked, code: 403, answer: "UsernameLookupNotAllowed", outcome: audit.OutcomeDenied, reason: "username_lookup_not_allowed"},
 		{name: "opted in to the check only", spec: optedIn, body: asked, code: 403, answer: "UsernameLookupNotAllowed", outcome: audit.OutcomeDenied, reason: string(auditlog.LookupNotAllowed)},
 		{name: "opted out", spec: `,"usernameLookup":{"allowed":false}`, body: asked, code: 403, answer: "UsernameLookupNotAllowed", outcome: audit.OutcomeDenied, reason: string(auditlog.LookupNotAllowed)},
 		{name: "not JSON", spec: mayLookUp, body: `me`, code: 400, answer: "InvalidRequestBody", outcome: audit.OutcomeDenied, reason: audit.DenialReasonInvalidRequest},

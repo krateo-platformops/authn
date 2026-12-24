@@ -213,7 +213,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			Msg("user info successfully fetched")
 
 		issued, err := r.gen.Generate(storage.StrategyOAuth, user, kubeconfig.Logger(log), kubeconfig.ArrivedAt(arrived), kubeconfig.AnswerTo(req.Context()))
-		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyOAuth), user, jwtutil.PrincipalHuman, issued, err)
+		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyOAuth), user, jwtutil.PrincipalHuman, issued, err, auditlog.ProviderSignIn{ClientID: oc.ClientID})
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)
 			status.LogFailure(log, err).Msg("kubeconfig creation failure")

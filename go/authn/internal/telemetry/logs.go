@@ -58,10 +58,14 @@ func SetupLogs(ctx context.Context, serviceName, version string) (log.LoggerProv
 	}
 	lp := sdklog.NewLoggerProvider(
 		sdklog.WithResource(res),
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(counted)),
+		sdklog.WithProcessor(sdklog.NewBatchProcessor(counted, sdklog.WithExportMaxBatchSize(exportBatch))),
 	)
 	return lp, lp.Shutdown, nil
 }
+
+// exportBatch is the most records one export request holds, so that a request
+// stays small.
+const exportBatch = 64
 
 // MetricAuditExportFailed counts audit records an export attempt failed to
 // deliver. Export never blocks a login: the SDK retries and then drops, and this

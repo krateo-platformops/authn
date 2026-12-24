@@ -86,6 +86,11 @@ type idToken struct {
 	issuer  string
 	subject string
 
+	// sessionID is the ID token's sid, "" when it has none or one that isn't a
+	// string. Like acr, it comes from the validated ID token only. It is for the
+	// audit record, which carries its hash (authn#292), and decides nothing.
+	sessionID string
+
 	// proof is what the validated ID token's second-factor claim says
 	// (spec.secondFactor). Like acr, it comes from the validated ID token
 	// only, never from the RESTAction.
@@ -269,6 +274,7 @@ func doLogin(ctx context.Context, code, codeVerifier string, cfg *oidcConfig) (i
 	if !hasSub || res.subject == "" {
 		return invalid("sub", errMissing)
 	}
+	res.sessionID, _ = claims["sid"].(string)
 	if v, ok := claims["auth_time"]; ok && v != nil {
 		at, isNumber := v.(float64)
 		if !isNumber {

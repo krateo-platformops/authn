@@ -1106,9 +1106,13 @@ or a log line.
   `no_mapping`, `ambiguous_mapping` or `not_a_service_account` whose value is exactly `actor_class,verb,method`. Only the
   mapping says the caller's class, and authn refused before it knew what it would have done.
 
+**Every value of a record has a size limit.** `krateo.request.uri` has at most 4096 bytes and only the first `name` of a query,
+the one the route reads. `krateo.request.source_ips` has at most 32 entries and 2048 bytes; over that the last ones stay, the TCP
+peer always. The `User-Agent` is cut at 1024 bytes. One export request holds at most 64 records.
+
 **Where the client was (`krateo.request.client_address`, authn#252).** Every record of a received request
 (the table's request rows, never the background ones) says where the request came from in
-`krateo.request.source_ips`: every `X-Forwarded-For` entry it carried, from any hop or from the client itself, then
+`krateo.request.source_ips`: the `X-Forwarded-For` entries it carried, from any hop or from the client itself, then
 the TCP peer. That does not establish the client, and `source_ips` stays exactly that. Before authn#252 nothing in
 a record established the client's address. With `edge.clientAddress.enabled` a record may carry one more field,
 `krateo.request.client_address`: one IP address in canonical form (an IPv4-mapped IPv6 address as plain IPv4, IPv6 in
@@ -1234,6 +1238,14 @@ its short form), which authn records only when a trusted edge proxy established 
   A verified token that isn't a ServiceAccount's (`not_a_service_account`) has no claim
   (snowplow's ruling, audit#45).
 
+  **The provider's own record of the same sign-in** (authn#292, audit v0.32.0). Once the provider has vouched for the
+  person, whatever the outcome, `authn.login.oidc`, `authn.stepup.oidc` and `authn.login.oauth` carry the client authn
+  signed the person in with, `krateo.audit.identity_provider.client_id`. The two OIDC ones also carry
+  `krateo.audit.identity_provider.session_sha256`, the lowercase hex SHA-256 of the verified ID token's `sid`, never the
+  `sid` itself; it's left out when the token has none or one that isn't a string, and the sign-in goes on. Both are the
+  same for every sign-in in one provider session: they say "same session, same client", so match by them and then take
+  the closest time. `authn.logout` has neither.
+
   **ServiceAccount login** is verified once the TokenReview authenticates the token for
   authn's audience. From then on, a refusal at the mapping lookup is `denied`: `no_mapping`
   (the allowlist doesn't name the ServiceAccount), `ambiguous_mapping` (more than one
@@ -1294,8 +1306,8 @@ its short form), which authn records only when a trusted edge proxy established 
   (above), under `authn.username.check`. A caller refused before verification gets no record.
 - **`/usernames/lookup`** (authn#279). The actor is the caller's mapping, as on `/usernames/check`. `success` when every
   Secret was read, with the identity asked about in `krateo.audit.lookup.identity_claim` and the number of its usernames in
-  `krateo.audit.lookup.names_found`, 0 included; `denied` for a mapping without `spec.usernameLookup.allowed` and for a
-  body that names no identity or an unknown issuer (`invalid_request`); `failure` when the read failed. No record names a username.
+  `krateo.audit.lookup.names_found`, 0 included; `denied` for a mapping without `spec.usernameLookup.allowed`
+  (`username_lookup_not_allowed`) and for a body that names no identity or an unknown issuer (`invalid_request`); `failure` when the read failed. No record names a username.
 - **`/usernames/reserve` and `/usernames/release`** (authn#261). The actor is the caller's mapping,
   as on `/usernames/check`; the target is the name's Secret, named as there (only when its name derives
   from the username unchanged). `success` when the request completed, a no-op included (no status code,

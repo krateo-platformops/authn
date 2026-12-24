@@ -27,7 +27,7 @@ type LookupDenial string
 const (
 	// LookupNotAllowed: the caller's mapping doesn't set
 	// spec.usernameLookup.allowed.
-	LookupNotAllowed LookupDenial = audit.DenialReasonUsernameCheckNotAllowed
+	LookupNotAllowed LookupDenial = audit.DenialReasonUsernameLookupNotAllowed
 	// LookupInvalidRequest: the body names no identity.
 	LookupInvalidRequest LookupDenial = audit.DenialReasonInvalidRequest
 )

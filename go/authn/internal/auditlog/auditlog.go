@@ -99,6 +99,17 @@ func New(lp log.LoggerProvider, preview PreviewSource) *Recorder {
 	return r
 }
 
+// ProviderSignIn is what a sign-in's record shares with the identity provider's
+// own record of it (authn#292), so a reader can tell that the two are one
+// sign-in. Both values are the same for every sign-in in one provider session.
+type ProviderSignIn struct {
+	// ClientID is the client authn signed the person in with.
+	ClientID string
+	// SessionID is the sid claim of a verified ID token, "" when it has none.
+	// Only its hash is recorded.
+	SessionID string
+}
+
 // Issuance records one verified identity's credential write: the Secret
 // written (or, refused or failed before the write, the one that would have
 // been), the verb sent, and the apiserver's answer. err is what Generate
@@ -106,8 +117,9 @@ func New(lp log.LoggerProvider, preview PreviewSource) *Recorder {
 // outcome; a caller refused before verification records nothing. The record
 // carries issued.Claim, the verified identity's claim, as
 // krateo.audit.identity.claim (audit v0.15.0; snowplow's ruling: the claim of
-// the identity verified on the record, and nothing else).
-func (r *Recorder) Issuance(req *http.Request, action string, user userinfo.Info, principal jwtutil.Principal, issued config.Issued, err error) {
+// the identity verified on the record, and nothing else). at is given by the
+// sign-ins that go through an identity provider.
+func (r *Recorder) Issuance(req *http.Request, action string, user userinfo.Info, principal jwtutil.Principal, issued config.Issued, err error, at ...ProviderSignIn) {
 	if r == nil || r.req == nil {
 		return
 	}
@@ -149,6 +161,10 @@ func (r *Recorder) Issuance(req *http.Request, action string, user userinfo.Info
 		// so an unknown one is never recorded. Left out when the provider says
 		// nothing the mapping knows.
 		ev.AuthenticationMethods = issued.Methods
+	}
+	for _, p := range at {
+		ev.IdentityProvider.ClientID = p.ClientID
+		ev.IdentityProvider.SessionSHA256 = audit.IdentityProviderSessionHash(p.SessionID)
 	}
 	r.secretTarget(ctx, &ev, issued.Secret, ev.Outcome != audit.OutcomeDenied)
 	r.request(req, &ev, queryParams[action])
@@ -228,15 +244,15 @@ func (r *Recorder) request(req *http.Request, ev *audit.Event, keep []string) {
 	if len(keep) > 0 {
 		in, kept := req.URL.Query(), url.Values{}
 		for _, k := range keep {
-			if vs, ok := in[k]; ok {
-				kept[k] = vs
+			if in.Has(k) {
+				kept.Set(k, in.Get(k)) // the first one, which is what the route reads
 			}
 		}
 		if q := kept.Encode(); q != "" {
 			uri += "?" + q
 		}
 	}
-	ev.RequestURI = uri
+	ev.RequestURI = cutURI(uri)
 	ev.SourceIPs = sourceIPs(req)
 	// The one place every record of a received request takes it from: set only
 	// by the edge listener's handler, empty on every other listener.
@@ -245,8 +261,39 @@ func (r *Recorder) request(req *http.Request, ev *audit.Event, keep []string) {
 	ev.ReceivedTime = ReceivedAt(req.Context())
 }
 
-// sourceIPs is the X-Forwarded-For entries, then the peer.
+// Every value of a record has a size limit; the library cuts the User-Agent itself.
+const (
+	maxRequestURI     = 4096 // bytes
+	maxSourceIPs      = 32
+	maxSourceIPsBytes = 2048
+)
+
+// cutURI is uri, which is percent-encoded and so ASCII, without what is over
+// maxRequestURI. A percent-encoding is never cut in two.
+func cutURI(uri string) string {
+	if len(uri) <= maxRequestURI {
+		return uri
+	}
+	uri = uri[:maxRequestURI]
+	if i := strings.LastIndexByte(uri, '%'); i > len(uri)-3 {
+		uri = uri[:i]
+	}
+	return uri
+}
+
+// sourceIPs is the X-Forwarded-For entries, then the peer. Over a limit the
+// last ones stay: each hop adds its own at the end.
 func sourceIPs(req *http.Request) []string {
+	all := allSourceIPs(req)
+	first, size := len(all), 0
+	for first > 0 && len(all)-first < maxSourceIPs && size+len(all[first-1]) <= maxSourceIPsBytes {
+		first--
+		size += len(all[first])
+	}
+	return all[first:]
+}
+
+func allSourceIPs(req *http.Request) []string {
 	var out []string
 	for _, h := range req.Header.Values("X-Forwarded-For") {
 		for _, ip := range strings.Split(h, ",") {
