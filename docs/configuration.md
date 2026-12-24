@@ -78,7 +78,7 @@ changes. Every flag of the binary has an env fallback (`go/authn/main.go:49-80`)
 | `delegation.rateLimit` | `{perMinute: 30, burst: 10}` | Per-caller token bucket on scoped issuance (each grant costs a certificate signing request): over it, `429 RateLimited` with `Retry-After`. The bucket is per route instance and per pod (two routes), so with N replicas the effective rate is up to 2 x N times this. |
 | `replicaCount` | `1` | With `autoscaling.enabled: false` (default). |
 | `livenessProbe` / `readinessProbe` | `GET /health` | `/health` flips 200 once the listener goroutine starts, 503 on shutdown — process lifecycle only ([gotchas](./gotchas.md)). |
-| `resources` | requests `cpu: 50m`, `memory: 64Mi`; no limits | See [Memory and CPU](#memory-and-cpu). `resources: null` renders none. |
+| `resources` | requests `cpu: 100m`, `memory: 64Mi`; no limits | See [Memory and CPU](#memory-and-cpu). `resources: null` renders none. |
 | `ingress` | `enabled: false` | Standard chart ingress if you need it. |
 | `jwt.signKeySecretName` / `jwt.signKeySecretKey` | `authn-jwt-signing-key` / `private.pem` | Secret holding the PEM-encoded RSA private key, mounted as a file. |
 | `jwt.kid` | `krateo-authn-key-1` | Key ID (`kid`) stamped into every token header and the JWKS ([jwt-jwks](./jwt-jwks.md)). |
@@ -102,6 +102,18 @@ round is 1,000 sign-ins; none was refused.
 - **CPU:** next to nothing at rest, about 70 ms for a sign-in (a new key and certificate each time).
 - **Speed:** about 20 sign-ins a second in every round, whatever the number at once: half of them took 1.0, 2.5 and 5.0 seconds.
   authn used 1.5 cores meanwhile, so the wait is most likely for the cluster to sign the certificates.
+- **A full node:** the CPU request is authn's share when another pod uses every CPU. Measured with 0.97.0 on such a node (8 CPUs),
+  60 sign-ins in each round, as half of them / 95% of them / the slowest, in seconds:
+
+  | CPU request | 1 at a time | 5 at once | 20 at once |
+  |---|---|---|---|
+  | none | 1.9 / 4.2 / 5.7 | 9.4 / 26 / 33 | 17 of 60 failed |
+  | `50m` | 1.0 / 1.8 / 2.6 | 4.7 / 10 / 13 | 13 / 25 / 29 |
+  | `100m` (default) | 0.5 / 1.4 / 1.7 | 2.2 / 4.2 / 6.2 | 8.2 / 17 / 21 |
+  | `250m` | 0.2 / 0.6 / 0.7 | 0.9 / 1.8 / 3.3 | 3.2 / 5.1 / 5.9 |
+  | `2000m` | 0.2 / 0.3 / 0.3 | 0.4 / 0.6 / 0.6 | 1.1 / 1.6 / 1.7 |
+
+  Set `250m` where many people sign in. Don't set a CPU limit: it slows sign-ins down on a node with free CPUs too.
 - **A limit:** the memory grows with the local users (about 10 MiB for each 1,000) and with the sign-ins at once. If you set a memory
   limit, leave room: twice the highest value for your numbers.
 
