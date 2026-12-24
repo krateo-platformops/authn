@@ -48,7 +48,7 @@ func trusting(cert *x509.Certificate) *http.Client {
 		TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true}}
 }
 
-func status(t *testing.T, c *http.Client, method, url string) (int, string) {
+func answerOf(t *testing.T, c *http.Client, method, url string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, url, nil)
 	require.NoError(t, err)
@@ -65,14 +65,14 @@ func TestPublicTLSPortsServeThePublicSurface(t *testing.T) {
 	rig, public, edge, _, cert := publicTLSRig(t, "")
 	c := trusting(cert)
 	for name, base := range map[string]string{"public": public, "edge": edge} {
-		code, jwks := status(t, c, http.MethodGet, base+"/.well-known/jwks.json")
+		code, jwks := answerOf(t, c, http.MethodGet, base+"/.well-known/jwks.json")
 		assert.Equal(t, http.StatusOK, code, name)
-		code, plain := status(t, http.DefaultClient, http.MethodGet, rig.public+"/.well-known/jwks.json")
+		code, plain := answerOf(t, http.DefaultClient, http.MethodGet, rig.public+"/.well-known/jwks.json")
 		require.Equal(t, http.StatusOK, code, "the plain port stays")
 		assert.JSONEq(t, plain, jwks, "%s: the same public keys", name)
 
 		for _, path := range []string{"/usernames/check", "/usernames/release", "/sessions/end", "/sessions/unblock"} {
-			code, _ = status(t, c, http.MethodPost, base+path)
+			code, _ = answerOf(t, c, http.MethodPost, base+path)
 			assert.Equal(t, http.StatusNotFound, code, "%s serves %s", name, path)
 		}
 	}
@@ -130,7 +130,7 @@ func TestPublicTLSPortsPickUpRotation(t *testing.T) {
 	next := writePair(t, dir, 2)
 	bump(t, dir, time.Second)
 	for _, base := range []string{public, edge} {
-		code, _ := status(t, trusting(next), http.MethodGet, base+"/.well-known/jwks.json")
+		code, _ := answerOf(t, trusting(next), http.MethodGet, base+"/.well-known/jwks.json")
 		assert.Equal(t, http.StatusOK, code)
 		_, err := trusting(old).Get(base + "/.well-known/jwks.json")
 		assert.Error(t, err, "control: the previous certificate is no longer served")
