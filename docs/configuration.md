@@ -165,7 +165,9 @@ without a proven factor from one value.
 1. authn with the field (this version), and the CRDs chart (`spec.secondFactor`);
 2. the provider sends the values: its flow writes them into the tokens' claim (`amr`), for as long as its sessions live.
    Check it with a real step-up before going on. On a running installation the OIDCConfig's `spec.secondFactor` with `stepUp: Record` shows it
-   without refusing anybody: `step-up granted` in authn's log then says `secondFactorProven: true`;
+   without refusing anybody: `step-up granted` in authn's log then says `secondFactorProven: true`.
+   Do it as somebody who **already has** a second factor and used it: whoever sets one up in that same round has proved only the password, so `false`
+   is right for them and says nothing about the settings. `Require` refuses that one round, and the next one, with the factor, passes;
 3. a portal that knows `SecondFactorRequired`, at sign-in and at step-up, and `extensions.secondFactorAuthCodeURL`;
 4. each OIDCConfig's `spec.secondFactor` with `stepUp: Require`, the default. From here on **every** step-up through it needs a proving value, for everybody and
    not only for listed groups: without steps 2 and 3 nobody could complete one;

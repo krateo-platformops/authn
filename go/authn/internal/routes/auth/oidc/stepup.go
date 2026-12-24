@@ -338,7 +338,7 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 				msg = "step-up refused"
 			}
 			status.LogFailure(log, err).Str("name", req.URL.Query().Get("name")).Msg(msg)
-			encode.Failure(wri, status.FromError(err))
+			encode.Refusal(wri, err)
 			return
 		}
 

@@ -235,6 +235,12 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		all = append(all, r)
 	}
 
+	// A person ends all of their own sign-ins with their own token (authn#192).
+	all = append(all, sessionsroute.LogoutRoute(sessionsroute.LogoutOptions{
+		Options: sessionsOptions(o), RestConfig: o.RestConfig,
+		PublicKey: &o.PrivateKey.PublicKey, KeyID: o.KeyID, PreviousKeys: o.PreviousKeys,
+	}))
+
 	all = append(all, token.Route(token.Options{
 		RestConfig:  o.RestConfig,
 		Clients:     o.OAuthClients,
@@ -291,7 +297,7 @@ func pamRoute(o routeOptions) (routes.Route, error) {
 	return pam.Route(opts)
 }
 
-// sessionsOptions are the end and unblock routes': the Person store is the
+// sessionsOptions are the end, unblock and logout routes': the Person store is the
 // recorder's, nil when people.namespace is empty.
 func sessionsOptions(o routeOptions) sessionsroute.Options {
 	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, Naming: o.Naming, Audit: o.Audit.WithNaming(o.Naming)}

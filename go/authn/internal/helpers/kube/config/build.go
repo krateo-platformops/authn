@@ -921,8 +921,10 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 		// The person's sign-in was ended after this request arrived: what it
 		// read (their groups) is stale, and nothing was stored.
 		log.Warn().Str("strategy", string(strategy)).Str("refusal", string(RefusalSessionEnded)).Msg("sign-in ended while under way")
+		// Somebody who signed out and straight back in can still be ahead of the
+		// limit: Retry-After says when a new sign-in is accepted.
 		err = refused(RefusalSessionEnded, status.CauseError{Code: http.StatusUnauthorized, Cause: status.CauseSessionEnded,
-			Err: errSessionEnded})
+			Err: errSessionEnded, RetryAfter: max(0, time.Until(storage.SessionEndedUntil(err)))})
 	case errors.Is(err, storage.ErrHeldByAnother):
 		// The unclaimed Secret under this name holds another name's
 		// certificate: never replaced.

@@ -304,9 +304,9 @@ func New(code int, err error) Status {
 // Answered, when set, is the opposite: text answered after Err and never
 // logged. It is for text authn doesn't write and that may name an identity,
 // such as the apiserver's verdict on the caller's own token: the caller may
-// read it, a log line may not carry it. RetryAfter, when set on a 503, is
-// how long the caller should wait before retrying, answered as Retry-After
-// (RFC 9110 §10.2.3) by a route that sends it.
+// read it, a log line may not carry it. RetryAfter, when set, is
+// how long the caller should wait before trying again, answered as Retry-After
+// (RFC 9110 §10.2.3) by a route that sends it (encode.Refusal).
 type CauseError struct {
 	Code       int
 	Cause      CauseType

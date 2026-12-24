@@ -901,6 +901,78 @@
         ]
       }
     },
+    "/logout": {
+      "post": {
+        "summary": "Sign out: a person ends all of their own sign-ins, on every device",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "ended true: everything of the person's was ended, and a new sign-in is accepted from now on (the answer waits for that, one to two seconds). ended false: there was nothing left to end.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ended"
+                  ],
+                  "properties": {
+                    "ended": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer, TokenExpired or TokenInvalid. Nothing was ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "NotAPerson: a delegated token, a service's, or one addressed to an audience.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SessionEndFailed: partly done. Repeat the call with the same token after Retry-After; it finishes the job and never ends a newer sign-in.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "description": "The Authorization bearer is the token of the person's own sign-in or step-up. The credential in the person's session and step-up Secrets is taken out, the delegated Secrets issued for them are deleted, and tokens issued before this moment count for nothing. It never blocks the person and never ends anybody else's sign-in.",
+        "operationId": "logout",
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/token": {
       "post": {
         "summary": "OAuth 2.0 token endpoint: client credentials grant (RFC 6749 section 4.4)",

@@ -1848,13 +1848,21 @@ once more, so that a reconcile under way can't write the block back. The object 
 nobody used: it is made `Reserved` and then deleted, the one deletion the policy allows). It restores nothing:
 valid-after stays and a credential taken out stays out. `200 {"changed": …}`; a failure is `503` and repeatable.
 
+**`POST /logout`** is the same end, asked by the person, on the public listener (authn#192): their own token says whose sign-ins end, all of them, and
+nobody is blocked.
+- The token must be the person's own (`principal` `human`, no `act`, no `aud`) and unexpired. A step-up token is one.
+- **A token older than the person's valid-after was signed out already.** With it the call finishes what was issued before that moment (the repeat
+  after a `503`) and leaves a newer sign-in alone, so it is not refused `SessionEnded` as elsewhere.
+- **The answer waits until valid-after has passed**, one to two seconds, so that whoever signs in after it is let in. The access ends at the write,
+  before the wait. A failure is answered at once. The wait is at most 3 seconds, also when an earlier end with `before` lies further ahead.
+- The work is bounded to 2 seconds and goes on when the caller goes away: a page that signs out is often closed right after.
+
 **Before `spec.sessionEnd.allowed` is set for any service:**
 - `people.namespace` is set: a person who never signed in has no Secret, and the block is then on the `Person` object only.
 - Every component that uses a person's credential from the session Secret compares the token's `iat` with
   `authn.krateo.io/valid-after` first (`endpoints.CheckValidAfter`, plumbing 1.147.0). Without that, `block: false` is not
   safe: a token from before the end works again there as soon as the person signs in anew and the Secret holds a credential
-  once more. For Krateo's API this needs a snowplow version that checks valid-after (krateo-platformops/snowplow#1934),
-  not yet released. A Secret without a credential is refused by snowplow 1.12.96 and later, so with `block: true`, where no
+  once more. Krateo's API checks it from snowplow 1.12.98 on. A Secret without a credential is refused by snowplow 1.12.96 and later, so with `block: true`, where no
   new credential comes, an older token gets nothing there.
 - The portal version knows the causes `SessionEnded` and `AccountBlocked`.
 
@@ -1873,6 +1881,11 @@ on the person's Secret, never what the caller typed. An end says how many creden
 (`krateo.audit.session.credentials_removed`; a call that failed part of the way also how many are left), whether it blocked the
 person, and the moment before which nothing counts. The caller's `cause` is recorded as its statement
 (`krateo.audit.asserted.cause_ref.*`); authn doesn't check it.
+
+A `POST /logout` is one record too, `authn.logout`: the person is `user.name`, and nobody is an affected user. It says how many
+credentials were removed and the moment before which nothing counts, `krateo.audit.no_change` when there was nothing left to end, and on a
+failure how many credentials are left. A verified token that isn't a person's own sign-in is recorded as refused
+(`subject_not_a_person`); a token that doesn't verify has no record.
 
 **Local accounts.** Both calls work for a basic `User`'s person too; the `claimant` is then `{"strategy": "basic",
 "issuer": "<the User's namespace>", "subject": "<the User's name>"}`. Always send it: a local account can have the same

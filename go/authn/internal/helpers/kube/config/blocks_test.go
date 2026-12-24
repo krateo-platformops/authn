@@ -175,6 +175,14 @@ func TestASignInOlderThanValidAfterIsRefused(t *testing.T) {
 	assert.Equal(t, status.CauseSessionEnded, ce.Cause)
 	assert.Equal(t, RefusalSessionEnded, RefusalOf(err))
 	assert.Empty(t, api.written[1:], "only the create attempt, which found the Secret")
+	assert.InDelta(t, time.Until(limit), ce.RetryAfter, float64(30*time.Second), "it says when a new sign-in is accepted")
+
+	// The limit has passed meanwhile: nothing to wait for.
+	passed := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	api.stored["alice-clientconfig"].Annotations[endpoints.ValidAfterAnnotation] = passed.Format(time.RFC3339)
+	_, err = gen.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC), ArrivedAt(passed.Add(-time.Second)))
+	assert.Zero(t, causeErr(t, err).RetryAfter)
+	api.stored["alice-clientconfig"].Annotations[endpoints.ValidAfterAnnotation] = limit.Format(time.RFC3339)
 
 	_, err = gen.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC), ArrivedAt(limit))
 	require.NoError(t, err)
