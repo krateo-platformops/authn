@@ -100,7 +100,8 @@ sign-in never has one: authn makes no address up, and the portal draws the perso
   and a step-up sets none.
 - `previousLogin` is the `authn.krateo.io/issued-at` of the session credential that this sign-in replaced, read
   when the Secret is written, so it needs no object and no right of the person's. A replaced credential of another strategy
-  is left out: the name moved to a new identity. The first sign-in after `exactUsernames` gives the Secret a new name has none.
+  is left out: the name moved to a new identity. A name that
+  [moved within one strategy](#moving-a-name-to-a-new-identity) answers the former identity's time once. The first sign-in after `exactUsernames` gives the Secret a new name has none.
 - `data` is the per-user kubeconfig minted by the generator (`config/build.go:115-147`).
   Its `client-key-data` is a private key ([gotchas](./gotchas.md)).
 - **`/serviceaccount/login` omits `data`.** It still mints the identity and persists the
