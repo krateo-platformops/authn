@@ -57,6 +57,7 @@ func TestEveryValueHasASizeLimit(t *testing.T) {
 		req.RemoteAddr = "10.9.9.9:4711"
 		uri, ips, size := refused(t, req)
 		assert.Len(t, uri, maxRequestURI)
+		assert.True(t, strings.HasSuffix(uri, "aaa...TRUNCATED"), "a reader sees that it was cut")
 		assert.Equal(t, append(hops[len(hops)-maxSourceIPs+1:], "10.9.9.9"), ips, "the last ones, the peer included")
 		assert.Less(t, size, 16_384)
 	})

@@ -1107,8 +1107,8 @@ or a log line.
   mapping says the caller's class, and authn refused before it knew what it would have done.
 
 **Every value of a record has a size limit.** `krateo.request.uri` has at most 4096 bytes and only the first `name` of a query,
-the one the route reads. `krateo.request.source_ips` has at most 32 entries and 2048 bytes; over that the last ones stay, the TCP
-peer always. The `User-Agent` is cut at 1024 bytes. One export request holds at most 64 records.
+the one the route reads; a longer one ends in `...TRUNCATED`. `krateo.request.source_ips` has at most 32 entries and 2048 bytes; over that the last ones stay, the TCP
+peer always. The `User-Agent` is cut at 1024 bytes in the same way. One export request holds at most 64 records.
 
 **Where the client was (`krateo.request.client_address`, authn#252).** Every record of a received request
 (the table's request rows, never the background ones) says where the request came from in

@@ -266,19 +266,22 @@ const (
 	maxRequestURI     = 4096 // bytes
 	maxSourceIPs      = 32
 	maxSourceIPsBytes = 2048
+
+	// cutSuffix ends a cut URI, as the library's cut User-Agent does.
+	cutSuffix = "...TRUNCATED"
 )
 
-// cutURI is uri, which is percent-encoded and so ASCII, without what is over
-// maxRequestURI. A percent-encoding is never cut in two.
+// cutURI is uri, which is percent-encoded and so ASCII, cut to maxRequestURI,
+// cutSuffix included. A percent-encoding is never cut in two.
 func cutURI(uri string) string {
 	if len(uri) <= maxRequestURI {
 		return uri
 	}
-	uri = uri[:maxRequestURI]
+	uri = uri[:maxRequestURI-len(cutSuffix)]
 	if i := strings.LastIndexByte(uri, '%'); i > len(uri)-3 {
 		uri = uri[:i]
 	}
-	return uri
+	return uri + cutSuffix
 }
 
 // sourceIPs is the X-Forwarded-For entries, then the peer. Over a limit the
