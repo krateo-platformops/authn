@@ -1102,8 +1102,8 @@ or a log line.
 - **Nobody is known** when a sign-in is refused with `bad_credentials`, `unknown_account`, `ambiguous_account`, `code_rejected` or
   `id_token_rejected`, and an exchange with `subject_token_invalid` or `subject_token_expired`.
 - **Everything else that is missing is named in `krateo.audit.incomplete`, and is a gap**, with one exception: a call refused with
-  `no_mapping`, `ambiguous_mapping` or `not_a_service_account` whose value is exactly `verb,method`. authn refused before it knew
-  what it would have done.
+  `no_mapping`, `ambiguous_mapping` or `not_a_service_account` whose value is exactly `actor_class,verb,method`. Only the
+  mapping says the caller's class, and authn refused before it knew what it would have done.
 
 **Where the client was (`krateo.request.client_address`, authn#252).** Every record of a received request
 (the table's request rows, never the background ones) says where the request came from in

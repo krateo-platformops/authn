@@ -185,12 +185,13 @@ func TestUnmappedCarriesTheClaimOnlyOnASignIn(t *testing.T) {
 	}
 }
 
-// A caller refused for its mapping names no verb and no method: authn never got
-// as far as knowing what it would have done. Readers that count gaps, the
+// A caller refused for its mapping names no class, no verb and no method: only
+// the mapping says the class, and authn never got as far as knowing what it
+// would have done. Readers that count gaps, the
 // portal's audit page among them, compare the whole text of
 // krateo.audit.incomplete with these reasons (docs/behavior.md, "Is a record
 // complete?"): tell them before it changes.
-func TestARefusedMappingMarksVerbAndMethod(t *testing.T) {
+func TestARefusedMappingMarksClassVerbAndMethod(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	for _, why := range []MappingDenial{MappingMissing, MappingAmbiguous, NotAServiceAccount} {
 		for action, record := range map[string]func(*Recorder, string){
@@ -203,7 +204,7 @@ func TestARefusedMappingMarksVerbAndMethod(t *testing.T) {
 			r, rec := newRecorder(t)
 			record(r, action)
 			v, _ := attr(t, audittest.Attributes(rec.Only(t)), audit.KeyIncomplete)
-			assert.Equal(t, "verb,method", v.AsString(), "%s, %s", action, why)
+			assert.Equal(t, "actor_class,verb,method", v.AsString(), "%s, %s", action, why)
 		}
 	}
 }
