@@ -29,6 +29,13 @@ type edgeRig struct {
 // internal listener's check needs one that vouches for its caller.
 func newEdgeRig(t *testing.T, edgeHeader string, internalAPI bool) edgeRig {
 	t.Helper()
+	rig, _, _ := newEdgeRigServers(t, edgeHeader, internalAPI)
+	return rig
+}
+
+// newEdgeRigServers is newEdgeRig, with the public and the edge server it serves.
+func newEdgeRigServers(t *testing.T, edgeHeader string, internalAPI bool) (rig edgeRig, public, edge *http.Server) {
+	t.Helper()
 	ro := testRouteOptions(t)
 	if internalAPI {
 		ro.RestConfig = checkAPIServer(t)
@@ -44,7 +51,7 @@ func newEdgeRig(t *testing.T, edgeHeader string, internalAPI bool) edgeRig {
 		t.Cleanup(func() { _ = s.Close() })
 		return "http://" + l.Addr().String()
 	}
-	return edgeRig{public: serve(pub), internal: serve(in), edge: serve(ed), rec: rec, wait: ar.Wait}
+	return edgeRig{public: serve(pub), internal: serve(in), edge: serve(ed), rec: rec, wait: ar.Wait}, pub, ed
 }
 
 // login is a successful basic login, which records an issuance.

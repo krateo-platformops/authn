@@ -78,6 +78,14 @@ spec:
             - name: edge
               containerPort: {{ .Values.edge.port }}
               protocol: TCP
+            {{- if ((.Values.tls).issuerRef).name }}
+            - name: https
+              containerPort: {{ .Values.tls.port }}
+              protocol: TCP
+            - name: edge-https
+              containerPort: {{ .Values.tls.edgePort }}
+              protocol: TCP
+            {{- end }}
           livenessProbe:
             {{- toYaml .Values.livenessProbe | nindent 12 }}
           readinessProbe:
@@ -96,6 +104,11 @@ spec:
             {{- if (((.Values.internal).tls).issuerRef).name }}
             - name: internal-tls
               mountPath: /etc/authn/internal-tls
+              readOnly: true
+            {{- end }}
+            {{- if ((.Values.tls).issuerRef).name }}
+            - name: tls
+              mountPath: /etc/authn/tls
               readOnly: true
             {{- end }}
             {{- if (.Values.oauthClients).clients }}
@@ -136,6 +149,16 @@ spec:
         - name: internal-tls
           secret:
             secretName: {{ include "authn.fullname" . }}-internal-tls
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        {{- end }}
+        {{- if ((.Values.tls).issuerRef).name }}
+        - name: tls
+          secret:
+            secretName: {{ include "authn.fullname" . }}-tls
             items:
               - key: tls.crt
                 path: tls.crt

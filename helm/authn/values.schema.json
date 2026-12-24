@@ -229,6 +229,43 @@
         }
       }
     },
+    "tls": {
+      "type": "object",
+      "title": "TLS of the public surface",
+      "additionalProperties": false,
+      "description": "TLS as an option for the public surface inside the cluster: with issuerRef set, authn serves the public routes over TLS too, on ports of their own next to the plain ones, with one certificate for <release> and <release>-edge that cert-manager rotates. Unset: nothing is rendered.",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "The public routes over TLS, on the Service <release> (port name https). Must differ from every other port."
+        },
+        "edgePort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "The edge listener over TLS, on the Service <release>-edge (port name edge-https). Must differ from every other port."
+        },
+        "issuerRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "",
+                "Issuer",
+                "ClusterIssuer"
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "edge": {
       "type": "object",
       "title": "Edge listener",

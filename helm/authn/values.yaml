@@ -104,6 +104,26 @@ internal:
       kind: ""  # Issuer or ClusterIssuer
       name: ""
 
+# TLS as an option for the public surface inside the cluster. Set issuerRef to a
+# cert-manager CA Issuer or ClusterIssuer (the platform's CA; ACME can't issue
+# for in-cluster names) and authn serves the public routes over TLS too, on
+# ports of their own: `port` on the Service <release> (port name https) and
+# `edgePort` on <release>-edge (port name edge-https), which a trusted edge proxy
+# uses instead of edge.port. The plain ports stay as they are, so callers move
+# one at a time, and moving one back is its old address. The chart requests one
+# Certificate for both Services, Secret <release>-tls; authn reloads it when
+# cert-manager rotates it, and the pod waits for it before it starts. Callers
+# trust the issuer's CA through a trust-manager Bundle, never by reading that
+# Secret, which holds the private key. The internal listener has its own setting,
+# internal.tls. Unset (the default): nothing is rendered.
+# With edge.networkPolicy.managedExternally, add edgePort to the rule made outside.
+tls:
+  port: 8443
+  edgePort: 8444
+  issuerRef:
+    kind: ""  # Issuer or ClusterIssuer
+    name: ""
+
 # authn's edge listener (authn#252): the public routes, served on a port of
 # their own for the one proxy in front of authn that you trust to say who the
 # client is. It is always served, on its own ClusterIP Service,

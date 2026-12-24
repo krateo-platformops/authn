@@ -178,6 +178,12 @@ target port named `edge`, so a pod from before an upgrade is not an endpoint of 
 paths, and `TestEdgeSurfaceIsThePublicSurface` pins both. It must differ from the public and internal ports;
 authn refuses to start otherwise. The container port NAME `edge` is a contract: charts that select authn's pods directly use it as their `targetPort`, so it is never renamed (the number may change). `TestChartEdgePortNameIsAContract` pins the Deployment's port name and the Service's `targetPort`.
 
+### TLS ports
+
+With `tls.issuerRef` the public surface is served over TLS too, on `tls.port` (default `8443`,
+Service port name `https`), and the edge listener on `tls.edgePort` (default `8444`, `edge-https`). They serve what their plain
+twins serve ([behavior](./behavior.md#tls-on-the-public-surface)).
+
 ### The internal listener
 
 A second port (`internal.port`, default `8090`, env `AUTHN_INTERNAL_PORT`) serves calls only

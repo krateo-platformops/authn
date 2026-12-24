@@ -19,6 +19,13 @@ data:
   AUTHN_INTERNAL_TLS_CERT_FILE: /etc/authn/internal-tls/tls.crt
   AUTHN_INTERNAL_TLS_KEY_FILE: /etc/authn/internal-tls/tls.key
   {{- end }}
+  {{- if ((.Values.tls).issuerRef).name }}
+  # The public surface's TLS ports: the files of the mounted <release>-tls Secret.
+  AUTHN_TLS_PORT: "{{ .Values.tls.port }}"
+  AUTHN_EDGE_TLS_PORT: "{{ .Values.tls.edgePort }}"
+  AUTHN_TLS_CERT_FILE: /etc/authn/tls/tls.crt
+  AUTHN_TLS_KEY_FILE: /etc/authn/tls/tls.key
+  {{- end }}
   AUTHN_NAMESPACE: {{ .Release.Namespace }}
   POD_NAMESPACE: {{ .Release.Namespace }}
   # The actor of the audit records of authn's own background writes (AUDIT-4).
