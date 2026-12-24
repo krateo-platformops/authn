@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Keycloak step-up e2e on an existing cluster, the one in KUBECONFIG: authn
 # installed with helm, Keycloak in start-dev and the OIDCConfigs, all in
-# namespace NS; then realm.sh, stepup.sh, guard.sh, fullpath.sh and secondfactor.sh. kind.sh runs it on a kind cluster
+# namespace NS; then realm.sh, stepup.sh, guard.sh, fullpath.sh, signout.sh and secondfactor.sh. kind.sh runs it on a kind cluster
 # with authn built from git. On any other cluster (GKE, ...) run it directly,
 # against a published release:
 #
@@ -243,6 +243,9 @@ OIDC_NAME=keycloak AUTHN_NAMESPACE=$NS WORKDIR=$WORKDIR/guard EXACT_TOGGLE=$EXAC
 
 step "fullpath.sh"
 AUTHN_NAMESPACE=$NS FP_USER=$FP_USER FP_RESERVED_USER=$FP_RESERVED_USER WORKDIR=$WORKDIR/fullpath "$HERE/fullpath.sh" || RC=1
+
+step "signout.sh"
+AUTHN_NAMESPACE=$NS WORKDIR=$WORKDIR/signout "$HERE/signout.sh" || RC=1
 
 step "secondfactor.sh (secondFactor.requiredGroups [/admins] from here on)"
 helm upgrade authn "${CHART[@]}" -n "$NS" --reuse-values --set-json 'secondFactor.requiredGroups=["/admins"]' --wait --timeout 4m >/dev/null \

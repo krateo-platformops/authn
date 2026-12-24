@@ -145,6 +145,26 @@ spec:
                   is not issued is not judged. It needs at least one allowedGroups entry.
                   false or omitted: the identity keeps every group the provider sent.
                 type: boolean
+              providerSignOut:
+                description: |-
+                  ProviderSignOut ends the person's session at the provider when they sign
+                  out (authn#284), server to server and without a question: the portal asks
+                  the provider for a code with prompt=none, and POST /oidc/logout exchanges
+                  it, ends the session and discards the tokens. It needs a provider whose
+                  end-session endpoint takes a refresh token, as Keycloak's does, and
+                  answers 204; the client must get refresh tokens. Omitted: not offered,
+                  and the portal goes to the provider's own sign-out page.
+                properties:
+                  sessions:
+                    default: Current
+                    description: |-
+                      Sessions says which of the person's sessions at the provider end.
+                      Current: the one of the browser that signs out. The provider ends it for
+                      every application that shares it.
+                    enum:
+                    - Current
+                    type: string
+                type: object
               redirectURI:
                 type: string
               restActionRef:
@@ -291,9 +311,9 @@ spec:
                 description: |-
                   TLSCA names a Secret key holding the PEM certificate(s) of the CA that
                   signs the provider's certificate, trusted instead of the system roots for
-                  every call authn makes to the provider: discovery, token, UserInfo and
-                  signing keys. Set it for a provider with a private CA; omitted, the
-                  system roots verify it.
+                  every call authn makes to the provider: discovery, token, UserInfo,
+                  signing keys and end-session. Set it for a provider with a private CA;
+                  omitted, the system roots verify it.
                 properties:
                   key:
                     description: The key to select.

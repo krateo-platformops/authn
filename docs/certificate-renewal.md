@@ -155,7 +155,7 @@ check the identity provider again in between: it learns who someone is at login 
 (see the section above).
 
 Measured by [`leaver.sh`](../go/authn/hack/e2e/keycloak/README.md#the-leaver-access-e2e) on kind with the setting at `10m`
-(authn#250, run on the pull request; Keycloak 26.4): a person who signed in 10 seconds before they were disabled
+(authn#250, run on the pull request on 22 December with Keycloak 26.8.3): a person who signed in 10 seconds before they were disabled
 - was still answered after the disable: the token `403 stepup_missing` (a valid session token), the kubeconfig `200`;
 - was refused when the lifetime ended, not before and not later than the poll that followed: the kubeconfig `401 Unauthorized`
   from the apiserver at the certificate's `NotAfter` (591 s after the disable), the token `401 token_invalid` within the next 10 s

@@ -172,6 +172,12 @@ func (r *strategiesRoute) forOIDC(ctx context.Context, log zerolog.Logger) ([]st
 			log.Warn().Err(err).Str("name", x.Name).Msg("second factor sign-in not advertised")
 		}
 		maps.Copy(ext, secondFactor)
+		// How a sign-out ends the provider's session too (authn#284).
+		signOut, err := authoidc.SignOutExtensions(x.Spec.ProviderSignOut, x.Spec.EndSessionURL, x.Spec.AuthorizationURL)
+		if err != nil {
+			log.Warn().Err(err).Str("name", x.Name).Msg("sign-out at the provider not advertised")
+		}
+		maps.Copy(ext, signOut)
 
 		res = append(res, strategy{
 			Kind:       "oidc",

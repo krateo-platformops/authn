@@ -973,6 +973,129 @@
         ]
       }
     },
+    "/oidc/logout": {
+      "post": {
+        "summary": "End the provider's session of the browser that signs out",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "provider ended: the provider confirmed it, and scope says which sessions (session: this browser's). none: the browser's session at the provider is somebody else's, and nothing was ended. unconfirmed: go to the provider's own sign-out page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "provider"
+                  ],
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "ended",
+                        "none",
+                        "unconfirmed"
+                      ]
+                    },
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "session"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "MissingConfigName, MissingAuthorizationCode or MissingCodeVerifier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer, TokenExpired or TokenInvalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "NotAPerson, or ProviderSignOutNotEnabled: the OIDCConfig has no spec.providerSignOut, or its provider no end-session endpoint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No OIDCConfig of that name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The configuration couldn't be read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "description": "Called after POST /logout, with the same bearer (the person's own token, ended or not) and a code from extensions.signOutAuthCodeURL of GET /strategies. The code is exchanged, the session it stands for is ended at the provider if it is this person's own, and the tokens are discarded: nothing is issued.",
+        "operationId": "oidcLogout",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The name of the OIDCConfig.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Auth-Code",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Code-Verifier",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/token": {
       "post": {
         "summary": "OAuth 2.0 token endpoint: client credentials grant (RFC 6749 section 4.4)",

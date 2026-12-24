@@ -48,6 +48,11 @@ Curated history, newest first. Durable decisions live in
   one after 20. With a slow signer the credential was stored and the caller got a connection that ended without a status. The wait now ends 10 seconds
   before the listener's limit: the caller gets `500 IssuanceFailed`, and nothing is stored (authn#287).
 
+## 2026-12-23 (unreleased) — a sign-out ends the provider's session too (authn#284)
+- **Added:** OIDCConfig `spec.providerSignOut` and `POST /oidc/logout`: after `POST /logout` the portal ends this browser's session at the identity
+  provider without a question, and is told whether the provider confirmed it. Off by default; needs a provider that ends a session by refresh token, as
+  Keycloak does. `/strategies` carries `signOutAuthCodeURL` and `signOutPath` where it is on.
+
 ## 2026-12-23 (unreleased) — sign out everywhere (authn#192)
 - **Added:** `POST /logout` on the public listener: a person ends all of their own sign-ins, on every device, with their own token. No block. It answers
   once a new sign-in is accepted again.
