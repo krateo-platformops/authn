@@ -49,6 +49,8 @@ jobs:
     name: kubectl-krateo-pam / test (macos)
     # Intel: jobs for the arm64 runners (macos-latest) were cancelled for lack of capacity. The code under test is the same on both.
     runs-on: macos-26-intel
+    # Usually 2 to 3 minutes. Without a limit a hanging runner blocks the pull request or the release for six hours.
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
