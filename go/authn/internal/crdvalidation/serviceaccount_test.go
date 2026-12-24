@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/audit"
+	"github.com/krateo-platformops/authn/internal/userstatus"
 	"github.com/krateo-platformops/plumbing/e2e"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -45,6 +46,8 @@ func TestMain(m *testing.M) {
 		envfuncs.SetupCRDs("../../crds", "ldap.authn.krateo.io_ldapconfigs.yaml"),
 		envfuncs.SetupCRDs("../../crds", "oidc.authn.krateo.io_oidcconfigs.yaml"),
 		envfuncs.SetupCRDs("../../crds", "person.authn.krateo.io_people.yaml"),
+		envfuncs.SetupCRDs("../../crds", "basic.authn.krateo.io_users.yaml"),
+		waitServed(userstatus.GVR),
 		waitServed(mappings),
 		waitServed(ldapConfigs),
 		waitServed(oidcConfigs),

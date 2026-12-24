@@ -111,8 +111,9 @@ func TestPersonValidation(t *testing.T) {
 	testenv.Test(t, f)
 }
 
-// applyYAML creates every object of a rendered manifest, namespaced or not.
-func applyYAML(ctx context.Context, t *testing.T, rc *rest.Config, manifest string) {
+// applyYAML creates every object of a rendered manifest, namespaced or not. A
+// namespaced one that names no namespace goes to ns, as helm does it.
+func applyYAML(ctx context.Context, t *testing.T, rc *rest.Config, ns, manifest string) {
 	t.Helper()
 	disco, err := discovery.NewDiscoveryClientForConfig(rc)
 	require.NoError(t, err)
@@ -133,11 +134,30 @@ func applyYAML(ctx context.Context, t *testing.T, rc *rest.Config, manifest stri
 		require.NoError(t, err, "%s", gvk)
 		var ri dynamic.ResourceInterface = dyn.Resource(m.Resource)
 		if m.Scope.Name() == "namespace" {
+			if u.GetNamespace() == "" {
+				u.SetNamespace(ns)
+			}
 			ri = dyn.Resource(m.Resource).Namespace(u.GetNamespace())
 		}
 		_, err = ri.Create(ctx, u, metav1.CreateOptions{})
 		require.NoError(t, err, "%s %s", gvk.Kind, u.GetName())
 	}
+}
+
+// renderChart renders authn's chart as release authn in ns.
+func renderChart(t *testing.T, ns string, args ...string) string {
+	t.Helper()
+	helm, err := exec.LookPath("helm")
+	require.NoError(t, err, "helm is needed to render the chart")
+	dst := filepath.Join(t.TempDir(), "authn")
+	require.NoError(t, exec.Command("cp", "-R", filepath.Join("..", "..", "..", "..", "helm", "authn"), dst).Run())
+	chartYAML, err := os.ReadFile(filepath.Join(dst, "Chart.yaml"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dst, "Chart.yaml"),
+		[]byte(strings.NewReplacer("CHART_VERSION", "0.0.0", "APP_VERSION", "0.0.0").Replace(string(chartYAML))), 0o644))
+	out, err := exec.Command(helm, append([]string{"template", "authn", dst, "--namespace", ns, "--kube-version", "1.32.0"}, args...)...).CombinedOutput()
+	require.NoError(t, err, string(out))
+	return string(out)
 }
 
 // The chart's people.yaml on a real apiserver: authn's ServiceAccount creates
@@ -146,24 +166,11 @@ func applyYAML(ctx context.Context, t *testing.T, rc *rest.Config, manifest stri
 // admission policy; a delete by anybody else is left to RBAC; and the reader
 // Role reads and writes nothing.
 func TestPersonRoleAndPolicy(t *testing.T) {
-	helm, err := exec.LookPath("helm")
-	require.NoError(t, err, "helm is needed to render the chart")
 	f := features.New("people role and admission policy").
 		Assess("who may write", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
 			const peopleNS, authnNS = "people-policy", "authn-system"
-			chart := filepath.Join("..", "..", "..", "..", "helm", "authn")
-			dst := filepath.Join(t.TempDir(), "authn")
-			require.NoError(t, exec.Command("cp", "-R", chart, dst).Run())
-			chartYAML, err := os.ReadFile(filepath.Join(dst, "Chart.yaml"))
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(filepath.Join(dst, "Chart.yaml"),
-				[]byte(strings.NewReplacer("CHART_VERSION", "0.0.0", "APP_VERSION", "0.0.0").Replace(string(chartYAML))), 0o644))
-			out, err := exec.Command(helm, "template", "authn", dst, "--namespace", authnNS, "--kube-version", "1.32.0",
-				"--show-only", "templates/people.yaml", "--set", "people.namespace="+peopleNS).CombinedOutput()
-			require.NoError(t, err, string(out))
-
 			admin := cfg.Client().RESTConfig()
-			applyYAML(ctx, t, admin, string(out))
+			applyYAML(ctx, t, admin, authnNS, renderChart(t, authnNS, "--show-only", "templates/people.yaml", "--set", "people.namespace="+peopleNS))
 
 			as := func(user string) dynamic.ResourceInterface {
 				rc := rest.CopyConfig(admin)
@@ -180,7 +187,7 @@ func TestPersonRoleAndPolicy(t *testing.T) {
 			}
 
 			// A user with every right on people by RBAC: only the policy stops them.
-			applyYAML(ctx, t, admin, `apiVersion: rbac.authorization.k8s.io/v1
+			applyYAML(ctx, t, admin, authnNS, `apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: everything, namespace: `+peopleNS+`}
 rules: [{apiGroups: ["person.authn.krateo.io"], resources: ["people"], verbs: ["*"]}]

@@ -38,6 +38,13 @@ rules:
   - get
   - list
   - watch
+# whether a basic User's name is its own (condition NameAvailable)
+- apiGroups:
+  - basic.authn.krateo.io
+  resources:
+  - users/status
+  verbs:
+  - update
 # krateo oauth.authn crd
 - apiGroups:
   - oauth.authn.krateo.io

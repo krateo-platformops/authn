@@ -27,8 +27,38 @@ type UserSpec struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
+// ConditionNameAvailable is the condition that says whether the User's name is
+// its own to sign in with. False: the name belongs to somebody else, so every
+// sign-in of this User is refused.
+const ConditionNameAvailable = "NameAvailable"
+
+// The reasons of ConditionNameAvailable.
+const (
+	// ReasonNameAvailable: nobody else holds the name.
+	ReasonNameAvailable = "Available"
+	// ReasonNameHeldByAnother: another identity holds the name.
+	ReasonNameHeldByAnother = "HeldByAnotherIdentity"
+	// ReasonNameHeldByEarlierCredential: a credential from before names were
+	// tied to an identity holds the name, and it isn't this User's.
+	ReasonNameHeldByEarlierCredential = "HeldByEarlierCredential"
+)
+
+// UserStatus is what authn found out about the User.
+type UserStatus struct {
+	// Conditions: NameAvailable, written by authn within about a minute. It is
+	// for people to read: a sign-in decides for itself. Absent means unknown.
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
 // +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,categories={krateo,authn,user}
+// +kubebuilder:printcolumn:name="NameAvailable",type=string,JSONPath=`.status.conditions[?(@.type=="NameAvailable")].status`
+// +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="NameAvailable")].reason`,priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // User is a AuthN Service user configuration.
 type User struct {
@@ -36,6 +66,8 @@ type User struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	Spec UserSpec `json:"spec"`
+	// +optional
+	Status UserStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
