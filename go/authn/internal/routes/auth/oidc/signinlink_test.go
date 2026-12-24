@@ -62,7 +62,7 @@ func TestTheRecordNamesTheProvidersSession(t *testing.T) {
 			`"stepUp":` + stepUpGold + `,` + keycloakSecondFactor: http.StatusForbidden,
 		} {
 			t.Run(name+", step-up", func(t *testing.T) {
-				gen := &stepUpGenerator{notAfter: time.Now().Add(time.Hour), real: realgen.NewWith(t, admins(t))}
+				gen := &stepUpGenerator{notAfter: time.Now().Add(12 * time.Minute)}
 				rec := stepUpRequest(t, oidcEnv(t, spec, claims("/devs")), gen)
 				require.Equal(t, code, rec.Code, rec.Body.String())
 				check(t, auditlogtest.Only(t, gen.records))

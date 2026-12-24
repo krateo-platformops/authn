@@ -19,7 +19,7 @@ func TestEveryValueHasASizeLimit(t *testing.T) {
 	refused := func(t *testing.T, req *http.Request) (uri string, ips []string, size int) {
 		t.Helper()
 		r, rec := newRecorder(t)
-		r.Refused(req, Attempt{Action: audit.ActionAuthnLoginOIDC, Cause: SignInCodeRejected})
+		r.Refused(req, Attempt{Action: audit.ActionAuthnLoginOIDC, Cause: SignInCodeRefused})
 		r.wg.Wait()
 		got := audittest.Attributes(rec.Only(t))
 		for _, kv := range got {
