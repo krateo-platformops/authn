@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-25 — 0.100.0: a sign-in takes a ninth of the CPU
+- **Changed:** the key of every client certificate that authn requests is ECDSA P-256, not RSA with 2048 bits. A sign-in costs authn about 10 ms of
+  CPU, not 80 ([numbers](./configuration.md#memory-and-cpu)). The key that signs tokens stays RSA. Existing credentials keep working until they expire.
+
 ## 2026-12-24 — 0.99.0: a sign-in says when the person signed in before
 - **Added:** `previousLogin` in the answer of a basic, LDAP, OAuth or OIDC sign-in. It comes from the credential that the sign-in replaces, so it
   needs no object and no right of the person's.

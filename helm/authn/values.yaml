@@ -552,7 +552,7 @@ ingress:
 
 # Requests from measurements (docs/configuration.md, "Memory and CPU"): 14 MiB at rest, 75 MiB at the peak
 # with 1,000 local users and 100 people signing in at once. The CPU request counts when the node is full: it is
-# authn's share then, and signing in gets slow without one. Many people? 250m. No limits: the memory grows with
+# authn's share then, and signing in gets slow without one. More than this brings next to nothing. No limits: the memory grows with
 # the number of users, so a limit that suits everybody doesn't exist. Set one that fits your installation.
 resources:
   requests:
