@@ -14,7 +14,7 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 2026-12-24 (unreleased) — TLS as an option on the public surface
+## 2026-12-24 — 0.95.0: TLS as an option on the public surface
 - **Added:** `tls.issuerRef`, `tls.port` and `tls.edgePort`. authn serves the public routes and the edge listener over TLS too, on ports of their own
   inside the cluster, with a certificate from cert-manager. Off by default. The plain ports stay, so callers move one at a time.
 

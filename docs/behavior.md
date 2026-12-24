@@ -1422,14 +1422,17 @@ not part of it; it has `internal.tls`.
 
 They are extra ports and not a switch, so callers move one at a time:
 
-1. Set `tls.issuerRef`. The pod waits for the Secret `<release>-tls`; nothing changes for anybody.
+1. Set `tls.issuerRef`. The pod waits for the Secret `<release>-tls`; nothing changes for anybody. If it keeps waiting, see
+   [gotchas](./gotchas.md#a-pod-that-waits-for-its-certificate-ignored-and-refused-are-not-the-same).
 2. Move each caller to `https://<release>.<namespace>.svc:8443`, with the issuer's CA from a trust-manager `Bundle`. The proxy in
    front of authn moves from `<release>-edge:8092` to `<release>-edge.<namespace>.svc:8444`.
 
 The network policies treat each TLS port as its plain twin. With `edge.networkPolicy.managedExternally`, add `tls.edgePort` to the
 rule made outside. A rotated certificate is served from the next handshake on, as on the internal listener.
 
-**Going back:** first the callers, to their old address, then the setting or the version. A caller still on a TLS port fails.
+**Going back:** first the callers, to their old address, then the setting. A caller still on a TLS port fails.
+Before going back to a version below 0.95.0, remove the `tls` block from the values: an older chart refuses values it doesn't know. The Secret
+`<release>-tls` stays behind and does no harm.
 
 ### Reserving a username for an identity
 
