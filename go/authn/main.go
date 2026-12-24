@@ -228,7 +228,7 @@ func main() {
 	}
 	// Audit records (AUDIT-4) go over OTLP logs, gated by OTEL_LOGS_ENABLED
 	// (default OTEL_ENABLED). Off, the provider is nil and no record is written.
-	auditLogs, auditShutdown, err := telemetry.SetupLogs(context.Background(), serviceName, Version)
+	auditLogs, auditShutdown, err := telemetry.SetupLogs(context.Background(), serviceName, Version, auditlog.ScopeRequest)
 	if err != nil {
 		log.Fatal().Err(err).Msg("initializing the OTLP logs pipeline for audit records")
 	}
@@ -649,11 +649,15 @@ func main() {
 	// shutdown means ctx has expired, and a flush on it would export nothing.
 	flushCtx, cancelFlush := context.WithTimeout(context.Background(), flushTimeout)
 	defer cancelFlush()
+	// The audit records first: their queue counts what it could not deliver, and
+	// the metrics carry that count. It leaves the rest time of its own.
+	auditCtx, cancelAudit := context.WithTimeout(flushCtx, auditFlushTimeout)
+	if err := auditShutdown(auditCtx); err != nil {
+		log.Err(err).Msg("flushing audit records")
+	}
+	cancelAudit()
 	if err := otelShutdown(flushCtx); err != nil {
 		log.Err(err).Msg("error shutting down OpenTelemetry")
-	}
-	if err := auditShutdown(flushCtx); err != nil {
-		log.Err(err).Msg("flushing audit records")
 	}
 	// What the one-a-minute limit held back is not lost with the process.
 	telemetry.Current().Flush()

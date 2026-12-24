@@ -152,6 +152,10 @@ func shutdownServers(ctx context.Context, servers ...*http.Server) error {
 // its own context after the servers have drained.
 const flushTimeout = 10 * time.Second
 
+// auditFlushTimeout is the audit records' part of flushTimeout. With a collector
+// that is away they take all of it, and the metrics still get the rest.
+const auditFlushTimeout = 7 * time.Second
+
 // wrapListeners instruments all three handlers (each request is a server span
 // and counts in http.server.*, when those pipelines are opted in) and gives the
 // public and the edge one CORS when corsOn: the edge listener is the public
