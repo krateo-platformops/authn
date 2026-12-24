@@ -248,13 +248,14 @@ func (r *TokenKeysResolver) TokenKeys(ctx context.Context, name string) (OIDCTok
 // that gives up stops waiting without abandoning the fetch for the others.
 func (r *DiscoveryCache) discovery(ctx context.Context, cli *http.Client, url string) (DiscoveryEndpointResponse, error) {
 	key := documentKey{client: cli, url: url}
-	r.mu.Lock()
-	c, ok := r.docs[key]
-	r.mu.Unlock()
-	if ok && r.now().Before(c.until) {
+	if c, ok := r.fresh(key); ok {
 		return c.doc, c.err
 	}
 	fetched := r.flight.DoChan(fmt.Sprintf("%p %s", cli, url), func() (any, error) {
+		// Another caller's fetch may have ended between the look above and here.
+		if c, ok := r.fresh(key); ok {
+			return c.doc, c.err
+		}
 		doc, err := fetchDiscovery(context.WithoutCancel(ctx), cli, url)
 		until := r.now().Add(DiscoveryTTL)
 		if err != nil {
@@ -273,6 +274,14 @@ func (r *DiscoveryCache) discovery(ctx context.Context, cli *http.Client, url st
 	case <-ctx.Done():
 		return DiscoveryEndpointResponse{}, fmt.Errorf("%w: %v", ErrDiscoveryFailed, ctx.Err())
 	}
+}
+
+// fresh is the cached outcome for key, while it lasts.
+func (r *DiscoveryCache) fresh(key documentKey) (cachedDiscovery, bool) {
+	r.mu.Lock()
+	c, ok := r.docs[key]
+	r.mu.Unlock()
+	return c, ok && r.now().Before(c.until)
 }
 
 // tokenKeys is cfg's OIDCTokenKeys, its discovery document read by discover.

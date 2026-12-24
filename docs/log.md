@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-24 (unreleased) — built with the current Go
+- **Security:** the `kubectl-krateo-pam` archives were built with Go 1.26.0, whatever was current; they now take the newest 1.26 release, as the server
+  image always has. Install the plugin again to get it.
+- **Changed:** `golang.org/x/net` v0.64.0 (GO-2026-7051, GO-2026-7052). Tests and scans run on Go 1.26.12.
+- **Fixed:** two requests at the end of a discovery fetch could fetch the document a second time. Only the extra request; the answer was right.
+
 ## 2026-12-24 (unreleased) — an identity provider with a private CA
 - **Added:** `OIDCConfig.spec.tlsCA`, a Secret key with the CA that signs the provider's certificate, as `LDAPConfig` has it. It is trusted instead of
   the system roots for every call to that provider: discovery, token, UserInfo and signing keys. Omitted, nothing changes. Verification can't be
