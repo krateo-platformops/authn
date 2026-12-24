@@ -304,7 +304,8 @@ With `tls.issuerRef` or `internal.tls.issuerRef` set, a new pod waits (`FailedMo
 certificate. The old pod keeps serving meanwhile. Where a policy such as approver-policy decides about certificate requests:
 - **No policy covers the namespace:** the request waits, and is issued as soon as the policy is fixed.
 - **A policy refuses it** (it covers the namespace, not the names): after you fix the policy nothing happens, because cert-manager waits an hour or
-  longer before it asks again. Renew by hand (`cmctl renew <release>-tls`) and look at the result; in one measurement a second renewal was needed.
+  longer before it asks again. Delete the `Denied` CertificateRequest, then run `cmctl renew <release>-tls` once: issued at once in one
+  measurement. Without the deletion a second renewal was needed in an earlier one.
 
 A policy has to allow the names `<release>` and `<release>-edge` (with `internal.tls`: `<release>-internal`), each alone and with `.<namespace>`,
 `.<namespace>.svc` and `.<namespace>.svc.cluster.local`, the usages `server auth` and `digital signature`, and an ECDSA key. A renewed certificate

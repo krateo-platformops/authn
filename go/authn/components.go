@@ -64,6 +64,9 @@ type componentConfig struct {
 // runs).
 type components struct {
 	Generator kubeconfig.Generator
+	// RequestConfig is what everything that serves a request builds its
+	// Kubernetes clients from (requestConfig).
+	RequestConfig *rest.Config
 	// People writes the Person objects: the generator's sign-ins and step-ups,
 	// and the reserve and release routes. Nil when people.namespace is empty.
 	People *people.Recorder
@@ -77,9 +80,22 @@ type components struct {
 	Backfill             identitybackfill.Options
 }
 
+// requestConfig is a copy of rc without client-go's own limit of 5 requests a
+// second. A client that serves requests is shared by all of them, and a sign-in
+// sends several: with the limit, a few people signing in at the same moment wait
+// for each other until the reads of the block run out of time, and are refused.
+// The API server limits its callers itself (API Priority and Fairness). Work in
+// the background keeps rc, and with it the limit.
+func requestConfig(rc *rest.Config) *rest.Config {
+	out := rest.CopyConfig(rc)
+	out.QPS = -1
+	return out
+}
+
 // newComponents builds them, each with c.Naming. main calls only this, so
 // TestNewComponentsGiveEveryComponentTheNaming pins the wiring.
 func newComponents(c componentConfig) components {
+	forRequests := requestConfig(c.RestConfig)
 	genOpts := []kubeconfig.GeneratorOption{
 		kubeconfig.Naming(c.Naming),
 		kubeconfig.KubernetesURL(c.KubernetesURL),
@@ -90,7 +106,7 @@ func newComponents(c componentConfig) components {
 		kubeconfig.WithGroupNames(c.GroupNames),
 	}
 	if c.LoginTimesNamespace != "" {
-		if cli, err := kubernetes.NewForConfig(c.RestConfig); err != nil {
+		if cli, err := kubernetes.NewForConfig(forRequests); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the sign-in times client", err)).Msg("sign-in times are not recorded")
 		} else {
 			genOpts = append(genOpts, kubeconfig.LoginTimes(&logintimes.Recorder{Client: cli, Namespace: c.LoginTimesNamespace, Log: c.Log}))
@@ -100,7 +116,7 @@ func newComponents(c componentConfig) components {
 	var blocks kubeconfig.BlockReader
 	var reconcileStore people.Store
 	if c.PeopleNamespace != "" {
-		if cli, err := dynamic.NewForConfig(c.RestConfig); err != nil {
+		if cli, err := dynamic.NewForConfig(forRequests); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
 		} else {
 			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups}
@@ -109,8 +125,8 @@ func newComponents(c componentConfig) components {
 			genOpts = append(genOpts, kubeconfig.People(recorder), kubeconfig.Blocks(blocker))
 		}
 		// The leader's reconcile has a client of its own: a pass over many
-		// people must not use up the rate limit the sign-ins write with.
-		if cli, err := dynamic.NewForConfig(rest.CopyConfig(c.RestConfig)); err != nil {
+		// people must not take the API server's time from the sign-ins.
+		if cli, err := dynamic.NewForConfig(c.RestConfig); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the Person reconcile client", err)).Msg("people are not reconciled")
 		} else {
 			reconcileStore = people.NewStore(cli, c.PeopleNamespace)
@@ -120,7 +136,8 @@ func newComponents(c componentConfig) components {
 		People:               recorder,
 		Blocks:               blocks,
 		PeopleReconcileStore: reconcileStore,
-		Generator:            kubeconfig.NewGenerator(c.RestConfig, genOpts...),
+		Generator:            kubeconfig.NewGenerator(forRequests, genOpts...),
+		RequestConfig:        forRequests,
 		Renewer: certrenewal.Options{
 			RestConfig: c.RestConfig,
 			Namespace:  c.StorageNamespace,

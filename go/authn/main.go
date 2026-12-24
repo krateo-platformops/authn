@@ -389,7 +389,7 @@ func main() {
 		DelegationPolicies:     delegationPolicies,
 		GroupNames:             groupNames,
 		PublicURL:              *publicURL,
-		RestConfig:             cfg,
+		RestConfig:             comps.RequestConfig,
 		Generator:              gen,
 		PrivateKey:             privateKey,
 		KeyID:                  *jwtKeyID,

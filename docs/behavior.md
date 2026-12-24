@@ -1093,6 +1093,18 @@ or a log line.
 | identity backfill at startup, exact naming on (background) | `authn.identity.inconsistent` | a `-clientconfig` Secret holding an identity key with another value, left as found | `update` (denied, `kept_existing_value`, one per key; no method, no status code) |
 | authn's own identity annotations (background) | `authn.servicecert.annotated` | authn's `-clientconfig` Secret | `update` |
 
+**Is a record complete?** Some records name no person or no object on purpose. For a reader that counts gaps:
+
+- **A target is one of three things:** an object (`krateo.audit.object_ref.resource`), a server (`server.address`) or the path of the
+  call (`url.path`). A call that isn't about one object has the path: `token.exchange`, `authn.logout`, `authn.session.end` and
+  `.unblock`, a refused sign-in (its account, when one is known, is `krateo.audit.affected_user.name`).
+- **A summary of repeated attempts** (`krateo.audit.repeated.count`) names no person and no target: it stands for many.
+- **Nobody is known** when a sign-in is refused with `bad_credentials`, `unknown_account`, `ambiguous_account`, `code_rejected` or
+  `id_token_rejected`, and an exchange with `subject_token_invalid` or `subject_token_expired`.
+- **Everything else that is missing is named in `krateo.audit.incomplete`, and is a gap**, with one exception: a call refused with
+  `no_mapping`, `ambiguous_mapping` or `not_a_service_account` whose value is exactly `verb,method`. authn refused before it knew
+  what it would have done.
+
 **Where the client was (`krateo.request.client_address`, authn#252).** Every record of a received request
 (the table's request rows, never the background ones) says where the request came from in
 `krateo.request.source_ips`: every `X-Forwarded-For` entry it carried, from any hop or from the client itself, then

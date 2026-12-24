@@ -185,6 +185,29 @@ func TestUnmappedCarriesTheClaimOnlyOnASignIn(t *testing.T) {
 	}
 }
 
+// A caller refused for its mapping names no verb and no method: authn never got
+// as far as knowing what it would have done. Readers that count gaps, the
+// portal's audit page among them, compare the whole text of
+// krateo.audit.incomplete with these reasons (docs/behavior.md, "Is a record
+// complete?"): tell them before it changes.
+func TestARefusedMappingMarksVerbAndMethod(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	for _, why := range []MappingDenial{MappingMissing, MappingAmbiguous, NotAServiceAccount} {
+		for action, record := range map[string]func(*Recorder, string){
+			LoginAction(storage.StrategyServiceAccount): func(r *Recorder, a string) { r.Unmapped(get("/x"), a, "u", "", audit.OutcomeDenied, why, 0) },
+			ActionDelegate:        func(r *Recorder, a string) { r.Unmapped(get("/x"), a, "u", "", audit.OutcomeDenied, why, 0) },
+			ActionUsernameCheck:   func(r *Recorder, a string) { r.Unmapped(get("/x"), a, "u", "", audit.OutcomeDenied, why, 0) },
+			ActionUsernameReserve: func(r *Recorder, a string) { r.ReservationUnmapped(get("/x"), a, "u", audit.OutcomeDenied, why, 0) },
+			ActionSessionEnd:      func(r *Recorder, a string) { r.SessionUnmapped(get("/x"), a, "u", audit.OutcomeDenied, why, 0) },
+		} {
+			r, rec := newRecorder(t)
+			record(r, action)
+			v, _ := attr(t, audittest.Attributes(rec.Only(t)), audit.KeyIncomplete)
+			assert.Equal(t, "verb,method", v.AsString(), "%s, %s", action, why)
+		}
+	}
+}
+
 // The scope is the one audit's schema lists as authn's request population.
 func TestRecorderScope(t *testing.T) {
 	rec := audittest.NewRecorder(t)
