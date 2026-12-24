@@ -1107,12 +1107,10 @@ or a log line.
   `no_mapping`, `ambiguous_mapping` or `not_a_service_account` whose value is exactly `actor_class,verb,method`: only the
   mapping says the caller's class, and authn refused before it knew what it would have done.
 
-**Every value of a record has a size limit** (the audit library's, v0.33.0), and the record says what was cut. `krateo.request.uri` has at
-most 4096 bytes and only the first `name` of a query, the one the route reads; a longer one is marked `value_length`.
-`krateo.request.source_ips` has at most 32 entries and 2048 bytes: the last ones stay, the TCP peer always, and the record is marked
-`source_ips_cut`. A `User-Agent` over 1024 bytes ends in `...TRUNCATED`, without a mark. The other marks (`name_cut`, `roles_cut`,
-`value_left_out`) are gaps: a name was cut, a person has more groups than the record holds (`krateo.audit.user.roles_count` has the
-number), or a value was too long to write. One export request holds at most 64 records.
+**Every value of a record has a size limit** (the audit library's, v0.33.0), and the record says what was shortened. `value_length` and
+`source_ips_cut` mean that details were shortened. `name_cut`, `roles_cut` and `value_left_out` are gaps: a name isn't complete, the
+list of groups isn't (`krateo.audit.user.roles_count` has the number), or a value isn't in the record. Of a query, `krateo.request.uri`
+has only the first `name`, the one the route reads.
 
 **Where the client was (`krateo.request.client_address`, authn#252).** Every record of a received request
 (the table's request rows, never the background ones) says where the request came from in

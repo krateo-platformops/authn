@@ -15,9 +15,8 @@ Curated history, newest first. Durable decisions live in
 [gotchas](./gotchas.md).
 
 ## 2026-12-24 — 0.98.0: a record says what was shortened
-- **Audit** (v0.33.0): the audit library now sets the size limits of every value, and marks a record in which something was cut
-  ([which marks are gaps](./behavior.md#audit-records)). authn's own limits for the request's address and the client addresses are gone. One client
-  address that is too long is cut and keeps its place; until now it and everything before it were left out.
+- **Audit** (v0.33.0): the limits for the length of logged request fields now come from the audit library, and a record says when a value was
+  shortened ([which marks are gaps](./behavior.md#audit-records)).
 
 ## 2026-12-24 — 0.97.0: which usernames an identity has, and which provider session a sign-in came from
 - **Added:** `POST /usernames/lookup` on the internal listener, for a service with `spec.usernameLookup.allowed`: the usernames that belong to an
