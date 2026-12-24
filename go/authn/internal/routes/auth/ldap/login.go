@@ -155,6 +155,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			JwtPrivateKey: r.jwtPrivateKey,
 			JwtKeyID:      r.jwtKeyID,
 			CertNotAfter:  issued.NotAfter,
+			PreviousLogin: issued.Secret.PreviousLogin,
 			Principal:     jwtutil.PrincipalHuman,
 		}); err != nil {
 			// Success has already answered with IssuanceFailed.

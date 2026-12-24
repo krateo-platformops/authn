@@ -180,6 +180,7 @@ func TestHandlerOmitsKubeconfigFromResponse(t *testing.T) {
 	assert.Contains(t, out, "user")
 	assert.True(t, strings.Contains(string(out["groups"]), "krateo:cdc"))
 	assert.JSONEq(t, `{"kind":"serviceaccount"}`, string(out["strategy"]))
+	assert.NotContains(t, out, "previousLogin", "a service is no person")
 }
 
 // Every failure carries a machine-readable cause in details.causes, and its

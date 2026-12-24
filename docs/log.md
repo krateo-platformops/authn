@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-24 — 0.99.0: a sign-in says when the person signed in before
+- **Added:** `previousLogin` in the answer of a basic, LDAP, OAuth or OIDC sign-in. It comes from the credential that the sign-in replaces, so it
+  needs no object and no right of the person's.
+- **Going away:** `loginTimes.namespace`, which gives every person a RoleBinding of their own. Unsetting it now removes its namespace with everything in it;
+  before, the namespace was kept. Two steps: upgrade with the value still set, then unset it.
+
 ## 2026-12-24 — 0.98.0: signing in on a full node, and a record says what was shortened
 - **Changed:** the chart's default CPU request is `100m`, not `50m`: on a node whose CPUs are all in use, sign-ins take half as long
   ([numbers](./configuration.md#memory-and-cpu)). Your own `resources` win.

@@ -181,6 +181,10 @@ type Written struct {
 	// write, set by a delegated credential's (authn#181): the new one's, or
 	// the existing one's when it was kept. Zero otherwise.
 	NotAfter time.Time
+	// PreviousLogin is when the session credential this write replaced was
+	// issued: the person's sign-in before this one. Zero at a first sign-in,
+	// and when the replaced one doesn't say or came from another strategy.
+	PreviousLogin time.Time
 	// Blocked is whether the Secret stored carries the block
 	// (BlockedAnnotation): one set between the check and the write.
 	Blocked bool
@@ -281,6 +285,18 @@ func (st *secretStore) Put(name string, nfo *AuthInfo) (Written, error) {
 	}
 
 	return st.replace(ns, name, &sec, nfo, w)
+}
+
+// previousLogin is when the credential in have was issued. A name that moved to
+// a new identity (docs/behavior.md) keeps its Secret, so a credential of another
+// strategy says nothing about this person.
+func previousLogin(have *corev1.Secret, strategy Strategy) time.Time {
+	ann := have.GetAnnotations()
+	if ann[StrategyAnnotation] != string(strategy) {
+		return time.Time{}
+	}
+	at, _ := time.Parse(time.RFC3339, ann[IssuedAtAnnotation])
+	return at
 }
 
 // putAttempts bounds how often a write that lost a race with another one (a
@@ -422,6 +438,9 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 		}
 		if err != nil {
 			return written(w, "update", code, nil), kerr.Wrap("updating the credential Secret", err)
+		}
+		if !nfo.StepUp {
+			w.PreviousLogin = previousLogin(have, nfo.Strategy)
 		}
 		return written(w, "update", code, sec), nil
 	}

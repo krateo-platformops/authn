@@ -53,6 +53,7 @@ func TestLoginNamesItsStrategy(t *testing.T) {
 	rec := loginRequest(t, oidcEnv(t, "", map[string]any{}), gen)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), `"strategy":{"kind":"oidc","name":"kc"}`)
+	assert.Contains(t, rec.Body.String(), `"previousLogin":"2026-12-23T10:00:00Z"`)
 }
 
 // UserInfo is asked only for the profile claims the ID token omits; what it

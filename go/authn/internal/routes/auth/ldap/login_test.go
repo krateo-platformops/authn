@@ -430,6 +430,7 @@ func TestLoginSucceeds(t *testing.T) {
 	assert.Equal(t, 1, got.minted)
 	assert.True(t, got.tokened)
 	assert.Contains(t, got.body, `"strategy":{"kind":"ldap","name":"corp"}`)
+	assert.Contains(t, got.body, `"previousLogin":"2026-12-23T10:00:00Z"`)
 }
 
 // A user the directory verified (the bind succeeded) whose name the name guard

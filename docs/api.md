@@ -305,6 +305,7 @@ Every strategy returns the same shape:
   "user":   { "displayName": "…", "username": "…", "avatarURL": "…" },
   "groups": ["…"],
   "strategy": { "kind": "oidc", "name": "keycloak" },
+  "previousLogin": "2026-12-23T10:00:00Z",
   "data":   { "kind": "Config", "…": "the per-user kubeconfig" }
 }
 ```
@@ -316,6 +317,9 @@ name (absent for `basic` and `serviceaccount`). So `kind` and `name` find the se
 offers a step-up. A session issued by an older authn has no `strategy`. It describes the
 session for a client's display logic, and authorizes nothing. `POST /oidc/stepup` returns
 no `strategy`, since its token is not a session.
+
+`previousLogin` is when the person signed in the time before (RFC 3339, UTC), for a page that shows what happened
+since. It's absent at a first sign-in, for a service and on a step-up. It isn't in the token.
 
 `groups` of a basic, ldap, oauth or oidc login (and of the JWT and the certificate's `O=`)
 end with the reserved group `krateo:principal:human`, which authn adds to every person's

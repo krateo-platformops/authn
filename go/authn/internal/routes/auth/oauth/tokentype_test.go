@@ -76,6 +76,7 @@ func TestLoginAcceptsTheBearerTypeInAnyCase(t *testing.T) {
 				assert.True(t, snowplowCalled)
 				assert.Equal(t, 1, gen.calls)
 				assert.Contains(t, rec.Body.String(), `"strategy":{"kind":"oauth","name":"gh"}`)
+				assert.Contains(t, rec.Body.String(), `"previousLogin":"2026-12-23T10:00:00Z"`)
 			} else {
 				assert.False(t, snowplowCalled, "a non-bearer token never reaches the RESTAction")
 				assert.Zero(t, gen.calls)

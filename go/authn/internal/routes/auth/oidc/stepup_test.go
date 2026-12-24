@@ -269,6 +269,7 @@ func TestStepUpGrantsAShortLivedCredential(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	assert.NotContains(t, out, "data", "no kubeconfig in the response")
 	assert.NotContains(t, out, "strategy", "a step-up token is not a session")
+	assert.NotContains(t, out, "previousLogin", "a step-up is no sign-in")
 
 	var tok string
 	require.NoError(t, json.Unmarshal(out["accessToken"], &tok))
