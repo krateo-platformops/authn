@@ -96,7 +96,8 @@ type NameCheck struct {
 // is expected's, without learning who else holds a name it doesn't (whether
 // the person has signed in is CheckUsernameDetail's SignedIn: a claim alone
 // may be a reservation nobody has used).
-// With expected "", or for any other answer, ClaimedBy is "".
+// With expected "", or for any other answer, ClaimedBy is "". A name authn
+// wouldn't issue is claimed too when it is expected's own (ownOr).
 //
 // With exact naming (authn#140) a name is invalid when its Secret can't be
 // named after it exactly (endpoints.ExactSecretName), as a sign-in from an
@@ -156,6 +157,29 @@ func signedInUnder(ctx context.Context, lookup NameLookup, naming storage.Naming
 	return false, nil
 }
 
+// ownOr answers a name authn wouldn't issue today (why). An identity can hold
+// one all the same: LDAP's uid is issued as it is with legacy naming, and exact
+// naming or a longer reserved list can come after the sign-in. So a caller that
+// expects the identity is told that the name is its own, as NamesOf lists it:
+// the Secret carries expected's claim and was issued to exactly this username
+// (its name is a lossy rewrite, and may be another username's). Everybody else
+// is answered why, whoever holds the name.
+func ownOr(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string, why Unavailable) (Unavailable, ClaimedBy, error) {
+	if username == "" || expected == "" {
+		return why, "", nil
+	}
+	for _, name := range naming.SessionNames(username) {
+		sec, err := lookup.Secret(ctx, name)
+		if err != nil {
+			return "", "", err
+		}
+		if sec != nil && storage.SameClaim(sec.GetAnnotations()[storage.ClaimAnnotation], expected) && storage.IssuedTo(sec) == username {
+			return UnavailableClaimed, ClaimedByYou, nil
+		}
+	}
+	return why, "", nil
+}
+
 func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (Unavailable, ClaimedBy, error) {
 	if lookup == nil {
 		return "", "", errors.New("no name lookup")
@@ -163,7 +187,7 @@ func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 	// Reserved first, so a reserved name is reported as such and not as an
 	// invalid shape (usernames.Check refuses both).
 	if username != "" && reservedName(username) {
-		return UnavailableReserved, "", nil
+		return ownOr(ctx, lookup, naming, username, expected, UnavailableReserved)
 	}
 	// claimed answers a name held by the claim have: whose it is, when the
 	// caller expects someone.
@@ -179,7 +203,7 @@ func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 	}
 	if naming.Exact {
 		if !naming.Issuable(username) {
-			return UnavailableInvalid, "", nil
+			return ownOr(ctx, lookup, naming, username, expected, UnavailableInvalid)
 		}
 		for i, name := range naming.SessionNames(username) {
 			sec, err := lookup.Secret(ctx, name)
@@ -196,7 +220,7 @@ func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 		}
 	} else {
 		if err := usernames.Check(username); err != nil {
-			return UnavailableInvalid, "", nil
+			return ownOr(ctx, lookup, naming, username, expected, UnavailableInvalid)
 		}
 		sec, err := lookup.SessionSecret(ctx, username)
 		if err != nil {
