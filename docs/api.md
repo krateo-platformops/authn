@@ -522,7 +522,7 @@ Callers are matched by the mapping's name only. See
 ### `/pam/exchange` failures
 
 The causes are lowercase enum values, one per refusal, so a caller or an audit consumer can tell them apart;
-they are added, never renamed. Every refusal is logged (cause, code, `session.id`; never an identity, a
+they are added, never renamed. Refusals are logged (cause, code, `session.id`; never an identity, a
 token or a credential) and audited (one record per exchange of a verified requester, issued, refused or
 failed). The checks run in this order, and the first that refuses answers.
 
@@ -544,7 +544,7 @@ failed). The checks run in this order, and the first that refuses answers.
 
 ### `/exchange` failures
 
-The causes are lowercase enum values, one per refusal; they are added, never renamed. Every refusal is logged
+The causes are lowercase enum values, one per refusal; they are added, never renamed. Refusals are logged
 (cause, code, `session.id`; never an identity, a token or a body) and audited (one record per exchange of a
 verified requester, issued, refused or failed; none when the token does not verify). The checks run in this
 order, and the first that refuses answers.

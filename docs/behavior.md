@@ -239,7 +239,7 @@ Order of checks (each refusal is the cause of that name in [api](./api.md#exchan
 
 1. **The bearer.** Missing: `token_missing`.
 2. **The token.** Verified against authn's current and previous keys, `exp` required, a `username` present;
-   else `token_invalid`. From here the requester is verified and every outcome is audited.
+   else `token_invalid`. From here the requester is verified, and outcomes are audited.
 3. **The body.** One `audience`, form or JSON, not empty; else `invalid_request`.
 4. **No `aud`.** A token that carries any `aud` is `stepup_missing`: only a person's own session or step-up
    token qualifies, never one already addressed to a hop (break-glass included).
@@ -1388,8 +1388,8 @@ the record names the exact Secret, or none for an invalid name.
 
 A lookup that fails is `503` `UsernameCheckFailed`, never an answer: the caller treats the name
 as unavailable and retries. Only a mapping with `spec.usernameCheck.allowed` may ask, and a
-refused caller learns nothing, since the guard isn't read for it. Every decision about a
-verified caller is an audit record (`authn.username.check`, [Audit records](#audit-records)).
+refused caller learns nothing, since the guard isn't read for it. Decisions about a
+verified caller are audited (`authn.username.check`, [Audit records](#audit-records)).
 
 **Whose claim (`claimant`).** An access-request controller that created an identity (a Keycloak
 user) needs to know when *that* person has signed in, which is a `name_claimed` answer whose
@@ -1531,7 +1531,7 @@ the strategies are `oidc`, `ldap` and `oauth`, the identity sources whose names 
   person's token and an exchange rest on a credential, so a reservation is `SubjectNotSignedIn` until the
   person signs in.
 
-Every decision about an authenticated caller is one audit record (`authn.username.reserve`, verb `create`;
+Decisions about an authenticated caller are audited, one record each (`authn.username.reserve`, verb `create`;
 `authn.username.release`, verb `delete`; actor the caller's mapping, target the name's Secret with its uid
 and resourceVersion when one was written or deleted). No log line names the caller, the name or the claimant.
 
@@ -1948,7 +1948,7 @@ to be; it is the one truth. The label `identity.krateo.io/access=none` on a name
 access"; rules about namespaces read it. A `Person` that is `Blocked` means "this account may not sign in on this
 installation"; rules about signing in read it. Neither of the two is derived from the other.
 
-**What is recorded.** Every call of a verified service is one audit record, `authn.session.end` or
+**What is recorded.** Calls of a verified service are audited, one record each: `authn.session.end` or
 `authn.session.unblock`, whether it succeeded, was refused or failed. The service is `user.name`, the person is
 `krateo.audit.affected_user.name` (missing only when the request named none that can be read), and the identity is the one
 on the person's Secret, never what the caller typed. An end says how many credentials it removed
@@ -2016,7 +2016,7 @@ A Secret is stripped only when **all** hold; otherwise it is left as it is:
 
 An admission policy may refuse the update (a trial-expiry policy on clientconfig writes,
 say): the pass counts it as `refused`, logs its class, and carries on. A Secret already
-stripped is not written again. Every write is an audit record,
+stripped is not written again. Writes are audited,
 `authn.credential.stripped` (see [Audit records](#audit-records)). Each pass logs one line,
 `credential strip done`, with `scanned`, `stripped`, `kept`, `refused` and `conflicts`
 (whole-pass counts), and a warn line per Secret kept or refused, by `secret.uid` only. A
