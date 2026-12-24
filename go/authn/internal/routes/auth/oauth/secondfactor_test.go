@@ -82,6 +82,9 @@ func TestLoginRefusesAListedGroupWithoutASecondFactor(t *testing.T) {
 			rec := httptest.NewRecorder()
 			auditlog.Middleware(route.Handler()).ServeHTTP(rec, req)
 			require.Equal(t, tc.code, rec.Code, rec.Body.String())
+			r := auditlogtest.Only(t, records)
+			assert.Equal(t, "portal", auditlogtest.String(r, "krateo.audit.identity_provider.client_id"))
+			assert.NotContains(t, auditlogtest.Keys(r), "krateo.audit.identity_provider.session_sha256", "OAuth 2.0 has no ID token")
 			if tc.code == http.StatusOK {
 				assert.Equal(t, 1, real.CSRs())
 				return

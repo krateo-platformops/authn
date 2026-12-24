@@ -360,6 +360,9 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// access-request controller that opted in (spec.usernameCheck).
 		usernames.Route(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
 			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming}),
+		// Which usernames belong to an identity, for a service that opted in
+		// (spec.usernameLookup), authn#279.
+		usernames.LookupRoute(o.RestConfig, usernames.LookupOptions{Audience: o.ServiceAccountAudience, Audit: o.Audit}),
 		// A username reserved for an identity before its first sign-in, and
 		// the reservation released while nobody has signed in under it, for
 		// a service that opted in (spec.usernameReserve).

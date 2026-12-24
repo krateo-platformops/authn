@@ -257,6 +257,7 @@ exactUsernames:
 # Secret that still proves its owner without its certificate is stripped: one
 # with a claim and, with exactUsernames.enabled, the username annotation. A
 # service identity's, authn's own and step-up credentials are never touched.
+# Needs snowplow 1.12.96 or later, which counts a stripped Secret as missing.
 # Off by default. Set this value, never env.AUTHN_STRIP_EXPIRED_CREDENTIALS: the
 # chart refuses both. Rendered even with it off, so upgrading rolls the pod once.
 expiredCredentials:

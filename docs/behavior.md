@@ -239,7 +239,7 @@ Order of checks (each refusal is the cause of that name in [api](./api.md#exchan
 
 1. **The bearer.** Missing: `token_missing`.
 2. **The token.** Verified against authn's current and previous keys, `exp` required, a `username` present;
-   else `token_invalid`. From here the requester is verified and every outcome is audited.
+   else `token_invalid`. From here the requester is verified, and outcomes are audited.
 3. **The body.** One `audience`, form or JSON, not empty; else `invalid_request`.
 4. **No `aud`.** A token that carries any `aud` is `stepup_missing`: only a person's own session or step-up
    token qualifies, never one already addressed to a hop (break-glass included).
@@ -1083,6 +1083,7 @@ or a log line.
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
 | `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent |
 | `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
+| `/usernames/lookup` | `authn.username.lookup` | the Secrets of authn's namespace, no name | `list` (a read; no status code unless a failed one was answered) |
 | `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create`, method `POST` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with `krateo.audit.no_change` and none of them) |
 | `/usernames/release` | `authn.username.release` | the same Secret | `delete`, method `DELETE` (same) |
 | step-up sweep (background) | `authn.stepup.expired` | the expired step-up Secret | `delete` |
@@ -1105,9 +1106,13 @@ or a log line.
   `no_mapping`, `ambiguous_mapping` or `not_a_service_account` whose value is exactly `actor_class,verb,method`. Only the
   mapping says the caller's class, and authn refused before it knew what it would have done.
 
+**Every value of a record has a size limit.** `krateo.request.uri` has at most 4096 bytes and only the first `name` of a query,
+the one the route reads; a longer one ends in `...TRUNCATED`. `krateo.request.source_ips` has at most 32 entries and 2048 bytes; over that the last ones stay, the TCP
+peer always. The `User-Agent` is cut at 1024 bytes in the same way. One export request holds at most 64 records.
+
 **Where the client was (`krateo.request.client_address`, authn#252).** Every record of a received request
 (the table's request rows, never the background ones) says where the request came from in
-`krateo.request.source_ips`: every `X-Forwarded-For` entry it carried, from any hop or from the client itself, then
+`krateo.request.source_ips`: the `X-Forwarded-For` entries it carried, from any hop or from the client itself, then
 the TCP peer. That does not establish the client, and `source_ips` stays exactly that. Before authn#252 nothing in
 a record established the client's address. With `edge.clientAddress.enabled` a record may carry one more field,
 `krateo.request.client_address`: one IP address in canonical form (an IPv4-mapped IPv6 address as plain IPv4, IPv6 in
@@ -1233,6 +1238,14 @@ its short form), which authn records only when a trusted edge proxy established 
   A verified token that isn't a ServiceAccount's (`not_a_service_account`) has no claim
   (snowplow's ruling, audit#45).
 
+  **The provider's own record of the same sign-in** (authn#292, audit v0.32.0). Once the provider has vouched for the
+  person, whatever the outcome, `authn.login.oidc`, `authn.stepup.oidc` and `authn.login.oauth` carry the client authn
+  signed the person in with, `krateo.audit.identity_provider.client_id`. The two OIDC ones also carry
+  `krateo.audit.identity_provider.session_sha256`, the lowercase hex SHA-256 of the verified ID token's `sid`, never the
+  `sid` itself; it's left out when the token has none or one that isn't a string, and the sign-in goes on. Both are the
+  same for every sign-in in one provider session: they say "same session, same client", so match by them and then take
+  the closest time. `authn.logout` has neither.
+
   **ServiceAccount login** is verified once the TokenReview authenticates the token for
   authn's audience. From then on, a refusal at the mapping lookup is `denied`: `no_mapping`
   (the allowlist doesn't name the ServiceAccount), `ambiguous_mapping` (more than one
@@ -1291,6 +1304,10 @@ its short form), which authn records only when a trusted edge proxy established 
 
   A caller refused or failed at its mapping lookup is recorded as on ServiceAccount login
   (above), under `authn.username.check`. A caller refused before verification gets no record.
+- **`/usernames/lookup`** (authn#279). The actor is the caller's mapping, as on `/usernames/check`. `success` when every
+  Secret was read, with the identity asked about in `krateo.audit.lookup.identity_claim` and the number of its usernames in
+  `krateo.audit.lookup.names_found`, 0 included; `denied` for a mapping without `spec.usernameLookup.allowed`
+  (`username_lookup_not_allowed`) and for a body that names no identity or an unknown issuer (`invalid_request`); `failure` when the read failed. No record names a username.
 - **`/usernames/reserve` and `/usernames/release`** (authn#261). The actor is the caller's mapping,
   as on `/usernames/check`; the target is the name's Secret, named as there (only when its name derives
   from the username unchanged). `success` when the request completed, a no-op included (no status code,
@@ -1371,8 +1388,8 @@ the record names the exact Secret, or none for an invalid name.
 
 A lookup that fails is `503` `UsernameCheckFailed`, never an answer: the caller treats the name
 as unavailable and retries. Only a mapping with `spec.usernameCheck.allowed` may ask, and a
-refused caller learns nothing, since the guard isn't read for it. Every decision about a
-verified caller is an audit record (`authn.username.check`, [Audit records](#audit-records)).
+refused caller learns nothing, since the guard isn't read for it. Decisions about a
+verified caller are audited (`authn.username.check`, [Audit records](#audit-records)).
 
 **Whose claim (`claimant`).** An access-request controller that created an identity (a Keycloak
 user) needs to know when *that* person has signed in, which is a `name_claimed` answer whose
@@ -1446,6 +1463,31 @@ rule made outside. A rotated certificate is served from the next handshake on, a
 Before going back to a version below 0.95.0, remove the `tls` block from the values: an older chart refuses values it doesn't know. The Secret
 `<release>-tls` stays behind and does no harm.
 
+### Which usernames an identity has
+
+`POST /usernames/lookup` (authn#279), on the internal listener only, answers the reverse of `/usernames/check`: the caller
+names an identity (`strategy`, `issuer`, `subject`) and gets the usernames that are its own. An identity-lifecycle
+controller asks when somebody leaves, because the name the provider shows can have changed since the sign-in: the old
+username then still holds the rights bound to it. It needs an opt-in of its own, `spec.usernameLookup.allowed`, because it
+tells more than the check, which only answers about a name the caller already knows.
+
+- **The source** is the claim on the session Secrets, which outlives the credential: a stripped or ended session and a
+  reservation count. The username is the Secret's annotation, else its certificate's CommonName, never the Secret's name,
+  which is a lossy rewrite. Step-up and delegated credentials are copies of a session and are skipped.
+- **`signedIn`** is `false` for a name that is only reserved for the identity.
+- **`complete`** is `false` when some Secret could be this identity's and doesn't say so: it has no readable claim and the
+  strategy that wrote it is the one asked about, or isn't recorded; or it is the identity's and says no username. The
+  usernames of the first kind are listed in `unassigned`. The next sign-in of the strategy that wrote it adds the
+  claim; one with no recorded strategy stays unassigned until an administrator writes the claim.
+- **An unknown issuer is refused, not answered with "none".** When no username is found and no configuration of the strategy
+  has the issuer (`spec.issuer`, else the discovered one; for `ldap` and `oauth` the config's name), the answer is `400`
+  `IssuerUnknown`: a caller with a wrong or old issuer would otherwise read "never signed in". Usernames that are found are
+  answered also when the issuer was taken out of the configuration.
+- **When a claim goes.** authn writes the claim with the credential, before the token is answered, and reads the Secrets from
+  the API server, not from a cache. It never removes a person's claim: an expired, stripped, ended or blocked session keeps it.
+  Only a released reservation goes, and what an administrator deletes by hand.
+- **Every page is read before anything is answered.** A failed read is `503` `UsernameLookupFailed`, never a shorter list.
+
 ### Reserving a username for an identity
 
 `POST /usernames/reserve` and `POST /usernames/release`, on the internal listener only beside
@@ -1489,7 +1531,7 @@ the strategies are `oidc`, `ldap` and `oauth`, the identity sources whose names 
   person's token and an exchange rest on a credential, so a reservation is `SubjectNotSignedIn` until the
   person signs in.
 
-Every decision about an authenticated caller is one audit record (`authn.username.reserve`, verb `create`;
+Decisions about an authenticated caller are audited, one record each (`authn.username.reserve`, verb `create`;
 `authn.username.release`, verb `delete`; actor the caller's mapping, target the name's Secret with its uid
 and resourceVersion when one was written or deleted). No log line names the caller, the name or the claimant.
 
@@ -1906,7 +1948,7 @@ to be; it is the one truth. The label `identity.krateo.io/access=none` on a name
 access"; rules about namespaces read it. A `Person` that is `Blocked` means "this account may not sign in on this
 installation"; rules about signing in read it. Neither of the two is derived from the other.
 
-**What is recorded.** Every call of a verified service is one audit record, `authn.session.end` or
+**What is recorded.** Calls of a verified service are audited, one record each: `authn.session.end` or
 `authn.session.unblock`, whether it succeeded, was refused or failed. The service is `user.name`, the person is
 `krateo.audit.affected_user.name` (missing only when the request named none that can be read), and the identity is the one
 on the person's Secret, never what the caller typed. An end says how many credentials it removed
@@ -1974,7 +2016,7 @@ A Secret is stripped only when **all** hold; otherwise it is left as it is:
 
 An admission policy may refuse the update (a trial-expiry policy on clientconfig writes,
 say): the pass counts it as `refused`, logs its class, and carries on. A Secret already
-stripped is not written again. Every write is an audit record,
+stripped is not written again. Writes are audited,
 `authn.credential.stripped` (see [Audit records](#audit-records)). Each pass logs one line,
 `credential strip done`, with `scanned`, `stripped`, `kept`, `refused` and `conflicts`
 (whole-pass counts), and a warn line per Secret kept or refused, by `secret.uid` only. A

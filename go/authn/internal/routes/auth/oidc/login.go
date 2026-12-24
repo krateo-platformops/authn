@@ -100,7 +100,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		admit := admitGroups(cfg, nfo)
 		nfo = userinfo.NewHumanUser(nfo)
 		issued, err := r.gen.Generate(storage.StrategyOIDC, nfo, admit, kubeconfig.ArrivedAt(arrived), kubeconfig.AnswerTo(req.Context()), kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
-		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyOIDC), nfo, jwtutil.PrincipalHuman, issued, err)
+		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyOIDC), nfo, jwtutil.PrincipalHuman, issued, err, signInAt(cfg, tok))
 		if err != nil {
 			err = status.IssueFailure("clientconfig", err)
 			status.LogFailure(log, err).Msg("kubeconfig creation failure")
@@ -124,6 +124,11 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			log.Err(err).Msg("access token creation failure")
 		}
 	}
+}
+
+// signInAt is what the record of a sign-in or a step-up shares with the provider's own.
+func signInAt(cfg *oidcConfig, tok idToken) auditlog.ProviderSignIn {
+	return auditlog.ProviderSignIn{ClientID: cfg.ClientID, SessionID: tok.sessionID}
 }
 
 // signInAuthTime is the auth_time an ordinary sign-in's token states: the

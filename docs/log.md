@@ -14,6 +14,14 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-24 — 0.97.0: which usernames an identity has, and which provider session a sign-in came from
+- **Added:** `POST /usernames/lookup` on the internal listener, for a service with `spec.usernameLookup.allowed`: the usernames that belong to an
+  identity, and whether the answer is complete (authn#279).
+- **Audit** (v0.32.0): a sign-in through an identity provider names the client (`krateo.audit.identity_provider.client_id`), and an OIDC one the hash
+  of the provider's session (`krateo.audit.identity_provider.session_sha256`), so its record can be matched with the provider's own (authn#292). A
+  lookup by a caller that may not make one is refused as `username_lookup_not_allowed`. Every value of a record has a size limit
+  ([which](./behavior.md#audit-records)).
+
 ## 2026-12-24 — 0.96.0: many people can sign in at the same moment
 - **Fixed:** with `people.namespace` set, most of 20 sign-ins at the same moment were refused with `503`. They shared one Kubernetes client with
   client-go's own limit of 5 requests a second, and waited longer than the block check allows. Clients that serve requests have no limit of
