@@ -24,7 +24,7 @@ operator namespace** (`POD_NAMESPACE`).
 
 | CRD | Kind | Configures |
 |---|---|---|
-| `users.basic.authn.krateo.io` | `User` | A basic-auth user: `spec.passwordRef` (Secret selector, required), `displayName`, `avatarURL`, `groups[]`, `disabled` (optional, see below). `metadata.name` is the username. |
+| `users.basic.authn.krateo.io` | `User` | A basic-auth user: `spec.passwordRef` (Secret selector, required), `displayName`, `avatarURL`, `groups[]`, `disabled` (optional, see below). `metadata.name` is the username. `status.conditions` has `NameAvailable` ([below](#is-a-users-name-its-own)). |
 | `serviceaccounts.serviceaccount.authn.krateo.io` | `ServiceAccount` | The intra-service exchange **allowlist**: `spec.serviceAccountRef {namespace,name}` (required — the k8s SA allowed to exchange its token), `groups[]` (→ issued cert `O=`), `displayName`, optional `delegation` {`allowed`, `maxDepth` (3, 1–8), `subjectTokens[]` {`oidcConfig`, `audiences[]`}, `audiences[]`, `audienceRequired`, `subjectAudiences[]`} lets the service use `POST /delegate`, exchange an identity provider's access tokens from the listed OIDCConfigs (#155), ask for the listed token audiences (and, with `audienceRequired`, for nothing else), and exchange authn tokens that are for one of its own `subjectAudiences`, optional `clientAssertion` {`certificateSecretName`} lets it authenticate at the internal `POST /delegate/token` with a JWT it signs (RFC 7523), optional `principal` (`agent`, `controller` or `service`, the default) is signed into its tokens as the `principal` claim, optional `usernameCheck` {`allowed`} lets the service use the internal `POST /usernames/check`, optional `usernameReserve` {`allowed`} lets it use the internal `POST /usernames/reserve` and `POST /usernames/release` (a name held for one identity before its first sign-in, #261), optional `sessionEnd` {`allowed`} lets it use the internal `POST /sessions/end` and `POST /sessions/unblock` (authn#260). `metadata.name` is the issued username. |
 | `ldapconfigs.ldap.authn.krateo.io` | `LDAPConfig` | An LDAP server: `dialURL` + `baseDN` (required), optional `bindDN`/`bindSecret` (anonymous bind if omitted), `tls` (StartTLS) and `tlsCA` (a Secret key with the server's CA; the server's certificate is always verified, #160), `graphics`; optional `groupSearch` {`baseDN` (`spec.baseDN`), `filter` (`(\|(member={{.DN}})(uniqueMember={{.DN}}))`), `nameAttribute` (`cn`)} finds the user's groups (#72, [below](#ldap-group-search)). |
 | `oauthconfigs.oauth.authn.krateo.io` | `OAuthConfig` | An OAuth2 provider: `clientID`, `clientSecretRef`, `authURL`, `tokenURL`, `redirectURL`, `scopes[]` (all required), optional `authStyle`, `restActionRef`, `graphics`. Sign-in needs `restActionRef`: its answer names the user, and must carry `subject`, the provider's stable user id (since 0.41.0). |
@@ -36,6 +36,26 @@ frontend login button (`displayNameKey` is a key the portal resolves from its me
 label can be localized; `displayName` is the literal fallback; authn doesn't interpret it); `restActionRef` points at a snowplow RESTAction that compiles
 identity fields — **functionally required for OAuth2** (the token response carries no
 user info), optional enrichment for OIDC.
+
+### Is a User's name its own?
+
+A basic `User` can be created with a name that belongs to somebody else, for example a person who signs in through OIDC, and
+somebody else can take a name before its `User` first signs in. authn refuses that `User`'s sign-in, so nobody gets another
+person's rights, and says so on the object:
+
+```
+kubectl get users.basic.authn.krateo.io -o wide
+```
+
+| `NameAvailable` | Reason | Meaning |
+|---|---|---|
+| `True` | `Available` | Nobody else holds the name |
+| `False` | `HeldByAnotherIdentity` | The name belongs to another identity: a person, a reservation or a `ServiceAccount` mapping. This `User` can't sign in |
+| `False` | `HeldByEarlierCredential` | A credential from before names were tied to an identity holds the name, and it isn't this `User`'s |
+| absent | | Not known yet, or `authn-crds` is older than the condition |
+
+authn writes it within about a minute, on creation and whenever the answer changes, and never says who holds the name. It is for
+people and tools to read: a sign-in decides for itself. It says nothing about other reasons a sign-in is refused (`spec.disabled`, a block).
 
 ## The HTTP surface
 

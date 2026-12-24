@@ -528,6 +528,9 @@ func main() {
 			})
 		}
 
+		// Say on each basic User whether its name is its own (authn#275).
+		runUserStatus(lctx, cfg, operatorNamespace, naming, log)
+
 		// Delete expired step-up credentials (#49): they are never renewed,
 		// and nothing else removes them.
 		go stepupsweep.Run(lctx, stepupsweep.Options{

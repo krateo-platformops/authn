@@ -142,6 +142,25 @@ func checkSystemGroups(user userinfo.Info) error {
 	return nil
 }
 
+// NameHeldByAnother says why a sign-in of strategy as who.Subject at who.Issuer
+// under username would be refused because the name isn't its own: RefusalClaimed,
+// RefusalHeldLegacy, or "" when nobody else holds it. It asks the guard itself,
+// so the answer and a sign-in agree. It only reads, and logs nothing. Whatever
+// else refuses a sign-in (a block, a disabled User) isn't looked at.
+func NameHeldByAnother(ctx context.Context, lookup NameLookup, naming storage.Naming, who Claimant, username string) (Refusal, error) {
+	g := nameGuard{lookup: lookup, log: zerolog.Nop(), naming: naming}
+	external := fromIdentitySource(who.Strategy)
+	refuse := func(why Refusal, _ string, _ ...any) error { return refused(why, errUsernameUnavailable) }
+	held, err := g.held(ctx, username, external, refuse, func(err error) error { return err })
+	if err == nil && len(held) > 0 {
+		_, err = g.decideHeld(held, who.Strategy, who.Claim(), external, refuse)
+	}
+	if why := RefusalOf(err); why != "" {
+		return why, nil
+	}
+	return "", err
+}
+
 // admit returns the claim to record for user, or the refusal. It reads the
 // cluster, so it runs after every check that doesn't.
 func (g *nameGuard) admit(ctx context.Context, strategy storage.Strategy, user userinfo.Info) (string, error) {

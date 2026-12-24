@@ -21,6 +21,8 @@ on:
       - go/authn/apis/**
       - go/authn/crds/**
       - go/authn/internal/crdvalidation/**
+      - go/authn/internal/userstatus/**
+      - helm/authn/templates/role.yaml
       - go/authn/go.mod
       - go/authn/go.sum
       - .github/workflows/crd-validation.yaml
@@ -31,6 +33,8 @@ on:
       - go/authn/apis/**
       - go/authn/crds/**
       - go/authn/internal/crdvalidation/**
+      - go/authn/internal/userstatus/**
+      - helm/authn/templates/role.yaml
       - go/authn/go.mod
       - go/authn/go.sum
       - .github/workflows/crd-validation.yaml
