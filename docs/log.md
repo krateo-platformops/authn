@@ -14,7 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 2026-12-25 — 0.100.0: a sign-in takes a ninth of the CPU
+## Unreleased
+- **Fixed:** `/usernames/check`: a caller that names an identity gets `name_claimed` for a name this identity already holds, also when authn wouldn't issue
+  the name today. It was `invalid` or `reserved`. Nothing changes for a caller that names no identity.
+
+## 2026-12-24 — 0.100.0: a sign-in takes a ninth of the CPU
 - **Changed:** the key of every client certificate that authn requests is ECDSA P-256, not RSA with 2048 bits. A sign-in costs authn about 10 ms of
   CPU, not 80 ([numbers](./configuration.md#memory-and-cpu)). The key that signs tokens stays RSA. Existing credentials keep working until they expire.
 

@@ -1408,6 +1408,12 @@ discloses no more than before (Diego, 2026-11-12). Without a claimant, or for an
 other than `name_claimed`, there's no `claimedBy`. A claimant without all three fields, or
 with a strategy that records no claim (`self`, `unknown`), is a bad request.
 
+A name that authn wouldn't issue today can still be somebody's: LDAP's `uid` is issued as it is with legacy names, and exact
+names or a longer reserved list can come after the sign-in. So before `reserved` or `invalid` is answered, a request with a
+claimant reads the name's Secret: when it carries that claim **and** was issued to exactly this username, the answer is
+`name_claimed` with `claimedBy: you`, and agrees with [`/usernames/lookup`](#which-usernames-an-identity-has). Any other
+caller gets `reserved` or `invalid` as before, whoever holds the name.
+
 **Has the person signed in (`signedIn`).** A claimed name alone doesn't mean signed in: a name
 reserved for the person (`POST /usernames/reserve`, or by hand) carries their claim before they ever
 sign in. So with `claimedBy: you` the answer adds `signedIn`, `true` or `false`, always written (a

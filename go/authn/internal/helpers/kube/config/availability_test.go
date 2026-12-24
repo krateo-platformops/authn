@@ -97,6 +97,32 @@ func TestCheckUsernameFailsClosed(t *testing.T) {
 	require.Error(t, err, "no lookup is a failure, not available")
 }
 
+// With an expected identity a name authn wouldn't issue is read too, and a read
+// that fails is an error, never "invalid" or "reserved".
+func TestCheckUsernameOwnNameFailsClosed(t *testing.T) {
+	mine := storage.EncodeClaim(storage.StrategyOIDC, "kc", "me")
+	for _, naming := range []storage.Naming{{}, {Exact: true}} {
+		for _, username := range []string{"John.Doe", "admin"} {
+			why, by, err := CheckUsernameFor(context.Background(), unreadable{}, naming, username, mine)
+			require.Error(t, err, username)
+			assert.Empty(t, why)
+			assert.Empty(t, by)
+			_, _, err = CheckUsernameFor(context.Background(), unreadable{}, naming, username, "")
+			require.NoError(t, err, "no identity to compare, so nothing is read")
+		}
+	}
+}
+
+// unreadable answers no lookup.
+type unreadable struct{ *stepLookup }
+
+func (unreadable) SessionSecret(context.Context, string) (*corev1.Secret, error) {
+	return nil, errors.New("apiserver down")
+}
+func (unreadable) Secret(context.Context, string) (*corev1.Secret, error) {
+	return nil, errors.New("apiserver down")
+}
+
 func TestUnavailablesListsEveryReason(t *testing.T) {
 	assert.ElementsMatch(t, []Unavailable{"invalid", "reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound"}, Unavailables)
 }
