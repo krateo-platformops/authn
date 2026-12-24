@@ -137,6 +137,46 @@ func TestTokenKeysResolverSharesOneFetch(t *testing.T) {
 	assert.EqualValues(t, 1, fetches.Load(), "one fetch served every caller, and is cached")
 }
 
+// A caller that found the document out of date just before another caller's
+// fetch ended uses that fetch's document, and doesn't start one of its own.
+func TestTokenKeysResolverLooksAgainBeforeFetching(t *testing.T) {
+	var fetches atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fetches.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": discoveredIssuer, "jwks_uri": "https://idp.example/certs"})
+	}))
+	t.Cleanup(srv.Close)
+	r := NewTokenKeysResolver(nil)
+	ctx := context.Background()
+	_, err := r.discovery(ctx, nil, srv.URL)
+	require.NoError(t, err)
+
+	// From here the document is out of date, and the first caller to ask the
+	// time is held there: it has read the old document and not yet judged it.
+	later := time.Now().Add(DiscoveryTTL + time.Second)
+	held, release := make(chan struct{}), make(chan struct{})
+	var asked atomic.Bool
+	r.now = func() time.Time {
+		if asked.CompareAndSwap(false, true) {
+			close(held)
+			<-release
+		}
+		return later
+	}
+	slow := make(chan error, 1)
+	go func() {
+		_, err := r.discovery(ctx, nil, srv.URL)
+		slow <- err
+	}()
+	<-held
+	_, err = r.discovery(ctx, nil, srv.URL)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, fetches.Load(), "the document was out of date")
+	close(release)
+	require.NoError(t, <-slow)
+	assert.EqualValues(t, 2, fetches.Load(), "the slow caller uses the document just fetched")
+}
+
 // A provider that accepts the connection and stalls is cut off by
 // discoveryTimeout, whatever the caller allows, and remembered as a failure.
 func TestDiscoveryTimesOut(t *testing.T) {
