@@ -78,12 +78,32 @@ changes. Every flag of the binary has an env fallback (`go/authn/main.go:49-80`)
 | `delegation.rateLimit` | `{perMinute: 30, burst: 10}` | Per-caller token bucket on scoped issuance (each grant costs a certificate signing request): over it, `429 RateLimited` with `Retry-After`. The bucket is per route instance and per pod (two routes), so with N replicas the effective rate is up to 2 x N times this. |
 | `replicaCount` | `1` | With `autoscaling.enabled: false` (default). |
 | `livenessProbe` / `readinessProbe` | `GET /health` | `/health` flips 200 once the listener goroutine starts, 503 on shutdown — process lifecycle only ([gotchas](./gotchas.md)). |
+| `resources` | requests `cpu: 50m`, `memory: 64Mi`; no limits | See [Memory and CPU](#memory-and-cpu). `resources: null` renders none. |
 | `ingress` | `enabled: false` | Standard chart ingress if you need it. |
 | `jwt.signKeySecretName` / `jwt.signKeySecretKey` | `authn-jwt-signing-key` / `private.pem` | Secret holding the PEM-encoded RSA private key, mounted as a file. |
 | `jwt.kid` | `krateo-authn-key-1` | Key ID (`kid`) stamped into every token header and the JWKS ([jwt-jwks](./jwt-jwks.md)). |
 | `jwt.previousKeys` | `[]` | Keys retired by a rotation: `{kid, secretName, secretKey}` (default `private.pem`). Published in the JWKS for verification only, never used to sign ([jwt-jwks](./jwt-jwks.md#rotating-the-signing-key)). |
 | `serviceAccount.create` | `true` | The SA the CSR/TokenReview ClusterRoles bind to. |
 | `env.*` | see below | Rendered into the ConfigMap. |
+
+## Memory and CPU
+
+Measured with 0.96.0 on a disposable machine (kind, one replica, 1,000 local users, `people.namespace` and `exactUsernames` on). Every
+round is 1,000 sign-ins; none was refused.
+
+| | Memory in use | Highest so far |
+|---|---|---|
+| At rest, no users | 14 MiB | 15 MiB |
+| 1,000 local users created | 24 MiB | 25 MiB |
+| 20 sign-ins at once | 38 MiB | 49 MiB |
+| 50 at once | 48 MiB | 51 MiB |
+| 100 at once | 69 MiB | 75 MiB |
+
+- **CPU:** next to nothing at rest, about 70 ms for a sign-in (a new key and certificate each time).
+- **Speed:** about 20 sign-ins a second in every round, whatever the number at once: half of them took 1.0, 2.5 and 5.0 seconds.
+  authn used 1.5 cores meanwhile, so the wait is most likely for the cluster to sign the certificates.
+- **A limit:** the memory grows with the local users (about 10 MiB for each 1,000) and with the sign-ins at once. If you set a memory
+  limit, leave room: twice the highest value for your numbers.
 
 ## `env.*` — the runtime knobs
 

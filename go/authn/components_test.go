@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
+	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -107,4 +109,50 @@ func TestNewComponentsReserveTheConfiguredPrefixes(t *testing.T) {
 		err = asserts(build(prefix), "acme:other:tenant-a", strategy)
 		assert.NotEqual(t, kubeconfig.RefusalPlatformGroup, kubeconfig.RefusalOf(err), "%s: outside the prefix: %v", strategy, err)
 	}
+}
+
+// The clients that serve requests have no request limit of their own: every
+// sign-in shares them, and with client-go's 5 a second the reads of the block
+// run out of time once a few people sign in at the same moment. The leader's
+// reconcile keeps the limit, and so does the configuration main hands on.
+func TestSignInsDontWaitForEachOther(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404,` +
+			`"details":{"name":"somebody","group":"person.authn.krateo.io","kind":"people"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	rc := &rest.Config{Host: srv.URL}
+	c := newComponents(componentConfig{RestConfig: rc, Log: zerolog.Nop(), CertDuration: time.Hour, PeopleNamespace: "people"})
+
+	// client-go lets 10 requests through at once and then 5 a second.
+	const signIns = 60
+	errs := make(chan error, signIns)
+	for range signIns {
+		go func() {
+			_, err := c.Blocks.Blocked(t.Context(), "somebody")
+			errs <- err
+		}()
+	}
+	for range signIns {
+		require.NoError(t, <-errs)
+	}
+
+	assert.Negative(t, c.RequestConfig.QPS)
+	assert.Zero(t, rc.QPS, "the background work keeps client-go's limit")
+	assert.Zero(t, c.Renewer.RestConfig.QPS)
+	assert.Zero(t, c.Backfill.RestConfig.QPS)
+
+	// The control: the reconcile's client, with the limit, can't do the same in the time a read has.
+	ctx, cancel := context.WithTimeout(t.Context(), people.ReadDeadline)
+	defer cancel()
+	var limited error
+	for range signIns {
+		if _, err := c.PeopleReconcileStore.Get(ctx, "somebody"); err != nil {
+			limited = err
+		}
+	}
+	assert.Error(t, limited)
 }

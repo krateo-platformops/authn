@@ -299,6 +299,18 @@ chart makes the dependency structural: the Deployment mounts the `authn-jwt-sign
 Secret's PEM private key as a file. Rotating the key without changing `kid` (or vice
 versa) makes previously issued tokens unverifiable against the new JWKS.
 
+## A pod that waits for its certificate: ignored and refused are not the same
+With `tls.issuerRef` or `internal.tls.issuerRef` set, a new pod waits (`FailedMount`, the Secret isn't there) until cert-manager has issued the
+certificate. The old pod keeps serving meanwhile. Where a policy such as approver-policy decides about certificate requests:
+- **No policy covers the namespace:** the request waits, and is issued as soon as the policy is fixed.
+- **A policy refuses it** (it covers the namespace, not the names): after you fix the policy nothing happens, because cert-manager waits an hour or
+  longer before it asks again. Delete the `Denied` CertificateRequest, then run `cmctl renew <release>-tls` once: issued at once in one
+  measurement. Without the deletion a second renewal was needed in an earlier one.
+
+A policy has to allow the names `<release>` and `<release>-edge` (with `internal.tls`: `<release>-internal`), each alone and with `.<namespace>`,
+`.<namespace>.svc` and `.<namespace>.svc.cluster.local`, the usages `server auth` and `digital signature`, and an ECDSA key. A renewed certificate
+is served without a restart once the kubelet has updated the mounted Secret: 48 seconds in one measurement. Open connections stay.
+
 ## Health gates on a flag flipped after listen
 `/health` returns `503` until the goroutine sets `healthy=1` (`main.go:302`), and
 flips it back to `0` on shutdown (`main.go:315`). It reflects process lifecycle only

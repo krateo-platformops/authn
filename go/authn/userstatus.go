@@ -14,16 +14,15 @@ import (
 
 // runUserStatus starts the leader's pass over the basic Users, until ctx is
 // done. Without it only the condition is missing: sign-ins decide for
-// themselves. Its client is its own: it must not use up the rate limit the
-// sign-ins write with.
+// themselves. Its client keeps client-go's request limit: the pass must not take
+// the API server's time from the sign-ins.
 func runUserStatus(ctx context.Context, cfg *rest.Config, namespace string, naming storage.Naming, log zerolog.Logger) {
-	rc := rest.CopyConfig(cfg)
-	cli, err := dynamic.NewForConfig(rc)
+	cli, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		log.Warn().Err(kerr.Wrap("building the basic User client", err)).Msg("basic User names are not checked")
 		return
 	}
-	lookup, err := kubeconfig.NewNameLookup(rc)
+	lookup, err := kubeconfig.NewNameLookup(cfg)
 	if err != nil {
 		log.Warn().Err(kerr.Wrap("building the name lookup", err)).Msg("basic User names are not checked")
 		return
