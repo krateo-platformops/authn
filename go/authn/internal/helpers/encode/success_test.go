@@ -279,3 +279,15 @@ func TestSuccessCarriesAuthTime(t *testing.T) {
 		})
 	}
 }
+
+// The previous sign-in is answered to the person and never signed into the token.
+func TestSuccessBodyPreviousLogin(t *testing.T) {
+	at := time.Date(2026, 12, 23, 11, 0, 0, 0, time.FixedZone("x", 3600))
+	body, err := successBody(nil, &Extras{PreviousLogin: at})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"previousLogin":"2026-12-23T10:00:00Z"}`, string(body))
+
+	body, err = successBody(nil, &Extras{})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(body))
+}

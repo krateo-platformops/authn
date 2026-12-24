@@ -283,6 +283,7 @@ func TestLoginSucceeds(t *testing.T) {
 	assert.Equal(t, "success", auditlogtest.String(r, "krateo.audit.outcome"))
 	assert.Contains(t, rec.Body.String(), "accessToken")
 	assert.Contains(t, rec.Body.String(), `"strategy":{"kind":"basic"}`, "basic has no config to name")
+	assert.Contains(t, rec.Body.String(), `"previousLogin":"2026-12-23T10:00:00Z"`)
 	assert.Equal(t, userinfo.Subject{Issuer: "krateo-system", ID: "admin"}, gen.info.GetSubject(),
 		"a basic identity is its User, by namespace and name")
 }

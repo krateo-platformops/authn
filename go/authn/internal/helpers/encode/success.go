@@ -46,6 +46,10 @@ type Extras struct {
 	// request time or the token's own "iat". Zero leaves the claim out.
 	// CreateToken refuses one more than its 5s leeway after the token's issue time.
 	AuthTime time.Time
+	// PreviousLogin is when the person signed in the time before. It is answered,
+	// never signed into the token. Zero leaves it out: a first sign-in, or an
+	// answer that is no sign-in of a person.
+	PreviousLogin time.Time
 	// AuthenticationMethods is how the person signed in, signed into the token as
 	// "authentication_methods": the methods of the OIDCConfig's
 	// spec.secondFactor that the verified ID token proved, the same the audit
@@ -114,6 +118,9 @@ func successBody(dat []byte, extras *Extras) (_ []byte, err error) {
 
 	if extras != nil {
 		out.Strategy = extras.Strategy
+		if at := extras.PreviousLogin; !at.IsZero() {
+			out.PreviousLogin = at.UTC().Format(time.RFC3339)
+		}
 
 		if nfo := extras.UserInfo; nfo != nil {
 			out.User = &user{
@@ -161,9 +168,11 @@ type user struct {
 }
 
 type response struct {
-	AccessToken string          `json:"accessToken,omitempty"`
-	User        *user           `json:"user,omitempty"`
-	Groups      []string        `json:"groups,omitempty"`
-	Strategy    *Strategy       `json:"strategy,omitempty"`
-	Data        json.RawMessage `json:"data,omitempty"`
+	AccessToken string    `json:"accessToken,omitempty"`
+	User        *user     `json:"user,omitempty"`
+	Groups      []string  `json:"groups,omitempty"`
+	Strategy    *Strategy `json:"strategy,omitempty"`
+	// PreviousLogin is RFC 3339, UTC.
+	PreviousLogin string          `json:"previousLogin,omitempty"`
+	Data          json.RawMessage `json:"data,omitempty"`
 }

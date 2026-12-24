@@ -7,6 +7,7 @@ import (
 	"context"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
@@ -107,11 +108,16 @@ func OnlyDenied(t testing.TB, rec *audittest.Recorder, action, reason string) sd
 	return r
 }
 
+// PreviousLogin is the earlier sign-in Created reports.
+var PreviousLogin = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+
 // Created is the write a fake generator reports for username's session
-// Secret: created, as the apiserver answers a create.
+// Secret: created, as the apiserver answers a create. It reports PreviousLogin
+// too, so that a test sees which answers carry it.
 func Created(username string) storage.Written {
 	return storage.Written{Namespace: "krateo-system", Name: storage.ClientConfigSecretName(username),
-		UID: "uid-" + username, ResourceVersion: "1", Verb: "create", StatusCode: 201}
+		UID: "uid-" + username, ResourceVersion: "1", Verb: "create", StatusCode: 201,
+		PreviousLogin: PreviousLogin}
 }
 
 // WriteFailed is the write a fake generator reports when username's session

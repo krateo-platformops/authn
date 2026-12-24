@@ -115,6 +115,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			JwtPrivateKey: r.jwtPrivateKey,
 			JwtKeyID:      r.jwtKeyID,
 			CertNotAfter:  issued.NotAfter,
+			PreviousLogin: issued.Secret.PreviousLogin,
 			Principal:     jwtutil.PrincipalHuman,
 			AuthTime:      signInAuthTime(tok.authTime, time.Now()),
 

@@ -7,6 +7,8 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // clockAt fixes the clock of the issued-at annotation.
@@ -74,4 +76,39 @@ func TestIssuedAtFollowsTheStoredCredential(t *testing.T) {
 // change an audit record is owed for.
 func TestIssuedAtIsNotAuthorizationContent(t *testing.T) {
 	assert.NotContains(t, ContentKeys().Annotations, IssuedAtAnnotation)
+}
+
+// A sign-in learns when the person signed in the time before. A step-up, whose
+// credential has a Secret of its own, is no sign-in.
+func TestPutSaysWhenThePersonSignedInBefore(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	for _, naming := range []Naming{{}, exactNaming} {
+		_, rc := newSecretsAPI(t)
+		st := NewStore(rc, naming)
+		first := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+		put := func(at time.Time, strategy Strategy, stepUp bool) time.Time {
+			clockAt(t, at)
+			nfo := nfoFor(t, strategy, "alice", claimC)
+			nfo.StepUp = stepUp
+			w, err := st.Put("alice", nfo)
+			require.NoError(t, err)
+			return w.PreviousLogin
+		}
+		assert.Zero(t, put(first, StrategyOIDC, false), "a first sign-in")
+		assert.Zero(t, put(first.Add(time.Minute), StrategyOIDC, true))
+		assert.Zero(t, put(first.Add(2*time.Minute), StrategyOIDC, true), "a second step-up")
+		assert.Equal(t, first, put(first.Add(time.Hour), StrategyOIDC, false), "the step-ups don't count")
+		assert.Equal(t, first.Add(time.Hour), put(first.Add(2*time.Hour), StrategyOIDC, false))
+	}
+}
+
+func TestPreviousLoginIsThisPersonsOwn(t *testing.T) {
+	sec := func(ann map[string]string) *corev1.Secret {
+		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: ann}}
+	}
+	at := map[string]string{StrategyAnnotation: "oidc", IssuedAtAnnotation: "2026-12-23T10:00:00Z"}
+	assert.Equal(t, time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), previousLogin(sec(at), StrategyOIDC))
+	assert.Zero(t, previousLogin(sec(at), StrategyLDAP), "the name moved to another identity")
+	assert.Zero(t, previousLogin(sec(map[string]string{StrategyAnnotation: "oidc"}), StrategyOIDC), "reserved, or written before the annotation")
+	assert.Zero(t, previousLogin(sec(map[string]string{StrategyAnnotation: "oidc", IssuedAtAnnotation: "soon"}), StrategyOIDC))
 }

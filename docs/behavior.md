@@ -87,6 +87,7 @@ return:
   "user":   { "displayName": "...", "username": "...", "avatarURL": "..." },
   "groups": ["..."],
   "strategy": { "kind": "oidc", "name": "..." },
+  "previousLogin": "<RFC 3339, absent at a first sign-in>",
   "data":   <base64-free JSON kubeconfig (Kind: Config)>
 }
 ```
@@ -97,6 +98,9 @@ sign-in never has one: authn makes no address up, and the portal draws the perso
 - `strategy` names the login that issued the session, in `/strategies`' terms. Each login
   route sets it on `encode.Extras`; `name` is absent for `basic` and `serviceaccount`,
   and a step-up sets none.
+- `previousLogin` is the `authn.krateo.io/issued-at` of the session credential that this sign-in replaced, read
+  when the Secret is written, so it needs no object and no right of the person's. A replaced credential of another strategy
+  is left out: the name moved to a new identity. The first sign-in after `exactUsernames` gives the Secret a new name has none.
 - `data` is the per-user kubeconfig minted by the generator (`config/build.go:115-147`).
   Its `client-key-data` is a private key ([gotchas](./gotchas.md)).
 - **`/serviceaccount/login` omits `data`.** It still mints the identity and persists the
@@ -1741,6 +1745,9 @@ Kyverno's `synchronize: true`, deleting the trigger deletes everything it genera
 Deleting it also doesn't free a name that bindings grant rights to (`name_bound`).
 
 ### Sign-in times (`previousLogin` and `lastLogin`)
+**Prefer `previousLogin` in the [login's answer](#the-login-response-contract).** The objects described here give every person a RoleBinding of
+their own, and a service that shares answers between people with the same bindings can't share any more. They'll be removed in a later version.
+
 With `loginTimes.namespace` set (`AUTHN_LOGIN_TIMES_NAMESPACE`; off by default), every successful sign-in of a
 person through basic, oidc, ldap or oauth, all of which end in the one issuance path, records two RFC 3339 UTC
 times in the ConfigMap `login-times-<h>` of that namespace, `<h>` being the first 16 lowercase hex characters of
