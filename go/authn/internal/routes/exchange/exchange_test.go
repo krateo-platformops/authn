@@ -225,9 +225,18 @@ func TestTokenLifeIsTheSmallerOfTTLAndInput(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.code)
 	assert.InDelta(t, 60, res.body["expires_in"].(float64), 1, "other's ttl is 1m")
 
-	res = f.exchange(f.token(tokenOpts{groups: stepUpGroups, authAgo: time.Minute, duration: 30 * time.Second}), aud)
+	// A token's exp is in whole seconds and expires_in is rounded down, so the
+	// answer depends on when in a second the exchange ran: the bounds are what
+	// was left of the input before and after the call.
+	in := f.token(tokenOpts{groups: stepUpGroups, authAgo: time.Minute, duration: 30 * time.Second})
+	inExp := time.Unix(int64(claimsOf(t, in)["exp"].(float64)), 0)
+	most := int64(time.Until(inExp) / time.Second)
+	res = f.exchange(in, aud)
+	least := int64(time.Until(inExp) / time.Second)
 	require.Equal(t, http.StatusOK, res.code)
-	assert.InDelta(t, 30, res.body["expires_in"].(float64), 1, "the input's remaining life is shorter than the 5m ttl")
+	got := int64(res.body["expires_in"].(float64))
+	assert.LessOrEqual(t, got, most, "the input's remaining life is shorter than the 5m ttl")
+	assert.GreaterOrEqual(t, got, least, "the input's whole remaining life")
 }
 
 // A JSON body works as a form does.
