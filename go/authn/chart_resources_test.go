@@ -13,11 +13,11 @@ import (
 func TestChartResources(t *testing.T) {
 	out, err := renderChart(t)
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "          resources:\n            requests:\n              cpu: 50m\n              memory: 64Mi\n          volumeMounts:")
+	assert.Contains(t, out, "          resources:\n            requests:\n              cpu: 100m\n              memory: 64Mi\n          volumeMounts:")
 
 	out, err = renderChart(t, "resources.requests.memory=160Mi", "resources.limits.memory=256Mi")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "            limits:\n              memory: 256Mi\n            requests:\n              cpu: 50m\n              memory: 160Mi\n")
+	assert.Contains(t, out, "            limits:\n              memory: 256Mi\n            requests:\n              cpu: 100m\n              memory: 160Mi\n")
 
 	out, err = renderChart(t, "resources=null")
 	require.NoError(t, err, out)
