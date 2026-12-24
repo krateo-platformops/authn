@@ -14,6 +14,14 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-24 — 0.96.0: many people can sign in at the same moment
+- **Fixed:** with `people.namespace` set, most of 20 sign-ins at the same moment were refused with `503`. They shared one Kubernetes client with
+  client-go's own limit of 5 requests a second, and waited longer than the block check allows. Clients that serve requests have no limit of
+  their own now; background work keeps it. Measured before and after: 829 of 1,000 refused, then none.
+- **Changed:** the chart sets default requests, `cpu: 50m` and `memory: 64Mi`, and no limits ([numbers](./configuration.md#memory-and-cpu)). Your own
+  `resources` are added to them and win; a memory limit below `64Mi` needs a lower request with it. With autoscaling on, the CPU target now has something to refer to.
+- **Docs:** when an audit record is complete; how to recover from a refused certificate request.
+
 ## 2026-12-24 — 0.95.0: TLS as an option on the public surface
 - **Added:** `tls.issuerRef`, `tls.port` and `tls.edgePort`. authn serves the public routes and the edge listener over TLS too, on ports of their own
   inside the cluster, with a certificate from cert-manager. Off by default. The plain ports stay, so callers move one at a time.
