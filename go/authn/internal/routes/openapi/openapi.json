@@ -31,7 +31,24 @@
         ],
         "responses": {
           "200": {
-            "description": "The strategies, for a login page.",
+            "description": "The strategies, for a login page. X-Strategies-Incomplete says that a configured one may be missing for now.",
+            "headers": {
+              "X-Strategies-Incomplete": {
+                "description": "true: a listed provider doesn't answer, or the configurations couldn't be read. Absent: waiting brings nothing more.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              },
+              "Retry-After": {
+                "description": "With X-Strategies-Incomplete: the seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

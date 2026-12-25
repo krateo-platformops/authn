@@ -14,6 +14,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/middlewares/cors"
 	"github.com/krateo-platformops/authn/internal/routes"
+	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
 	"github.com/krateo-platformops/authn/internal/routes/health"
 	"github.com/krateo-platformops/authn/internal/telemetry"
 	"github.com/rs/zerolog"
@@ -175,7 +176,7 @@ func wrapListeners(public, internal, edge http.Handler, corsOn bool) (http.Handl
 				// traceparent/tracestate/baggage are REQUIRED so the cross-origin
 				// browser->authn hop can carry W3C trace context to authn.
 				AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Auth-Code", "X-Code-Verifier", "traceparent", "tracestate", "baggage"},
-				ExposedHeaders:   []string{"Link", "Retry-After"},
+				ExposedHeaders:   []string{"Link", "Retry-After", strategies.HeaderIncomplete},
 				AllowCredentials: true,
 				MaxAge:           300, // Maximum value not ignored by any of major browsers
 			}).Handler(h)

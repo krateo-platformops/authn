@@ -322,3 +322,44 @@ func TestEndpointsOfAProviderWithAPrivateCA(t *testing.T) {
 	require.NoError(t, r.Endpoints(context.Background(), cfg))
 	assert.Equal(t, "https://idp.example/token", cfg.Spec.TokenURL)
 }
+
+// For the sign-in page an outage is kept for a shorter time than any other
+// failure, and token exchanges keep their own.
+func TestSignInPageCacheAsksAgainSoonAfterAnOutage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		cache  *DiscoveryCache
+		kept   time.Duration
+	}{
+		"the page, an outage":         {http.StatusBadGateway, NewSignInPageCache(nil), SignInPageOutageTTL},
+		"the page, a wrong address":   {http.StatusNotFound, NewSignInPageCache(nil), DiscoveryFailureTTL},
+		"a token exchange, an outage": {http.StatusBadGateway, NewTokenKeysResolver(nil).DiscoveryCache, DiscoveryFailureTTL},
+		"any other cache, an outage":  {http.StatusBadGateway, NewDiscoveryCache(nil), DiscoveryFailureTTL},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fetches atomic.Int32
+			idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fetches.Add(1)
+				w.WriteHeader(tc.status)
+			}))
+			t.Cleanup(idp.Close)
+			clock := time.Now()
+			tc.cache.now = func() time.Time { return clock }
+			ask := func() error {
+				_, err := tc.cache.discovery(context.Background(), nil, idp.URL)
+				require.Error(t, err)
+				return err
+			}
+
+			at, ok := RetryAt(ask())
+			require.True(t, ok)
+			assert.Equal(t, clock.Add(tc.kept), at)
+			clock = clock.Add(tc.kept - time.Second)
+			ask()
+			assert.EqualValues(t, 1, fetches.Load(), "still kept")
+			clock = clock.Add(2 * time.Second)
+			ask()
+			assert.EqualValues(t, 2, fetches.Load(), "asked again")
+		})
+	}
+}

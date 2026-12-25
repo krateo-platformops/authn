@@ -14,7 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — audit records wait for a collector that is away
+## Unreleased — the sign-in page can tell an outage from an empty list
+- **Added:** `GET /strategies` answers with `X-Strategies-Incomplete: true` and `Retry-After` when a listed identity provider doesn't answer or the
+  configurations couldn't be read. The status stays 200 and the list stays as it was, so nothing changes for a page that doesn't read the header.
+- **Changed:** while an identity provider doesn't answer, `/strategies` asks it again after 5 seconds, not 30. Its button is back sooner after an outage.
+
+## 2026-12-25 — 0.101.0: audit records wait for a collector that is away
 - **Changed:** authn sends its audit records through the export queue of audit library 0.34.0. While the collector is away they wait in memory,
   up to 16 MiB, and the delivery is repeated until it works; before, it was given up after about a minute. What still couldn't be delivered is
   counted, and an `audit.gap` record says how many are missing ([details](./gotchas.md#how-to-tell-from-authns-log-whether-telemetry-leaves-it)).

@@ -3,9 +3,12 @@ package strategies
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"os"
+	"strconv"
+	"time"
 
 	"github.com/krateo-platformops/authn/apis/core"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
@@ -17,6 +20,7 @@ import (
 	authoidc "github.com/krateo-platformops/authn/internal/routes/auth/oidc"
 
 	"github.com/rs/zerolog"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 )
@@ -30,13 +34,66 @@ func List(rc *rest.Config, basicListed bool) routes.Route {
 	return &strategiesRoute{
 		rc:          rc,
 		basicListed: basicListed,
-		discovery:   resolvers.NewDiscoveryCache(rc),
+		discovery:   resolvers.NewSignInPageCache(rc),
 	}
 }
 
 const (
 	Path = "/strategies"
+
+	// HeaderIncomplete is "true" when a method that is configured may be missing
+	// from the list and asking again may bring it: a listed provider doesn't
+	// answer, or the configurations couldn't be read. Retry-After comes with it.
+	// The answer stays 200 with the methods that are known. It names neither the
+	// provider nor the reason: anybody may call this route.
+	HeaderIncomplete = "X-Strategies-Incomplete"
 )
+
+// gaps collects what may be missing from the list.
+type gaps struct {
+	found bool
+	retry time.Time // the soonest time asking again is worthwhile
+}
+
+// add notes that asking again at the given time may complete the list.
+func (g *gaps) add(at time.Time) {
+	if !g.found || at.Before(g.retry) {
+		g.retry = at
+	}
+	g.found = true
+}
+
+// unread notes a failed read of one kind of configuration. A kind that isn't
+// installed has none.
+func (g *gaps) unread(err error) {
+	if !apierrors.IsNotFound(err) {
+		g.add(time.Now().Add(resolvers.SignInPageOutageTTL))
+	}
+}
+
+// leftOut notes a provider whose entry is left out. Only an outage counts:
+// waiting doesn't repair a wrong configuration.
+func (g *gaps) leftOut(err error) {
+	if !errors.Is(err, resolvers.ErrProviderUnavailable) {
+		return
+	}
+	at, ok := resolvers.RetryAt(err)
+	if !ok {
+		at = time.Now().Add(resolvers.SignInPageOutageTTL)
+	}
+	g.add(at)
+}
+
+// write sets the headers, before the status is written.
+func (g *gaps) write(h http.Header) {
+	if !g.found {
+		return
+	}
+	h.Set(HeaderIncomplete, "true")
+	// Whole seconds, rounded up: a caller that waits so long isn't too early.
+	secs := int64((time.Until(g.retry) + time.Second - 1) / time.Second)
+	h.Set("Retry-After", strconv.FormatInt(max(secs, 1), 10))
+}
 
 var _ routes.Route = (*strategiesRoute)(nil)
 
@@ -67,6 +124,7 @@ func (r *strategiesRoute) Handler() http.HandlerFunc {
 			Logger()
 
 		list := []strategy{}
+		var missing gaps
 
 		// Not a security control: unlisted, /basic/login serves as before.
 		if r.basicListed {
@@ -76,13 +134,17 @@ func (r *strategiesRoute) Handler() http.HandlerFunc {
 						Kind: "basic", Path: authbasic.Path,
 					})
 				}
+			} else {
+				missing.unread(err)
+				log.Err(err).Msg("unable to get basic auth strategy")
 			}
 		}
 
-		all, err := r.forOIDC(req.Context(), log)
+		all, err := r.forOIDC(req.Context(), log, &missing)
 		if err == nil {
 			list = append(list, all...)
 		} else {
+			missing.unread(err)
 			log.Err(err).Msg("unable to get oidc auth strategies")
 		}
 
@@ -90,6 +152,7 @@ func (r *strategiesRoute) Handler() http.HandlerFunc {
 		if err == nil {
 			list = append(list, all...)
 		} else {
+			missing.unread(err)
 			log.Err(err).Msg("unable to get ldap auth strategies")
 		}
 
@@ -97,12 +160,14 @@ func (r *strategiesRoute) Handler() http.HandlerFunc {
 		if err == nil {
 			list = append(list, all...)
 		} else {
+			missing.unread(err)
 			log.Err(err).Msg("unable to get oauth auth strategies")
 		}
 
 		// Headers must be set before WriteHeader: after it they are ignored and
 		// Go sniffs the body as text/plain.
 		wri.Header().Set("Content-Type", "application/json")
+		missing.write(wri.Header())
 		wri.WriteHeader(http.StatusOK)
 
 		enc := json.NewEncoder(wri)
@@ -122,7 +187,7 @@ func (r *strategiesRoute) countBasicAuthUsers() (int, error) {
 	return len(all), nil
 }
 
-func (r *strategiesRoute) forOIDC(ctx context.Context, log zerolog.Logger) ([]strategy, error) {
+func (r *strategiesRoute) forOIDC(ctx context.Context, log zerolog.Logger, missing *gaps) ([]strategy, error) {
 	all, err := resolvers.OIDCConfigListRaw(ctx, r.rc)
 	if err != nil {
 		return []strategy{}, err
@@ -140,6 +205,7 @@ func (r *strategiesRoute) forOIDC(ctx context.Context, log zerolog.Logger) ([]st
 		}
 		// A provider that can't be reached costs its own entry, never another's.
 		if err := r.discovery.Endpoints(ctx, &x); err != nil {
+			missing.leftOut(err)
 			log.Err(err).Str("name", x.Name).Msg("oidc auth strategy left out")
 			continue
 		}

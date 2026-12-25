@@ -252,6 +252,7 @@ func TestRetryAfterIsReadableAcrossOrigins(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		assert.Contains(t, rec.Header().Get("Access-Control-Expose-Headers"), "Retry-After", name)
+		assert.Contains(t, rec.Header().Get("Access-Control-Expose-Headers"), "X-Strategies-Incomplete", name)
 	}
 }
 
