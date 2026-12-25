@@ -2,14 +2,14 @@ package telemetry
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/authn/internal/env"
+	"github.com/rs/zerolog"
 
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/log"
-	"go.opentelemetry.io/otel/metric"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/resource"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -30,14 +30,31 @@ func LogsEnabled() bool {
 	return env.Bool(EnvLogsEnabled, Enabled())
 }
 
+// The export queue of the audit records. It holds what could not be delivered yet
+// and repeats it until the receiver takes it.
+const (
+	// auditQueueBytes and auditQueueRecords bound what waits. The bytes are the
+	// size of the records' contents, not the memory they take.
+	auditQueueBytes   = 16 << 20
+	auditQueueRecords = 20000
+	// auditRequestBytes and audit.QueueMaxRecords bound one request.
+	auditRequestBytes = 1 << 20
+)
+
 // SetupLogs builds the LoggerProvider audit records are written to, or returns
 // nil and a no-op shutdown when the logs pipeline is off. A nil provider makes
 // every audit Emit a no-op.
 //
+// scope is the instrumentation scope of the request records: the record that
+// says how many records could not be delivered (audit.gap) is written with it.
+//
 // The provider is returned, not registered globally: authn writes no OTel logs
 // other than audit records, and keeping it out of the global keeps any library
 // that logs through the global provider out of the audit trail.
-func SetupLogs(ctx context.Context, serviceName, version string) (log.LoggerProvider, ShutdownFunc, error) {
+//
+// Shut the provider down before the meter provider, so that the last counts of
+// audit.MetricQueueNotSent are exported.
+func SetupLogs(ctx context.Context, serviceName, version, scope string) (log.LoggerProvider, ShutdownFunc, error) {
 	noop := func(context.Context) error { return nil }
 	if !LogsEnabled() {
 		return nil, noop, nil
@@ -49,47 +66,67 @@ func SetupLogs(ctx context.Context, serviceName, version string) (log.LoggerProv
 	if err != nil {
 		return nil, noop, err
 	}
-	exporter, err := otlploghttp.New(ctx)
+	// The queue repeats what was not delivered, so the exporter doesn't.
+	exporter, err := otlploghttp.New(ctx, otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}))
 	if err != nil {
 		return nil, noop, err
 	}
-	counted, err := countFailures(exporter, otel.GetMeterProvider())
-	if err != nil {
-		return nil, noop, err
-	}
-	lp := sdklog.NewLoggerProvider(
-		sdklog.WithResource(res),
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(counted, sdklog.WithExportMaxBatchSize(audit.ExportMaxBatch))),
-	)
+	lp := newAuditProvider(res, exporter, scope)
 	return lp, lp.Shutdown, nil
 }
 
-// MetricAuditExportFailed counts audit records an export attempt failed to
-// deliver. Export never blocks a login: the SDK retries and then drops, and this
-// counter is how a dropped record shows up as a number rather than a silent gap.
-// It carries no attribute, so no identity can reach it.
-const MetricAuditExportFailed = "authn.audit.export.failed"
-
-// failureCountingExporter counts the records of every failed Export.
-type failureCountingExporter struct {
-	sdklog.Exporter
-	failed metric.Int64Counter
-}
-
-func countFailures(e sdklog.Exporter, mp metric.MeterProvider) (sdklog.Exporter, error) {
-	c, err := mp.Meter("github.com/krateo-platformops/authn/internal/telemetry").Int64Counter(MetricAuditExportFailed,
-		metric.WithUnit("{record}"),
-		metric.WithDescription("Audit records an OTLP export attempt failed to deliver."))
-	if err != nil {
-		return nil, err
+// newAuditProvider is a LoggerProvider that sends to exporter through one queue,
+// which both audit writers (request and controller) share. opts are added to
+// authn's own.
+func newAuditProvider(res *resource.Resource, exporter sdklog.Exporter, scope string, opts ...audit.QueueOption) *sdklog.LoggerProvider {
+	r := Current()
+	var (
+		q    *audit.Queue
+		gaps *audit.Emitter
+	)
+	own := []audit.QueueOption{
+		audit.WithQueueWriter(audit.WriterRequest),
+		audit.WithQueueLimits(auditQueueBytes, auditQueueRecords),
+		audit.WithQueueRequest(audit.QueueMaxRecords, auditRequestBytes),
+		// Writing a record never holds up the sign-in it is about.
+		audit.WithQueueWait(0),
+		audit.WithQueueGapReporter(func(ctx context.Context, g audit.Gap) {
+			r.Gap(g, q.NotSentBy(g.Reason))
+			gaps.Emit(ctx, audit.GapEvent(g))
+		}),
 	}
-	return failureCountingExporter{Exporter: e, failed: c}, nil
+	if r != nil {
+		own = append(own, audit.WithQueueLogger(slog.New(queueLog{r.log})))
+	}
+	q = audit.NewQueue(reportingLogExporter{exporter}, append(own, opts...)...)
+	r.countNotSent(q.NotSent)
+	lp := sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(q))
+	gaps = audit.New(lp.Logger(scope), audit.WithWriter(audit.WriterRequest))
+	return lp
 }
 
-func (e failureCountingExporter) Export(ctx context.Context, records []sdklog.Record) error {
-	err := e.Exporter.Export(ctx, records)
-	if n := lostRecords(err, len(records)); n > 0 {
-		e.failed.Add(ctx, n)
-	}
-	return reportLogs(err, records)
+// reportingLogExporter reports each delivery of audit records.
+type reportingLogExporter struct{ sdklog.Exporter }
+
+func (e reportingLogExporter) Export(ctx context.Context, records []sdklog.Record) error {
+	return report(SignalAudit, e.Exporter.Export(ctx, records))
 }
+
+// queueLog writes what the queue says itself (at shutdown, how many records it
+// could not deliver) as a line of authn's log.
+type queueLog struct{ log zerolog.Logger }
+
+func (queueLog) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelWarn }
+
+func (h queueLog) Handle(_ context.Context, rec slog.Record) error {
+	ev := h.log.Warn().Str("signal", string(SignalAudit))
+	rec.Attrs(func(a slog.Attr) bool {
+		ev = ev.Interface(a.Key, a.Value.Any())
+		return true
+	})
+	ev.Msg(rec.Message)
+	return nil
+}
+
+func (h queueLog) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h queueLog) WithGroup(string) slog.Handler      { return h }

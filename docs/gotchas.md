@@ -320,10 +320,10 @@ can still fail every login if its dependencies are down.
 ## Audit records go to the agent on the pod's own node
 The chart points every OpenTelemetry signal at `http://$(HOST_IP):4318`, the collector
 agent's hostPort on the node authn's pod runs on, not a cluster Service. On a node whose
-agent pod is missing or not ready, the exports fail: audit records are retried, then
-dropped, and logins still succeed (export never blocks one). `authn.audit.export.failed`
-counts the dropped records, but it is exported to the same endpoint, so on that node the
-count is lost too (authn's own log line, below, is not). Check that the agent DaemonSet is ready on every node that runs authn
+agent pod is missing or not ready, the exports fail: audit records wait in authn's memory
+until the agent is back, and logins still succeed (export never blocks one).
+`krateo.audit.queue.not_sent` counts the records given up on, but it is exported to the same
+endpoint, so on that node the count waits too (authn's own log line, below, doesn't). Check that the agent DaemonSet is ready on every node that runs authn
 (on a test installation and a demo installation, `otel-collector-daemonset` is ready on all nodes as of 2026-11-11).
 
 ## A refusal's record can't tell you who typed the name
@@ -378,17 +378,20 @@ error's text, a record or an identity.
 
 | Line | Level | Fields |
 |---|---|---|
-| `OTLP export failed` | error | `signal`, `endpoint`, `errorClass`, `failures` (since the last line), and for `audit` `recordsLost` over the whole outage. The first line of an outage comes after the exporter's own retries (about a minute after the first failed record), not at once; repeats are at most one a minute per signal. For a partial success also `recordsRejected` |
+| `OTLP export failed` | error | `signal`, `endpoint`, `errorClass`, `failures` (since the last line), and for `audit` `recordsLost`: the audit records authn has given up on since the last delivery that worked. For `audit` the first line comes with the first delivery that fails; for the other signals after the exporter's own retries, about a minute later. Repeats are at most one a minute per signal. For a partial success also `recordsRejected` |
 | `OTLP export works again` | info | `signal`, `endpoint`, `downFor`, `failuresSinceLastLine`, and for `audit` `recordsLost` |
-| `audit records dropped: the export queue was full` | warn | `recordsDropped`: records the queue pushed out before an export took them (at most one line a minute, with the sum) |
+| `audit records dropped: the export queue was full` | warn | `recordsDropped`, `first`, `last`: how many records found the queue full, and when. Written once the queue is empty again, so after the outage |
+| `audit queue: records could not be sent before shutdown` | warn | `count`, `reason`: records given up on that no `audit.gap` record has reported, one line per reason |
 
 The start-up line `OpenTelemetry enabled` names `auditEndpoint`, `tracesEndpoint` and
 `metricsEndpoint` (empty for a signal that is off; `localhost:4318 (default)` when no endpoint variable is
 set, which is where the exporters then send), so a wrong endpoint is seen at once.
 
-The first line of an outage comes only after the exporter's own retries, so about a minute after the
-first failed record: don't look for it after ten seconds. Records that can't be delivered are retried for
-about a minute and then lost, so a wrong endpoint loses every sign-in's record until it is corrected.
+**A failed delivery of audit records is repeated.** The records wait in memory, up to 16 MiB of their content or 20,000,
+and authn repeats the delivery until the collector takes them. A sign-in never waits for this. Lost are the records that
+find the queue full, those a collector refuses, and those still waiting when authn stops: at shutdown it tries for
+7 seconds. So correct a wrong endpoint before you restart authn. A restart of the collector can now show as a pair of
+lines, failed and works again, with `recordsLost: 0`.
 
 A collector can take a batch and reject some of its records (OTLP partial success). That is an
 `OTLP export failed` line too, with `errorClass: rejected`, `recordsRejected` and, for audit records,
@@ -396,7 +399,7 @@ A collector can take a batch and reject some of its records (OTLP partial succes
 
 No such line means that the collector took the records. Whether they are stored can only be seen where
 they are stored: count them there. Counters are not exported with a count of their own: the SDK's own
-meters for its exporters are experimental and off, and `authn.audit.export.failed` already counts audit
+meters for its exporters are experimental and off, and `krateo.audit.queue.not_sent` already counts audit
 records.
 
 ## A missing Person means unknown

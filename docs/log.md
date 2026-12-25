@@ -14,7 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased
+## Unreleased — audit records wait for a collector that is away
+- **Changed:** authn sends its audit records through the export queue of audit library 0.34.0. While the collector is away they wait in memory,
+  up to 16 MiB, and the delivery is repeated until it works; before, it was given up after about a minute. What still couldn't be delivered is
+  counted, and an `audit.gap` record says how many are missing ([details](./gotchas.md#how-to-tell-from-authns-log-whether-telemetry-leaves-it)).
+- **Changed:** `krateo.audit.queue.not_sent` replaces the metric `authn.audit.export.failed`. It counts records that are lost, by reason.
+- **Changed:** the first `OTLP export failed` line for audit records comes at once, no longer after about a minute.
 - **Fixed:** `/usernames/check`: a caller that names an identity gets `name_claimed` for a name this identity already holds, also when authn wouldn't issue
   the name today. It was `invalid` or `reserved`. Nothing changes for a caller that names no identity.
 

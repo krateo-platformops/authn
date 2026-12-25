@@ -59,7 +59,7 @@ func TestEveryValueHasASizeLimit(t *testing.T) {
 		uri, ips, marks, size := refused(t, req)
 		assert.LessOrEqual(t, len(uri), audit.MaxValueBytes)
 		assert.Greater(t, len(uri), audit.MaxValueBytes-64)
-		assert.Equal(t, "session,value_length,source_ips_cut", marks)
+		assert.Equal(t, "session,value_length,source_ips_cut,user_agent_cut", marks)
 		assert.Equal(t, append(hops[len(hops)-audit.MaxSourceIPs+1:], "10.9.9.9"), ips, "the last ones, the peer included")
 		assert.Less(t, size, 16_384)
 	})

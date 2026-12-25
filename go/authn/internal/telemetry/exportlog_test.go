@@ -16,25 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	collogpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	"google.golang.org/protobuf/proto"
 )
-
-// failureCountingExporterFor is the audit exporter over e, with a meter that
-// goes nowhere.
-func failureCountingExporterFor(t *testing.T, e sdklog.Exporter) sdklog.Exporter {
-	t.Helper()
-	c, err := countFailures(e, sdkmetric.NewMeterProvider())
-	require.NoError(t, err)
-	return c
-}
 
 // secret is in every error's text and in no line.
 const secret = "token=hunter2&user=alice@example.org"
@@ -79,7 +68,10 @@ func TestFailuresAreOneLineAMinute(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
 	r, buf, clk := newTestReporter(t)
 
-	r.Fail(SignalAudit, failure(), 5)
+	lost := int64(3)
+	r.countNotSent(func() int64 { return lost })
+	r.OK(SignalAudit)
+	r.Fail(SignalAudit, failure())
 	got := lines(t, buf)
 	require.Len(t, got, 1, "the first failure of an outage is a line at once")
 	assert.Equal(t, "error", got[0]["level"])
@@ -87,25 +79,26 @@ func TestFailuresAreOneLineAMinute(t *testing.T) {
 	assert.Equal(t, "collector.krateo-system.svc:4318", got[0]["endpoint"], "host and port: no credentials, path or query")
 	assert.Equal(t, "connect", got[0]["errorClass"])
 	assert.EqualValues(t, 1, got[0]["failures"])
-	assert.EqualValues(t, 5, got[0]["recordsLost"])
+	assert.EqualValues(t, 0, got[0]["recordsLost"], "what was lost before the outage isn't counted")
 
 	buf.Reset()
 	for i := 0; i < 20; i++ {
 		clk.t = clk.t.Add(2 * time.Second)
-		r.Fail(SignalAudit, failure(), 3)
+		r.Fail(SignalAudit, failure())
 	}
 	assert.Empty(t, lines(t, buf), "repeats within a minute write nothing")
 
 	clk.t = clk.t.Add(time.Minute)
-	r.Fail(SignalAudit, failure(), 3)
+	lost += 4
+	r.Fail(SignalAudit, failure())
 	got = lines(t, buf)
 	require.Len(t, got, 1)
 	assert.EqualValues(t, 21, got[0]["failures"], "the count it stands for")
-	assert.EqualValues(t, 5+21*3, got[0]["recordsLost"], "audit records lost over the outage")
+	assert.EqualValues(t, 4, got[0]["recordsLost"], "audit records given up on over the outage")
 
 	// Another signal has its own limit and no records count.
 	buf.Reset()
-	r.Fail(SignalTraces, failure(), 0)
+	r.Fail(SignalTraces, failure())
 	got = lines(t, buf)
 	require.Len(t, got, 1)
 	assert.Equal(t, "traces", got[0]["signal"])
@@ -119,10 +112,13 @@ func TestRecoveryIsOneLine(t *testing.T) {
 	r.OK(SignalAudit)
 	assert.Empty(t, lines(t, buf), "no outage, no line")
 
-	r.Fail(SignalAudit, context.DeadlineExceeded, 4)
+	lost := int64(0)
+	r.countNotSent(func() int64 { return lost })
+	r.Fail(SignalAudit, context.DeadlineExceeded)
 	buf.Reset()
 	clk.t = clk.t.Add(90 * time.Second)
-	r.Fail(SignalAudit, context.DeadlineExceeded, 6)
+	lost = 10
+	r.Fail(SignalAudit, context.DeadlineExceeded)
 	buf.Reset()
 	clk.t = clk.t.Add(30 * time.Second)
 	r.OK(SignalAudit)
@@ -136,52 +132,20 @@ func TestRecoveryIsOneLine(t *testing.T) {
 	buf.Reset()
 	r.OK(SignalAudit)
 	assert.Empty(t, lines(t, buf), "once")
-	r.Fail(SignalAudit, context.DeadlineExceeded, 1)
+	r.Fail(SignalAudit, context.DeadlineExceeded)
 	assert.Len(t, lines(t, buf), 1, "a new outage is a line at once again")
 }
 
 // Records dropped from a full queue are a line with their number, at most one
 // a minute; the SDK's message reaches it through the logr sink, which also
 // lets the SDK's warnings (level 1) through.
-func TestDroppedRecordsAreCounted(t *testing.T) {
-	r, buf, clk := newTestReporter(t)
-	sink := sdkSink{r}
-	require.True(t, sink.Enabled(1), "the SDK's warnings are no longer discarded")
-	require.False(t, sink.Enabled(2))
-
-	logr.New(sink).V(1).Info("dropped log records", "dropped", uint64(7))
-	got := lines(t, buf)
-	require.Len(t, got, 1)
-	assert.Equal(t, "warn", got[0]["level"])
-	assert.Equal(t, "audit", got[0]["signal"])
-	assert.EqualValues(t, 7, got[0]["recordsDropped"])
-
-	buf.Reset()
-	logr.New(sink).V(1).Info("dropped log records", "dropped", uint64(2))
-	logr.New(sink).V(1).Info("dropped log records", "dropped", uint64(3))
-	assert.Empty(t, lines(t, buf))
-	clk.t = clk.t.Add(time.Minute + time.Second)
-	logr.New(sink).V(1).Info("dropped log records", "dropped", uint64(1))
-	got = lines(t, buf)
-	require.Len(t, got, 1)
-	assert.EqualValues(t, 6, got[0]["recordsDropped"], "the sum since the last line")
-
-	// What the limit holds back is written at shutdown.
-	buf.Reset()
-	r.Dropped(4)
-	r.Flush()
-	got = lines(t, buf)
-	require.Len(t, got, 1)
-	assert.EqualValues(t, 4, got[0]["recordsDropped"])
-}
-
 // No line carries an error's text, a record or an identity: the secret in every
 // error never appears, whatever the signal, class or path.
 func TestNoLineCarriesContent(t *testing.T) {
 	r, buf, clk := newTestReporter(t)
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://u:p@collector:4318/x?"+secret)
 	for _, sig := range []Signal{SignalAudit, SignalTraces, SignalMetrics} {
-		r.Fail(sig, fmt.Errorf("failed to send logs to http://c/v1/logs?%s: 503 Service Unavailable (body: %s)", secret, secret), 2)
+		r.Fail(sig, fmt.Errorf("failed to send logs to http://c/v1/logs?%s: 503 Service Unavailable (body: %s)", secret, secret))
 		r.OK(sig)
 	}
 	r.sdkNote("some message", Class(errors.New(secret)))
@@ -189,7 +153,7 @@ func TestNoLineCarriesContent(t *testing.T) {
 	sdkSink{r}.Info(1, "a warning", "key", secret)
 	(errorHandler{r}).Handle(errors.New(secret))
 	clk.t = clk.t.Add(time.Hour)
-	r.Fail(SignalAudit, errors.New(secret), 1)
+	r.Fail(SignalAudit, errors.New(secret))
 	r.Flush()
 	assert.NotContains(t, buf.String(), "hunter2")
 	assert.NotContains(t, buf.String(), "alice")
@@ -261,15 +225,15 @@ type failingLogs struct {
 
 func (f failingLogs) Export(context.Context, []sdklog.Record) error { return f.err }
 
-// The audit exporter reports to the installed Reporter, hands the SDK an error
-// that still matches the original (errors.Is), and never blocks.
+// The audit exporter reports to the installed Reporter and hands the queue an
+// error that still matches the original (errors.Is).
 func TestAuditExporterReports(t *testing.T) {
 	r, buf, _ := newTestReporter(t)
 	current.Store(r)
 	t.Cleanup(func() { current.Store(nil) })
 
 	boom := errors.New("collector down")
-	e := failureCountingExporterFor(t, failingLogs{err: boom})
+	e := reportingLogExporter{failingLogs{err: boom}}
 	err := e.Export(context.Background(), make([]sdklog.Record, 3))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, boom)
@@ -277,7 +241,7 @@ func TestAuditExporterReports(t *testing.T) {
 	assert.ErrorAs(t, err, &rep)
 	got := lines(t, buf)
 	require.Len(t, got, 1)
-	assert.EqualValues(t, 3, got[0]["recordsLost"])
+	assert.EqualValues(t, 0, got[0]["recordsLost"], "the queue still has them")
 
 	// Without a Reporter nothing is written and nothing panics.
 	current.Store(nil)
@@ -309,7 +273,7 @@ func TestPartialSuccessIsReportedWithTheNumberRejected(t *testing.T) {
 	t.Cleanup(func() { current.Store(nil) })
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
 
-	e := failureCountingExporterFor(t, exp)
+	e := reportingLogExporter{exp}
 	err = e.Export(context.Background(), make([]sdklog.Record, 3))
 	require.Error(t, err, "the SDK returns a partial success as an error of the export")
 
@@ -351,7 +315,7 @@ func TestAPartialSuccessWithoutRejectionsIsNoFailure(t *testing.T) {
 	current.Store(r)
 	t.Cleanup(func() { current.Store(nil) })
 
-	require.Error(t, reportLogs(errors.New("OTLP partial success: token=hunter2 is deprecated (0 logs rejected)"), make([]sdklog.Record, 3)))
+	require.Error(t, report(SignalAudit, errors.New("OTLP partial success: token=hunter2 is deprecated (0 logs rejected)")))
 	for _, l := range lines(t, buf) {
 		assert.NotEqual(t, "OTLP export failed", l["message"])
 	}

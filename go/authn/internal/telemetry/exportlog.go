@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/krateo-platformops/audit"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel"
-	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -50,7 +50,10 @@ const repeatEvery = time.Minute
 //   - one line when the signal works again, with how long it was down and, for
 //     audit records, how many were lost;
 //   - one line, with the number, when audit records were dropped because the
-//     export queue was full.
+//     export queue was full, written once the queue is empty again.
+//
+// A failed delivery of audit records is repeated by the queue. Lost are the
+// records the queue gave up on.
 //
 // No record's content and no identity is ever in a line, and reporting never
 // blocks or fails what is being exported: the lines are written from the
@@ -59,10 +62,13 @@ type Reporter struct {
 	log zerolog.Logger
 	now func() time.Time
 
-	mu   sync.Mutex
-	sig  map[Signal]*outage
-	drop limiter
-	sdk  limiter
+	mu  sync.Mutex
+	sig map[Signal]*outage
+	sdk limiter
+	// notSent is the number of audit records the queue gave up on so far.
+	notSent func() int64
+	// dropped is how many of them found the queue full and are in a line already.
+	dropped int64
 }
 
 // outage is what is known of one signal's failures.
@@ -71,7 +77,7 @@ type outage struct {
 	since    time.Time
 	lastLine time.Time
 	failures int   // since the last line
-	lost     int64 // records, for the whole outage
+	base     int64 // audit records given up on by the last delivery that worked
 	class    string
 }
 
@@ -100,20 +106,40 @@ func NewReporter(log zerolog.Logger) *Reporter {
 	return &Reporter{log: log, now: time.Now, sig: map[Signal]*outage{}}
 }
 
-// Fail records that an export of signal failed with err, losing lost records
-// (0 when not counted).
-func (r *Reporter) Fail(signal Signal, err error, lost int) {
+// countNotSent gives the Reporter the queue's count of records it gave up on.
+func (r *Reporter) countNotSent(f func() int64) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.notSent = f
+	r.mu.Unlock()
+}
+
+// lostSoFar is the number of audit records given up on so far, 0 for another
+// signal. It reads the queue, so it is called without holding r.mu.
+func (r *Reporter) lostSoFar(signal Signal) int64 {
+	r.mu.Lock()
+	f := r.notSent
+	r.mu.Unlock()
+	if signal != SignalAudit || f == nil {
+		return 0
+	}
+	return f()
+}
+
+// Fail records that an export of signal failed with err.
+func (r *Reporter) Fail(signal Signal, err error) {
 	if r == nil {
 		return
 	}
 	class := Class(err)
-	gone := lostRecords(err, lost)
 	rejected, partial := Rejected(err)
+	lost := r.lostSoFar(signal)
 	r.mu.Lock()
 	o := r.outageOf(signal)
 	now := r.now()
 	o.failures++
-	o.lost += gone
 	o.class = class
 	say := false
 	if !o.failing {
@@ -125,7 +151,8 @@ func (r *Reporter) Fail(signal Signal, err error, lost int) {
 	if say {
 		o.lastLine, o.failures = now, 0
 	}
-	total := o.lost
+	// The queue counts the records a collector rejected after this line.
+	total := lost - o.base + rejected
 	r.mu.Unlock()
 	if !say {
 		return
@@ -147,15 +174,15 @@ func (r *Reporter) OK(signal Signal) {
 	if r == nil {
 		return
 	}
+	total := r.lostSoFar(signal)
 	r.mu.Lock()
 	o := r.outageOf(signal)
-	if !o.failing {
-		r.mu.Unlock()
+	down, failures, lost, failed := r.now().Sub(o.since), o.failures, total-o.base, o.failing
+	*o = outage{base: total}
+	r.mu.Unlock()
+	if !failed {
 		return
 	}
-	down, failures, lost := r.now().Sub(o.since), o.failures, o.lost
-	*o = outage{}
-	r.mu.Unlock()
 	ev := r.log.Info().Str("signal", string(signal)).Str("endpoint", EndpointHostPort(signal)).
 		Dur("downFor", down.Round(time.Second)).Int("failuresSinceLastLine", failures)
 	if signal == SignalAudit {
@@ -164,19 +191,23 @@ func (r *Reporter) OK(signal Signal) {
 	ev.Msg("OTLP export works again")
 }
 
-// Dropped records that n audit records were dropped because the export queue
-// was full.
-func (r *Reporter) Dropped(n uint64) {
-	if r == nil || n == 0 {
+// Gap writes the line for audit records dropped because the export queue was
+// full. total is how many there were since the start: the queue reports the same
+// ones again when the record that said so was refused, and a line counts each
+// once. The other reasons are failed deliveries, which have their own line.
+func (r *Reporter) Gap(g audit.Gap, total int64) {
+	if r == nil || g.Reason != audit.GapQueueFull {
 		return
 	}
 	r.mu.Lock()
-	total, say := r.drop.take(r.now(), int64(min(n, uint64(1<<62)))) // #nosec G115 -- bounded
+	n := total - r.dropped
+	r.dropped = total
 	r.mu.Unlock()
-	if !say {
+	if n <= 0 {
 		return
 	}
-	r.log.Warn().Str("signal", string(SignalAudit)).Int64("recordsDropped", total).
+	r.log.Warn().Str("signal", string(SignalAudit)).Int64("recordsDropped", n).
+		Time("first", g.First).Time("last", g.Last).
 		Msg("audit records dropped: the export queue was full")
 }
 
@@ -202,9 +233,10 @@ func (r *Reporter) Flush() {
 	if r == nil {
 		return
 	}
+	lost := r.lostSoFar(SignalAudit)
 	r.mu.Lock()
-	dropped, noted := r.drop.pending, r.sdk.pending
-	r.drop.pending, r.sdk.pending = 0, 0
+	noted := r.sdk.pending
+	r.sdk.pending = 0
 	type held struct {
 		s        Signal
 		failures int
@@ -214,15 +246,11 @@ func (r *Reporter) Flush() {
 	var open []held
 	for s, o := range r.sig {
 		if o.failing && o.failures > 0 {
-			open = append(open, held{s, o.failures, o.lost, o.class})
+			open = append(open, held{s, o.failures, lost - o.base, o.class})
 			o.failures = 0
 		}
 	}
 	r.mu.Unlock()
-	if dropped > 0 {
-		r.log.Warn().Str("signal", string(SignalAudit)).Int64("recordsDropped", dropped).
-			Msg("audit records dropped: the export queue was full")
-	}
 	if noted > 0 {
 		r.log.Warn().Int64("occurrences", noted).Msg("OpenTelemetry SDK message")
 	}
@@ -267,19 +295,6 @@ const ClassRejected = "rejected"
 // internal to the SDK, so the text is read, and only the number is kept, never
 // the collector's message.
 var partialSuccess = regexp.MustCompile(`(?s)OTLP partial success: .* \(([0-9]+) [a-z ]+ rejected\)`)
-
-// lostRecords is how many of a batch an export that ended with err lost: none
-// without an error, the rejected ones on a partial success, else all of them.
-// The log line and the authn.audit.export.failed counter both count with it.
-func lostRecords(err error, batch int) int64 {
-	if err == nil {
-		return 0
-	}
-	if rejected, partial := Rejected(err); partial {
-		return rejected
-	}
-	return int64(batch)
-}
 
 // Rejected is the number of records the collector rejected, when err says so.
 func Rejected(err error) (int64, bool) {
@@ -405,37 +420,17 @@ func (h errorHandler) Handle(err error) {
 	h.r.sdkNote("OpenTelemetry error", Class(err))
 }
 
-// sdkSink is the SDK's logr sink: its "dropped log records" message becomes the
-// audit drop line with its number, anything else a rate-limited note of its
-// fixed text. Values are never written.
+// sdkSink is the SDK's logr sink: a rate-limited note of a message's fixed text.
+// Values are never written.
 type sdkSink struct{ r *Reporter }
-
-const droppedMessage = "dropped log records"
 
 func (s sdkSink) Init(logr.RuntimeInfo) {}
 
 // Enabled lets the SDK's warnings (level 1) through: the default logger drops
-// them, which is why a full queue left no trace.
+// them.
 func (s sdkSink) Enabled(level int) bool { return level <= 1 }
 
-func (s sdkSink) Info(_ int, msg string, kv ...any) {
-	if msg == droppedMessage {
-		for i := 0; i+1 < len(kv); i += 2 {
-			if k, _ := kv[i].(string); k == "dropped" {
-				switch v := kv[i+1].(type) {
-				case uint64:
-					s.r.Dropped(v)
-				case int64:
-					s.r.Dropped(uint64(max(v, 0))) // #nosec G115 -- non-negative
-				case int:
-					s.r.Dropped(uint64(max(v, 0))) // #nosec G115 -- non-negative
-				}
-			}
-		}
-		return
-	}
-	s.r.sdkNote(msg, "")
-}
+func (s sdkSink) Info(_ int, msg string, _ ...any) { s.r.sdkNote(msg, "") }
 
 func (s sdkSink) Error(err error, msg string, _ ...any) { s.r.sdkNote(msg, Class(err)) }
 func (s sdkSink) WithValues(...any) logr.LogSink        { return s }
@@ -443,7 +438,7 @@ func (s sdkSink) WithName(string) logr.LogSink          { return s }
 
 // report turns the result of one export into lines, and marks a failure as
 // reported.
-func report(signal Signal, err error, lost int) error {
+func report(signal Signal, err error) error {
 	r := Current()
 	if err == nil {
 		r.OK(signal)
@@ -455,7 +450,7 @@ func report(signal Signal, err error, lost int) error {
 		r.sdkNote("OTLP collector sent a message without rejecting a record", "")
 		return &reported{err}
 	}
-	r.Fail(signal, err, lost)
+	r.Fail(signal, err)
 	return &reported{err}
 }
 
@@ -463,18 +458,12 @@ func report(signal Signal, err error, lost int) error {
 type reportingSpanExporter struct{ sdktrace.SpanExporter }
 
 func (e reportingSpanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
-	return report(SignalTraces, e.SpanExporter.ExportSpans(ctx, spans), 0)
+	return report(SignalTraces, e.SpanExporter.ExportSpans(ctx, spans))
 }
 
 // reportingMetricExporter reports each export of metrics.
 type reportingMetricExporter struct{ sdkmetric.Exporter }
 
 func (e reportingMetricExporter) Export(ctx context.Context, rm *metricdata.ResourceMetrics) error {
-	return report(SignalMetrics, e.Exporter.Export(ctx, rm), 0)
-}
-
-// reportLogs is what the audit exporter does after an export: the failed
-// records are lost, and the line says how many.
-func reportLogs(err error, records []sdklog.Record) error {
-	return report(SignalAudit, err, len(records))
+	return report(SignalMetrics, e.Exporter.Export(ctx, rm))
 }
