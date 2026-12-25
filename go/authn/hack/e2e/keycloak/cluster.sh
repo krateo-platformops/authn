@@ -19,7 +19,7 @@
 #   WORKDIR=${TMPDIR:-/tmp}/authn-e2e-keycloak
 #   SKIP=                     passed to stepup.sh, e.g. "d e f" for a quick run (f, the
 #                             step-up sweep, waits for a real expiry: about 20 minutes)
-#   KC_FRONTEND_URL=          e.g. http://localhost:48086: Keycloak's fixed frontend URL (KC_HOSTNAME) with
+#   KC_FRONTEND_URL=          e.g. http://localhost:18086: Keycloak's fixed frontend URL (KC_HOSTNAME) with
 #                             KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true, so the issuer and the authorization endpoint are that URL
 #                             for everyone, while the token, userinfo and jwks endpoints follow the host of the request
 #                             (authn, which asks at the in-cluster URL, is sent to the in-cluster one). Unset: KC_HOSTNAME is the
@@ -137,13 +137,14 @@ EOF
 kubectl -n "$NS" rollout status deploy/keycloak --timeout=300s || die "Keycloak not ready"
 
 # pf <svc> <port>: a port-forward on a free local port, in PORT. It is
-# restarted on the same port if it drops (f leaves it idle for ~10 minutes).
+# restarted on the same port if it drops (f leaves it idle for ~10 minutes); on 127.0.0.1
+# only, so a port that is taken there ends the forward and it is tried again.
 # Not in a command substitution, so cleanup can stop it.
 pf() {
   local log=$WORKDIR/pf-$1.log
   PORT=""; : > "$log"
   ( p=""; while :; do
-      kubectl -n "$NS" port-forward "svc/$1" "$p:$2" >> "$log" 2>&1
+      kubectl -n "$NS" port-forward --address 127.0.0.1 "svc/$1" "$p:$2" >> "$log" 2>&1
       p=$(sed -nE 's/.*127\.0\.0\.1:([0-9]+).*/\1/p' "$log" | head -1); sleep 1
     done ) &
   PIDS+=($!)

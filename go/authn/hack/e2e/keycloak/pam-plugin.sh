@@ -40,7 +40,7 @@
 #   KEEP=0
 #   REF=HEAD                  the authn ref kind.sh builds (a git archive of it: commit what you test)
 #   PLUGIN_BIN=               a kubectl-krateo-pam binary to test (e.g. a release's); unset: built from go/kubectl-krateo-pam (needs go)
-#   KC_FRONTEND_PORT=48086    the host port of Keycloak's fixed frontend URL http://localhost:<port> (8250 is the plugin's callback port; both must be free)
+#   KC_FRONTEND_PORT=18086    the host port of Keycloak's fixed frontend URL http://localhost:<port> (8250 is the plugin's callback port; both must be free)
 #   WORKDIR=${TMPDIR:-/tmp}/pam-e2e   (keep it short: the session's Unix socket path has a length limit)
 #   SESSION_TIMEOUT=240       seconds one `session` may take (it waits for an OTP window, so a run takes minutes)
 #   kit mode only:
@@ -70,7 +70,7 @@ if [[ -z "${PAM_PLUGIN_INNER:-}" ]]; then
   [[ "$PAM_E2E_MODE" == kit && -z "${HOP_KIT_DIR:-}" ]] && need="$need gh"
   for t in $need; do command -v "$t" >/dev/null || { echo "pam-plugin.sh: $t is required" >&2; exit 2; }; done
   if (exec 3<>/dev/tcp/127.0.0.1/8250) 2>/dev/null; then echo "pam-plugin.sh: 127.0.0.1:8250 is in use: the plugin's callback port (the Keycloak client's redirect URI)" >&2; exit 2; fi
-  KC_FRONTEND_PORT=${KC_FRONTEND_PORT:-48086}
+  KC_FRONTEND_PORT=${KC_FRONTEND_PORT:-18086} # below 32768: Linux hands out the ports above it for outgoing connections
   if (exec 3<>/dev/tcp/127.0.0.1/"$KC_FRONTEND_PORT") 2>/dev/null; then echo "pam-plugin.sh: 127.0.0.1:$KC_FRONTEND_PORT is in use: Keycloak's frontend port (set KC_FRONTEND_PORT)" >&2; exit 2; fi
   export CLUSTER PAM_E2E_MODE KEEP=${KEEP:-0} WORKDIR=${WORKDIR:-${TMPDIR:-/tmp}/pam-e2e} KC_FRONTEND_PORT
   mkdir -p "$WORKDIR"
@@ -120,10 +120,18 @@ else (cd "$(git -C "$HERE" rev-parse --show-toplevel)/go/kubectl-krateo-pam" && 
 
 ISSUER=$KC_FRONTEND_URL/realms/$REALM
 # The plugin and the browser hook reach Keycloak at its frontend URL, so the host needs that port forwarded.
-"${K[@]}" -n "$NS" port-forward svc/keycloak "${KC_FRONTEND_PORT:?}:8080" > "$RUN/kc-pf.log" 2>&1 &
-PIDS+=($!)
-for _ in $(seq 1 40); do curl -sf -o /dev/null "$ISSUER/.well-known/openid-configuration" && break; sleep 1; done
-DOC_ISSUER=$(curl -sf "$ISSUER/.well-known/openid-configuration" | jq -r .issuer) || die "Keycloak not reachable at $ISSUER: $(cat "$RUN/kc-pf.log")"
+# On 127.0.0.1 only: with both loopback addresses, kubectl goes on when just one of them can be bound. A forward that ends (the
+# port was taken for a moment) is started again; the check asks 127.0.0.1 itself, where the plugin connects.
+DOC_ISSUER=""; PF=""
+for _ in $(seq 1 40); do
+  if [[ -z "$PF" ]] || ! kill -0 "$PF" 2>/dev/null; then
+    "${K[@]}" -n "$NS" port-forward --address 127.0.0.1 svc/keycloak "${KC_FRONTEND_PORT:?}:8080" >> "$RUN/kc-pf.log" 2>&1 &
+    PF=$!; PIDS+=("$PF")
+  fi
+  sleep 1
+  DOC_ISSUER=$(curl -4 -sf --max-time 5 "$ISSUER/.well-known/openid-configuration" | jq -r .issuer) && [[ -n "$DOC_ISSUER" ]] && break
+done
+[[ -n "$DOC_ISSUER" ]] || die "Keycloak not reachable at $ISSUER over 127.0.0.1: $(cat "$RUN/kc-pf.log")"
 [[ "$DOC_ISSUER" == "$ISSUER" ]] || die "Keycloak's issuer is $DOC_ISSUER, expected $ISSUER"
 
 step "Keycloak: public client krateo-pam-cli, users $R and $A (group admins, password + OTP)"
@@ -232,7 +240,7 @@ CA_ARGS=()
 if (( HAS_HOP )); then
   HOP=$("${K[@]}" -n "$NS" get deploy -l app.kubernetes.io/component=pam-hop -o jsonpath='{.items[0].metadata.name}') || die "no hop"
   GW=$("${K[@]}" -n "$NS" get httproute "$HOP" -o jsonpath='{.spec.parentRefs[0].name}') || die "no gateway"
-  "${K[@]}" -n "$NS" port-forward "deploy/$GW" :8443 > "$RUN/gw-pf.log" 2>&1 &
+  "${K[@]}" -n "$NS" port-forward --address 127.0.0.1 "deploy/$GW" :8443 > "$RUN/gw-pf.log" 2>&1 &
   PIDS+=($!)
   GWPORT=""
   for _ in $(seq 1 40); do GWPORT=$(sed -nE 's/.*127\.0\.0\.1:([0-9]+).*/\1/p' "$RUN/gw-pf.log" | head -1); [[ -n "$GWPORT" ]] && break; sleep 0.5; done
