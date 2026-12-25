@@ -180,7 +180,7 @@ if [[ "$(exact_state)" == true ]]; then
   trap '[[ -n "$IPID" ]] && kill "$IPID" 2>/dev/null' EXIT
   ipf() {
     local log=$W/pf-internal.log; : > "$log"
-    kubectl -n "$AUTHN_NAMESPACE" port-forward svc/authn-internal :8090 >"$log" 2>&1 &
+    kubectl -n "$AUTHN_NAMESPACE" port-forward --address 127.0.0.1 svc/authn-internal :8090 >"$log" 2>&1 &
     IPID=$!
     for _ in $(seq 1 40); do IPORT=$(sed -nE 's/.*127\.0\.0\.1:([0-9]+).*/\1/p' "$log" | head -1); [[ -n "$IPORT" ]] && return 0; sleep 0.5; done
     cat "$log"; return 1

@@ -71,7 +71,7 @@ Every env the script reads (`kind.sh` and `cluster.sh`, which it starts, read mo
 | `KEEP` | `0` | `1` keeps the cluster |
 | `REF` | `HEAD` | the authn ref `kind.sh` builds (a `git archive` of it) |
 | `PLUGIN_BIN` | unset | a `kubectl-krateo-pam` binary to test (a release's, say); unset: built from `go/kubectl-krateo-pam` (needs go) |
-| `KC_FRONTEND_PORT` | `48086` | the host port of Keycloak's frontend URL; it and 8250 (the plugin's callback port) must be free |
+| `KC_FRONTEND_PORT` | `18086` | the host port of Keycloak's frontend URL; it and 8250 (the plugin's callback port) must be free |
 | `WORKDIR` | `${TMPDIR:-/tmp}/pam-e2e` | keep it short: the session's Unix socket path has a length limit |
 | `SESSION_TIMEOUT` | `240` | seconds one `session` may take (each sign-in may wait for an OTP window) |
 | `HOP_KIT_DIR` | unset | kit mode: the kit directory to use |
@@ -103,13 +103,13 @@ How it is wired, and why:
   (`lib.sh`'s `authorize`: password form, OTP form, `URL_HAS_PKCE=1` because the URL carries the plugin's own PKCE challenge), and GETs the plugin's
   loopback callback with the code and state. On failure it sends the callback an `error`, so the plugin stops at once. The last OTP window used
   per user is kept in a file, because Keycloak refuses a code reused within its window (each hook call is a new process).
-- **Keycloak** runs with `KC_FRONTEND_URL=http://localhost:48086` (`cluster.sh`; the port is `KC_FRONTEND_PORT`, checked free like 8250, and the script
+- **Keycloak** runs with `KC_FRONTEND_URL=http://localhost:18086` (`cluster.sh`; the port is `KC_FRONTEND_PORT`, checked free like 8250, and the script
   port-forwards the Keycloak Service to it): `KC_HOSTNAME` is that URL and `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true`. The issuer and the authorization
-  endpoint are then always `http://localhost:48086/realms/krateo`, whoever asks, while the token, userinfo and jwks endpoints follow the host of the
+  endpoint are then always `http://localhost:18086/realms/krateo`, whoever asks, while the token, userinfo and jwks endpoints follow the host of the
   request, so authn, which asks at the in-cluster URL, is sent to in-cluster endpoints. Both options exist in Keycloak 26.4
   (`quarkus/config-api/.../HostnameV2Options.java` `hostname`, `hostname-backchannel-dynamic`; https://www.keycloak.org/server/hostname: the second needs
   the first as a full URL). The plugin requires an `https` or loopback issuer and checks the discovery document names exactly it, so
-  `--issuer` is `http://localhost:48086/realms/krateo`. authn's OIDCConfig `keycloak-pam` sets `issuer` to that URL and keeps `discoveryURL` in-cluster;
+  `--issuer` is `http://localhost:18086/realms/krateo`. authn's OIDCConfig `keycloak-pam` sets `issuer` to that URL and keeps `discoveryURL` in-cluster;
   authn rejects a `spec.issuer` that differs from the discovery document's (`resolvers/oidcconfig.go`, `ErrIssuerConflict`), and here they are equal.
   Only this e2e sets `KC_FRONTEND_URL`; the other scenarios keep `KC_HOSTNAME` at the in-cluster URL. The client
   `krateo-pam-cli` is public with PKCE S256 and redirect URI `http://127.0.0.1:8250/callback` (so port 8250 must be free); its OIDCConfig
