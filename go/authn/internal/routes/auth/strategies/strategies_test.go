@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	authbasic "github.com/krateo-platformops/authn/internal/routes/auth/basic"
 	"github.com/stretchr/testify/assert"
@@ -335,6 +337,90 @@ func TestOIDCStrategiesKeepProvidersApart(t *testing.T) {
 			}
 			assert.EqualValues(t, 1, downFetches.Load())
 			assert.Zero(t, hiddenFetches.Load())
+		})
+	}
+}
+
+// The header says when a configured method may be missing and waiting may bring
+// it: an outage of a listed provider, or a failed read of the configurations.
+// The status and the list don't change.
+func TestStrategiesSayWhenTheListIsIncomplete(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	const oidcPath = "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs"
+	provider := func(t *testing.T, status int) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"authorization_endpoint": "https://idp.example/auth", "token_endpoint": "https://idp.example/token"})
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	item := func(name, discovery, more string) string {
+		return `{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfig","metadata":{"name":"` + name + `","namespace":"krateo-system"},
+			"spec":{"discoveryURL":"` + discovery + `","redirectURI":"https://portal.example/auth","clientID":"portal"` + more + `}}`
+	}
+	for name, tc := range map[string]struct {
+		items      func(t *testing.T) []string
+		fail       string // the API server answers 500 for this path
+		incomplete bool
+		listed     int
+	}{
+		"nothing configured":      {items: func(*testing.T) []string { return nil }},
+		"a provider that answers": {items: func(t *testing.T) []string { return []string{item("up", provider(t, http.StatusOK), "")} }, listed: 1},
+		"the only provider is down": {items: func(t *testing.T) []string {
+			return []string{item("down", provider(t, http.StatusServiceUnavailable), "")}
+		}, incomplete: true},
+		"one of two providers is down": {items: func(t *testing.T) []string {
+			return []string{item("up", provider(t, http.StatusOK), ""), item("down", provider(t, http.StatusServiceUnavailable), "")}
+		}, incomplete: true, listed: 1},
+		"nobody listens at the provider":  {items: func(*testing.T) []string { return []string{item("down", "http://127.0.0.1:1", "")} }, incomplete: true},
+		"a provider with a wrong address": {items: func(t *testing.T) []string { return []string{item("wrong", provider(t, http.StatusNotFound), "")} }},
+		"an unlisted provider is down": {items: func(t *testing.T) []string {
+			return []string{item("hidden", provider(t, http.StatusServiceUnavailable), `,"listed":false`)}
+		}},
+		"the OIDCConfigs can't be read":  {fail: oidcPath, incomplete: true},
+		"the Users can't be read":        {fail: "/apis/basic.authn.krateo.io/v1alpha1/namespaces/krateo-system/users", incomplete: true},
+		"the LDAPConfigs can't be read":  {fail: "/apis/ldap.authn.krateo.io/v1alpha1/namespaces/krateo-system/ldapconfigs", incomplete: true},
+		"the OAuthConfigs can't be read": {fail: "/apis/oauth.authn.krateo.io/v1alpha1/namespaces/krateo-system/oauthconfigs", incomplete: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var items []string
+			if tc.items != nil {
+				items = tc.items(t)
+			}
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case tc.fail:
+					w.WriteHeader(http.StatusInternalServerError)
+				case oidcPath:
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"apiVersion":"oidc.authn.krateo.io/v1alpha1","kind":"OIDCConfigList","metadata":{},"items":[` + strings.Join(items, ",") + `]}`))
+				default:
+					http.NotFound(w, r) // a kind that isn't installed
+				}
+			}))
+			t.Cleanup(api.Close)
+
+			route := List(&rest.Config{Host: api.URL}, true).Handler()
+			for range 2 { // the second answer comes from the cache
+				rec := httptest.NewRecorder()
+				route.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var got []strategy
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+				assert.Len(t, got, tc.listed)
+				if !tc.incomplete {
+					assert.NotContains(t, rec.Header(), HeaderIncomplete)
+					assert.NotContains(t, rec.Header(), "Retry-After")
+					continue
+				}
+				assert.Equal(t, "true", rec.Header().Get(HeaderIncomplete))
+				secs, err := strconv.Atoi(rec.Header().Get("Retry-After"))
+				require.NoError(t, err)
+				assert.GreaterOrEqual(t, secs, 1)
+				assert.LessOrEqual(t, secs, int(resolvers.SignInPageOutageTTL/time.Second))
+			}
 		})
 	}
 }

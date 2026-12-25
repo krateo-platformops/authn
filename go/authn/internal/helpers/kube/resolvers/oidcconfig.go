@@ -49,7 +49,7 @@ type retryAtError struct {
 func (e retryAtError) Error() string { return e.err.Error() }
 func (e retryAtError) Unwrap() error { return e.err }
 
-// RetryAt is when the TokenKeysResolver that returned err will next fetch the
+// RetryAt is when the DiscoveryCache that returned err will next fetch the
 // discovery document it failed on, and whether err carries that time.
 func RetryAt(err error) (time.Time, bool) {
 	var r retryAtError
@@ -179,6 +179,10 @@ type OIDCTokenKeys struct {
 const (
 	DiscoveryTTL        = 5 * time.Minute
 	DiscoveryFailureTTL = 30 * time.Second
+	// SignInPageOutageTTL is DiscoveryFailureTTL for the list of sign-in
+	// methods while the provider doesn't answer (ErrProviderUnavailable): a
+	// person is waiting for the provider's button to come back.
+	SignInPageOutageTTL = 5 * time.Second
 )
 
 // TokenKeysResolver resolves OIDCConfigs' OIDCTokenKeys for token exchanges
@@ -196,6 +200,8 @@ type TokenKeysResolver struct {
 type DiscoveryCache struct {
 	rc  *rest.Config
 	now func() time.Time
+	// outageTTL is how long ErrProviderUnavailable is kept.
+	outageTTL time.Duration
 
 	mu     sync.Mutex
 	docs   map[documentKey]cachedDiscovery
@@ -220,7 +226,15 @@ func NewTokenKeysResolver(rc *rest.Config) *TokenKeysResolver {
 }
 
 func NewDiscoveryCache(rc *rest.Config) *DiscoveryCache {
-	return &DiscoveryCache{rc: rc, now: time.Now, docs: map[documentKey]cachedDiscovery{}}
+	return &DiscoveryCache{rc: rc, now: time.Now, outageTTL: DiscoveryFailureTTL, docs: map[documentKey]cachedDiscovery{}}
+}
+
+// NewSignInPageCache is the DiscoveryCache of the list of sign-in methods: it
+// asks a provider that doesn't answer again after SignInPageOutageTTL.
+func NewSignInPageCache(rc *rest.Config) *DiscoveryCache {
+	c := NewDiscoveryCache(rc)
+	c.outageTTL = SignInPageOutageTTL
+	return c
 }
 
 // TokenKeys reads the OIDCConfig name and its provider's discovery document
@@ -259,7 +273,11 @@ func (r *DiscoveryCache) discovery(ctx context.Context, cli *http.Client, url st
 		doc, err := fetchDiscovery(context.WithoutCancel(ctx), cli, url)
 		until := r.now().Add(DiscoveryTTL)
 		if err != nil {
-			until = r.now().Add(DiscoveryFailureTTL)
+			ttl := DiscoveryFailureTTL
+			if errors.Is(err, ErrProviderUnavailable) {
+				ttl = r.outageTTL
+			}
+			until = r.now().Add(ttl)
 			err = retryAtError{err: err, at: until}
 		}
 		r.mu.Lock()
