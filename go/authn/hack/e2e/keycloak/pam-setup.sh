@@ -10,10 +10,12 @@
 #   set -uo pipefail
 #   . <authn>/go/authn/hack/e2e/keycloak/pam-setup.sh
 #   pam_outer "$0"                             # first run: preflight, then kind.sh, which calls the script back; returns only inside the cluster
-#   PAM_USERS="alice=admins bob=auditors"      # <user>=<group>, separated by spaces: password and OTP as for every user of the harness
+#   PAM_USERS="alice=admins,auditors bob=auditors" # <user>=<group>[,<group>...], separated by spaces, each user once: password and OTP of the harness
 #   G=my-grant-$(date +%s)                     # the Grant session() asks for; the scenario creates it
 #   pam_setup
 #   session s1 alice marker
+#
+# PAM_SESSION_SHELL is the shell session() starts (an executable file); unset, it is pam-session-shell.sh, whose env is in its header.
 #
 # pam_setup sets: K (kubectl as the cluster's admin), CTX, RUN (the run's directory), BIN (the plugin), CA, ISSUER, SERVER, HAS_HOP, KIT, OTEL_ENDPOINT,
 # FAILS, PIDS (ended on exit) and the EXIT trap `cleanup`. authn settings beyond these go in AUTHN_HELM_EXTRA before pam_outer (cluster.sh applies it
@@ -101,7 +103,7 @@ done
 [[ -n "$DOC_ISSUER" ]] || die "Keycloak not reachable at $ISSUER over 127.0.0.1: $(cat "$RUN/kc-pf.log")"
 [[ "$DOC_ISSUER" == "$ISSUER" ]] || die "Keycloak's issuer is $DOC_ISSUER, expected $ISSUER"
 
-step "Keycloak: public client krateo-pam-cli, users $PAM_USERS (<user>=<group>; password + OTP)"
+step "Keycloak: public client krateo-pam-cli, users $PAM_USERS (<user>=<groups>; password + OTP)"
 for u in $PAM_USERS; do
   CLIENT_ID=krateo-pam-cli PUBLIC_CLIENT=true REDIRECT_URI=http://127.0.0.1:8250/callback TEST_USER=${u%%=*} TEST_GROUP=${u#*=} \
     "$PAM_DIR/realm.sh" | tail -3 || die "realm.sh ($u)"
@@ -230,7 +232,7 @@ session() {
   env HOME="$RUN/home" TMPDIR="$RUN/t" PAM_E2E_USER="$user" PAM_E2E_OUT="$d" PAM_E2E_SHELL="$mode" PAM_E2E_STATE="$RUN/otp" \
     PAM_E2E_PLUGIN="$BIN" PAM_E2E_CA="$CA" PAM_E2E_HOP="$HAS_HOP" "$BIN" session --grant "$G" --authn "$AUTHN_URL" --issuer "$ISSUER" --server "$SERVER" \
     --oidc-config keycloak-pam --client-id krateo-pam-cli ${CA_ARGS[@]+"${CA_ARGS[@]}"} \
-    --browser-command "$PAM_DIR/pam-browser.sh" --shell "$PAM_DIR/pam-session-shell.sh" </dev/null >"$d/stdout" 2>"$d/stderr" &
+    --browser-command "$PAM_DIR/pam-browser.sh" --shell "${PAM_SESSION_SHELL:-$PAM_DIR/pam-session-shell.sh}" </dev/null >"$d/stdout" 2>"$d/stderr" &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     sleep 1
