@@ -20,7 +20,8 @@ Five namespaced CRD groups under `*.authn.krateo.io`, version `v1alpha1`, genera
 from the Go types under [`go/authn/apis/`](../go/authn/apis/) (drift-gated in CI) and
 shipped by the [`authn-crds` chart](../helm/authn-crds/templates/). authn only
 **reads** them at request time — no controller, no status writes — and only **in its
-operator namespace** (`POD_NAMESPACE`).
+operator namespace** (`POD_NAMESPACE`). A Secret they refer to must be there too
+([behavior](./behavior.md#secrets-the-objects-refer-to)).
 
 | CRD | Kind | Configures |
 |---|---|---|
@@ -587,7 +588,7 @@ the same login fails again), and `500` when authn or its IdP failed.
 | `IssuerConflict` | 500 | `spec.issuer` differs from the discovery document's `issuer` | Tell an administrator |
 | `OIDCConfigLookupFailed` | 500 | authn could not read the OIDCConfig, or the Secret its `spec.tlsCA` names | Retry later; an admin checks that the `tlsCA` Secret exists |
 | `OIDCDiscoveryFailed` | 500 | The `discoveryURL` document could not be read: unreachable, a certificate that `spec.tlsCA` (or the system roots) doesn't verify, not `200` (a redirect is refused, not followed), or not JSON | Retry later |
-| `OIDCConfigInvalid` | 500 | The authorize or token endpoint is known neither from the spec nor from discovery, the `spec.tlsCA` key holds no PEM certificate, or `spec.secondFactor` is invalid (no entry, more than 16, a value twice, empty, longer than 256 characters or with whitespace, an unknown method, or **no entry naming a method that proves a second factor** (`otp`, `security_key`, `external_second_factor`): a block that can never prove one would send every person round for a proof that can't come. The CRD's schema and a CEL rule refuse these; this catches an object that bypassed them) | Tell an administrator |
+| `OIDCConfigInvalid` | 500 | The authorize or token endpoint is known neither from the spec nor from discovery, the `spec.tlsCA` key holds no PEM certificate, `spec.clientSecret` or `spec.tlsCA` names a Secret outside authn's own namespace, or `spec.secondFactor` is invalid (no entry, more than 16, a value twice, empty, longer than 256 characters or with whitespace, an unknown method, or **no entry naming a method that proves a second factor** (`otp`, `security_key`, `external_second_factor`): a block that can never prove one would send every person round for a proof that can't come. The CRD's schema and a CEL rule refuse these; this catches an object that bypassed them) | Tell an administrator |
 | `ClientSecretLookupFailed` | 500 | authn could not read the `clientSecret` Secret, or it has no value under the key. A named Secret never makes the client public | Retry later |
 | `TokenExchangeFailed` | 500 | The code exchange failed for a reason other than the code: the token endpoint unreachable or failing, refusing authn's client credentials (`invalid_client`), redirecting (refused, never followed: the request carries the code, the verifier and, for a confidential client, the client secret), or answering something unusable. Only the status and the `error` code are logged; the IdP's answer is neither logged nor returned | Retry later |
 | `UserInfoFailed` | 500 | The UserInfo call, made for claims the ID token omits, failed: unreachable, not `200` (a redirect is refused), not JSON, or a field authn asked for has the wrong type | Retry later |
@@ -612,7 +613,7 @@ any failed code exchange answered `417`.
 | `OAuthConfigNotFound` | 404 | No OAuthConfig has the `name` asked for | Tell an administrator |
 | `AuthorizationCodeRejected` | 403 | The token endpoint refused the code itself: `invalid_grant`, or GitHub's `bad_verification_code` (which GitHub answers with HTTP `200`) | Start the sign-in again |
 | `OAuthConfigLookupFailed` | 500 | authn could not read the OAuthConfig | Retry later |
-| `ClientSecretLookupFailed` | 500 | authn could not read the `clientSecretRef` Secret, or it has no such key | Retry later |
+| `ClientSecretLookupFailed` | 500 | authn could not read the `clientSecretRef` Secret, it has no such key, or the reference names a namespace other than authn's own | Retry later; if it repeats, tell an administrator |
 | `TokenExchangeFailed` | 500 | The code exchange failed for a reason other than the code (see `/oidc/login`), or the token type isn't `bearer` (in any case, RFC 6749 §7.1) while a RESTAction needs it | Retry later |
 | `RESTActionFailed` | 500 | The RESTAction could not be resolved: snowplow answered an error, or nothing answered (see `/oidc/login`) | Retry later |
 | `RESTActionIdentityInvalid` | 500 | The RESTAction was resolved, but its answer isn't a usable identity (see `/oidc/login`). Its answer must carry `name` and `subject`, the provider's stable user id (for GitHub `(.userInfo.id\|tostring)`); without `subject`, authn can't tell this user from one who takes the same login later. An OAuthConfig without `restActionRef` identifies no one and answers this too | Tell an administrator |
@@ -655,7 +656,7 @@ warn line). An unknown LDAP user was a `404` before; it is now this `403`.
 | `InvalidCredentials` | 403 | Unknown user, unusable user name or wrong password, answered alike | Retype credentials |
 | `UserDisabled` | 403 | The password is right but the `User`'s `spec.disabled` is true. Only a caller holding the password gets it; a wrong password to a disabled `User` is `InvalidCredentials`. Nothing is issued | Tell an administrator |
 | `UserLookupFailed` | 500 | authn could not read the `User` | Retry later |
-| `PasswordSecretMissing` | 500 | The `User` has no `passwordRef`, or its Secret or key doesn't exist | Tell an administrator |
+| `PasswordSecretMissing` | 500 | The `User` has no `passwordRef`, its Secret or key doesn't exist, or the reference names a namespace other than authn's own | Tell an administrator |
 | `PasswordLookupFailed` | 500 | authn could not read the password Secret | Retry later |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
@@ -670,7 +671,7 @@ warn line). An unknown LDAP user was a `404` before; it is now this `403`.
 | `AmbiguousUser` | 300 | More than one entry matches the username | Tell an administrator |
 | `InvalidCredentials` | 403 | No entry matches the username, the server refused the user's bind (wrong password, account disabled), or the password is empty, answered alike | Retype credentials |
 | `LDAPConfigLookupFailed` | 500 | authn could not read the LDAPConfig or its bind Secret | Retry later |
-| `LDAPConfigInvalid` | 500 | `spec.groupSearch.filter` doesn't parse as a template, can't render, or doesn't render an LDAP filter. Found before authn connects to the server | Tell an administrator |
+| `LDAPConfigInvalid` | 500 | `spec.groupSearch.filter` doesn't parse as a template, can't render, or doesn't render an LDAP filter, or `spec.bindSecret` or `spec.tlsCA` names a Secret outside authn's own namespace. Found before authn connects to the server | Tell an administrator |
 | `LDAPUnavailable` | 500 | authn could not reach the LDAP server, or lost it: dial, StartTLS, a dropped connection, or no answer in time (10 seconds to connect, 20 seconds for the whole exchange) | Retry later |
 | `LDAPBindFailed` | 500 | The server refused the `bindDN` bind (wrong or missing `bindSecret`) or, without a `bindDN`, the anonymous one, or failed the user's bind for a reason other than their credentials | Tell an administrator |
 | `LDAPSearchFailed` | 500 | The user or group search failed, e.g. `baseDN` doesn't exist | Tell an administrator |

@@ -106,7 +106,10 @@ func providerClient(ctx context.Context, rc *rest.Config, cfg *oidcv1alpha1.OIDC
 	if ref == nil {
 		return nil, nil
 	}
-	sec, err := secrets.Get(ctx, rc, ref)
+	sec, err := secrets.GetReferenced(ctx, rc, "spec.tlsCA", ref)
+	if errors.Is(err, secrets.ErrNotOwnNamespace) {
+		return nil, fmt.Errorf("OIDCConfig %q: %w", cfg.Name, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("OIDCConfig %q: %w: %v", cfg.Name, ErrCAUnreadable, err)
 	}
