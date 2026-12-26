@@ -71,6 +71,7 @@ type PersonStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,categories={krateo,authn}
+// +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
 
 // Person is what authn knows about one person's name: held for them, signed
 // in, or blocked. It is a copy, written by authn alone, so a rule may act on it

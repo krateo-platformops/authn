@@ -91,6 +91,7 @@ type LDAPGroupSearch struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,categories={krateo,authn,ldap}
+// +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
 
 // LDAPConfig is a AuthN Service LDAP configuration.
 type LDAPConfig struct {

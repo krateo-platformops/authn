@@ -15,6 +15,7 @@ type OAuthConfigSpec struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,categories={krateo,authn,oauth}
+// +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
 
 // OAuthConfig is a AuthN Service OAuth configuration.
 type OAuthConfig struct {

@@ -14,7 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — the sign-in page can tell an outage from an empty list
+## Unreleased — the CRDs stay when their chart is uninstalled
+- **Changed:** the six CRDs of `authn-crds` carry `helm.sh/resource-policy: keep`. Uninstalling the chart leaves them, and with them every user and
+  sign-in configuration. Removing them is now a step by hand ([how](./configuration.md#the-crds-chart)). Nothing changes in the schemas.
+
+## 2026-12-25 — 0.102.0: the sign-in page can tell an outage from an empty list
 - **Added:** `GET /strategies` answers with `X-Strategies-Incomplete: true` and `Retry-After` when a listed identity provider doesn't answer or the
   configurations couldn't be read. The status stays 200 and the list stays as it was, so nothing changes for a page that doesn't read the header.
 - **Changed:** while an identity provider doesn't answer, `/strategies` asks it again after 5 seconds, not 30. Its button is back sooner after an outage.
