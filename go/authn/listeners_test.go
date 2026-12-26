@@ -305,3 +305,33 @@ func TestNewListeners(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, serve(pub.Handler, http.MethodPost, "/delegate/token"), "publicly")
 
 }
+
+// A pod that is told to stop answers new connections for a while, and only then
+// refuses them.
+func TestStopServersServesForAWhile(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	srv := &http.Server{Addr: lis.Addr().String(), Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})}
+	go func() { _ = srv.Serve(lis) }()
+
+	get := func() error {
+		cli := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 5 * time.Second}
+		res, err := cli.Get("http://" + srv.Addr)
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		return err
+	}
+	const after = time.Second
+	begin, done := time.Now(), make(chan error, 1)
+	go func() { done <- stopServers(after, 10*time.Second, srv) }()
+	served := 0
+	for time.Since(begin) < after/2 {
+		require.NoError(t, get())
+		served++
+	}
+	assert.Positive(t, served)
+	require.NoError(t, <-done)
+	assert.GreaterOrEqual(t, time.Since(begin), after)
+	assert.Error(t, get(), "stopped")
+}
