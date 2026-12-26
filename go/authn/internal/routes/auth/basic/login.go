@@ -223,7 +223,11 @@ func (r *loginRoute) validate(username, password string) (userinfo.Info, error) 
 	if ref == nil {
 		return nil, status.Failed(CausePasswordSecretMissing, errors.New("the User has no passwordRef"))
 	}
-	sec, err := secrets.Get(context.Background(), r.rc, ref)
+	sec, err := secrets.GetReferenced(context.Background(), r.rc, "spec.passwordRef", ref)
+	if errors.Is(err, secrets.ErrNotOwnNamespace) {
+		return nil, status.FailedPrivately(CausePasswordSecretMissing, errors.New("the User's password Secret can't be used"),
+			fmt.Errorf("the User's %w", err))
+	}
 	// The password Secret is often named after its user.
 	err = kerr.Wrap("reading the User's password Secret", err)
 	switch {

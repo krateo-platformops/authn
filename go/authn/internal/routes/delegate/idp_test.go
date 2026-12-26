@@ -667,4 +667,10 @@ func TestExchangeAtAProviderWithAPrivateCA(t *testing.T) {
 	_, nfo := issued(t, k, run(`,"tlsCA":{"name":"idp-ca","namespace":"krateo-system","key":"ca.crt"}`))
 	assert.Equal(t, "alice", nfo.Username)
 	assert.Equal(t, http.StatusServiceUnavailable, run("").Code)
+
+	// A CA in a namespace other than authn's own is never read: an
+	// administrator's to fix, so not a 503, which says retry.
+	rec := run(`,"tlsCA":{"name":"idp-ca","namespace":"team-a","key":"ca.crt"}`)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "namespace")
 }

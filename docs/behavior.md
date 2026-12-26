@@ -505,6 +505,16 @@ rendered under `crds/`. It only **reads** them at request time — there is no
 controller that writes status — and it resolves them **in its operator namespace**
 (`POD_NAMESPACE`, `internal/helpers/kube/util/util.go:23-38`).
 
+### Secrets the objects refer to
+A Secret reference in a sign-in object (`User` `spec.passwordRef`, `LDAPConfig` `spec.bindSecret` and `spec.tlsCA`,
+`OAuthConfig` `spec.clientSecretRef`, `OIDCConfig` `spec.clientSecret` and `spec.tlsCA`) must name authn's own namespace.
+With another namespace, or an empty one, the Secret isn't read (`secrets.GetReferenced`) and every sign-in with that object
+is a `500`: `PasswordSecretMissing`, `LDAPConfigInvalid`, `ClientSecretLookupFailed` (`OAuthConfig`) or `OIDCConfigInvalid`.
+The answer says only that the object can't be used. The log line's `reason` names the field, and the object, except a
+`User`: its name is the person's. Other objects aren't affected. `GET /strategies` leaves out an `OIDCConfig` only if
+it needs the `tlsCA` in question to read the discovery document. The Secrets named in the chart's values
+(`oauthClients`, `pam.credentialsNamespace`) may be in other namespaces.
+
 ### `User` (`basic.authn.krateo.io`) — `apis/authn/basic/v1alpha1/types.go`
 - `spec.passwordRef` (`SecretKeySelector`, required) — Secret holding the password.
 - `spec.displayName`, `spec.avatarURL` (both required by the CRD schema),

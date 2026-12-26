@@ -2,9 +2,12 @@ package secrets
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/krateo-platformops/authn/apis/core"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/client"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -25,6 +28,26 @@ func Get(ctx context.Context, rc *rest.Config, sel *core.SecretKeySelector) (*co
 		Into(res)
 
 	return res, err
+}
+
+// ErrNotOwnNamespace reports a sign-in object whose Secret reference names a
+// namespace other than authn's own, or none.
+var ErrNotOwnNamespace = errors.New("the Secret must be in authn's own namespace")
+
+// GetReferenced is Get for a reference that a sign-in object (User, LDAPConfig,
+// OAuthConfig, OIDCConfig) makes in field. The Secret must be in authn's own
+// namespace, where the object itself is: any other reference is
+// ErrNotOwnNamespace, and nothing is read. The error names the field and authn's
+// namespace, never the reference's values.
+func GetReferenced(ctx context.Context, rc *rest.Config, field string, sel *core.SecretKeySelector) (*corev1.Secret, error) {
+	own, err := util.GetOperatorNamespace()
+	if err != nil {
+		return nil, fmt.Errorf("unable to resolve service namespace: %w", err)
+	}
+	if sel.Namespace != own {
+		return nil, fmt.Errorf("%s: %w, %q", field, ErrNotOwnNamespace, own)
+	}
+	return Get(ctx, rc, sel)
 }
 
 // List returns the Secrets in namespace.
