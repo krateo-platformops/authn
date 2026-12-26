@@ -16,7 +16,7 @@ import (
 // done. Without it only the condition is missing: sign-ins decide for
 // themselves. Its client keeps client-go's request limit: the pass must not take
 // the API server's time from the sign-ins.
-func runUserStatus(ctx context.Context, cfg *rest.Config, namespace string, naming storage.Naming, log zerolog.Logger) {
+func runUserStatus(ctx context.Context, cfg *rest.Config, namespace string, naming storage.Naming, names kubeconfig.RefusedNames, log zerolog.Logger) {
 	cli, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		log.Warn().Err(kerr.Wrap("building the basic User client", err)).Msg("basic User names are not checked")
@@ -27,5 +27,5 @@ func runUserStatus(ctx context.Context, cfg *rest.Config, namespace string, nami
 		log.Warn().Err(kerr.Wrap("building the name lookup", err)).Msg("basic User names are not checked")
 		return
 	}
-	go userstatus.Run(ctx, userstatus.Options{Client: cli, Namespace: namespace, Lookup: lookup, Naming: naming, Log: log})
+	go userstatus.Run(ctx, userstatus.Options{Client: cli, Namespace: namespace, Lookup: lookup, Naming: naming, RefusedNames: names, Log: log})
 }

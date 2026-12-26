@@ -115,6 +115,9 @@ type Options struct {
 	// Naming is how session Secrets are named (storage.Naming), as the
 	// sign-in's name guard reads them; the zero value is the legacy naming.
 	Naming storage.Naming
+	// RefusedNames is the installation's rule about names nobody holds
+	// (usernames.refusedPrefixes, usernames.refusedParts), as the sign-in's.
+	RefusedNames kubeconfig.RefusedNames
 	// Audit records every decision about a caller the TokenReview verified
 	// (AUDIT-4, authn.username.check). Nil records nothing.
 	Audit *auditlog.Recorder
@@ -195,7 +198,7 @@ func (r *route) Handler() http.HandlerFunc {
 				return
 			}
 		}
-		found, err := kubeconfig.CheckUsernameDetail(req.Context(), lookup, r.opts.Naming, username, expected)
+		found, err := kubeconfig.CheckUsernameDetail(req.Context(), lookup, r.opts.Naming, r.opts.RefusedNames, username, expected)
 		why, claimedBy := found.Unavailable, found.ClaimedBy
 		if err != nil {
 			// Fail closed: the caller can't know, so it treats the name as

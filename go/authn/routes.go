@@ -71,6 +71,10 @@ type routeOptions struct {
 	// identity provider's token against; the generator holds the same rule for
 	// every credential it issues.
 	GroupNames kubeconfig.GroupNames
+	// RefusedNames is the installation's rule about usernames nobody holds
+	// (usernames.refusedPrefixes, usernames.refusedParts), which the check and
+	// the reserve of a username apply; the generator holds the same rule.
+	RefusedNames kubeconfig.RefusedNames
 	// InternalTLS is whether the internal listener serves TLS.
 	InternalTLS bool
 	// BasicUnlisted leaves basic out of GET /strategies (AUTHN_BASIC_LISTED
@@ -359,7 +363,7 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// Whether a username could be given to a new identity, for an
 		// access-request controller that opted in (spec.usernameCheck).
 		usernames.Route(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames}),
 		// Which usernames belong to an identity, for a service that opted in
 		// (spec.usernameLookup), authn#279.
 		usernames.LookupRoute(o.RestConfig, usernames.LookupOptions{Audience: o.ServiceAccountAudience, Audit: o.Audit}),
@@ -367,7 +371,7 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// the reservation released while nobody has signed in under it, for
 		// a service that opted in (spec.usernameReserve).
 		usernames.ReserveRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, People: o.People}),
 		usernames.ReleaseRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
 			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People}),
 		// A person's sign-in ended, the person blocked, the block lifted, for a

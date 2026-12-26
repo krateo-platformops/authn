@@ -1070,12 +1070,45 @@ the ownership rules of [Exact session-Secret names](#exact-session-secret-names-
    the Secret ([Moving a name to a new identity](#moving-a-name-to-a-new-identity)),
    never deletes it, since a policy may generate a tenant from it. The write re-checks
    all of this (`storage.ErrHeldByAnother`).
-4. With no Secret, a basic User or a mapping gets its name: an administrator chose it.
+4. With no Secret, a person's name that the installation refuses is refused as reserved, on every sign-in method
+   ([Usernames given to nobody new](#usernames-given-to-nobody-new)). A mapping isn't asked.
+5. Otherwise, with no Secret, a basic User or a mapping gets its name: an administrator chose it.
    An identity source doesn't if an administrator **provisioned** the name as a basic
    User or a ServiceAccount mapping, or if any RoleBinding or ClusterRoleBinding in the
    cluster names it as a **User subject**. That covers users the platform binds for its
    own components, and names bindings were written for before anyone signed in.
    Bindings written for a person after their first login belong to their claim.
+
+#### Usernames given to nobody new
+`usernames.refusedPrefixes` and `usernames.refusedParts` (both empty by default) are for an installation that keeps names of a
+certain form for itself: beginnings such as `team-`, and parts such as `-ops-`. They are plain text, not patterns.
+
+- **The lists apply to names nobody holds. Finish or withdraw open invitations with such names before you set them.**
+  A name is held by a session Secret: a person's who signed in, also after their credential expired or was stripped, or a
+  reservation's (`POST /usernames/reserve`). Whoever holds a name keeps it: sign-in, step-up and `/delegate` go on. So does an
+  open reservation: its first sign-in is admitted. A name whose Secret is deleted, or whose reservation is released, is held by nobody again.
+- **For people only:** basic, ldap, oauth and oidc. A `ServiceAccount` mapping or an OAuth client may have such a name.
+- **What is compared** is the name's shortened form, the value of the label `authn.krateo.io/username-label`
+  (`usernames.Bounded`, 56 characters), because other components derive their names from it. A name of at most 56 characters
+  of `a-z`, `0-9` and `-`, without `--` and with no `-` at an end, is its own shortened form. Any other becomes at most its first 42 characters,
+  each character outside that set replaced by `-`, then `--` and 12 hex digits. So with `team-` in the first list:
+
+  | Name | Shortened form | Refused |
+  |---|---|---|
+  | `team-a` | `team-a` | yes |
+  | `team.a` | `team-a--<hash>` | yes |
+  | `my-team-a`, `teammate` | the same | no |
+
+  The whole form counts for the parts, the `--` and the digits included: a short part of only `0-9` and `a-f` can match digits by
+  chance, and what was cut off can't match. `-ops-` doesn't match `a-ops`, which has nothing after it: list `-ops` too if you mean both.
+- **The entries** are compared as they are, not shortened: `team-` is no name itself. One that is empty, longer than 56 characters, has a
+  character other than `a-z`, `0-9` and `-`, or, in the first list, starts with `-`, can match no name: the chart's schema refuses it,
+  and authn doesn't start and names the list and the entry's position.
+- **The answer** is that of any reserved name: `403 UsernameUnavailable` with the audit reason `name_reserved` at a sign-in,
+  `reserved` from `/usernames/check`, `409 NameReserved` from `/usernames/reserve`. The warn line `username refused` says that
+  one of the two lists matched. A basic `User` shows it too: `NameAvailable` is `False` with the reason `Reserved`.
+- **Set the same lists on every component that hands out names**, or one offers a name that another refuses.
+- **At start** authn logs `username rules` with the number of entries of each list, never the entries; with both empty there is no line.
 
 **Groups.** No login may issue a `system:` group, from any source: `403`
 `SystemGroupNotAllowed`. Kubernetes' CertificateSubjectRestriction admission only blocks
@@ -1399,7 +1432,7 @@ creating an IdP user, instead of reading `<username>-clientconfig` Secrets itsel
 no RBAC on Secrets. It reads exactly what the name guard reads (`config.NewNameLookup`), in the
 guard's order, and writes nothing:
 
-1. `reserved`: a reserved name or prefix (`usernames.Reserved`);
+1. `reserved`: a reserved name or prefix (`usernames.Reserved`; the installation's own lists come after step 3);
 2. `invalid`: not a name authn issues (`usernames.Check`: empty, longer than 63, or not in the
    DNS-1123 form);
 3. `name_claimed` or `name_held_legacy`: a `<username>-clientconfig` Secret exists, with or
@@ -1407,8 +1440,10 @@ guard's order, and writes nothing:
    unavailable, even where a sign-in would admit the identity whose claim it carries or let the
    strategy that wrote it adopt it. Neither is a new person, and an access request must never
    hand an existing user's name to someone else;
-4. `name_provisioned`: a basic `User` or a `ServiceAccount` mapping has the name;
-5. `name_bound`: a RoleBinding or ClusterRoleBinding names it as a User.
+4. `reserved` again, for a name nobody holds that the installation refuses
+   ([Usernames given to nobody new](#usernames-given-to-nobody-new));
+5. `name_provisioned`: a basic `User` or a `ServiceAccount` mapping has the name;
+6. `name_bound`: a RoleBinding or ClusterRoleBinding names it as a User.
 
 With exact names on, `invalid` is a name that can't be exact (`endpoints.ExactSecretName`),
 so `john.doe` is available when nothing holds it; step 3 reads the exact name, then the legacy
@@ -1537,7 +1572,8 @@ Both take `{"username": "<name>", "claimant": {"strategy": "oidc", "issuer": "<i
 the strategies are `oidc`, `ldap` and `oauth`, the identity sources whose names come from outside.
 
 - **Reserve** applies the rules of a first sign-in of an identity source, from the one name guard
-  (`nameGuard.admit`, never a copy of it): a reserved name, a name exact naming can't issue, a
+  (`nameGuard.admit`, never a copy of it): a reserved name, one
+  the installation [gives to nobody new](#usernames-given-to-nobody-new), a name exact naming can't issue, a
   provisioned name, a name another claim holds, a legacy Secret of somebody else, and **a name a
   RoleBinding or ClusterRoleBinding already names**, each a `409` with a cause of its own (`NameReserved`,
   `NameProvisioned`, `NameClaimed`, `NameHeldLegacy`, `NameBound`; `422 NameInvalid` for a name that is not issuable). There is no

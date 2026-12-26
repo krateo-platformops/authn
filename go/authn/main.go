@@ -352,6 +352,14 @@ func main() {
 		warnIfNoSecondFactorProof(context.Background(), cfg, log)
 	}
 
+	refusedNames, err := loadRefusedNames(os.Getenv(envRefusedPrefixes), os.Getenv(envRefusedParts))
+	if err != nil {
+		log.Fatal().Err(err).Msg("the refused usernames")
+	}
+	if p, q := jsonListLen(os.Getenv(envRefusedPrefixes)), jsonListLen(os.Getenv(envRefusedParts)); p+q > 0 {
+		log.Info().Int("refusedPrefixes", p).Int("refusedParts", q).Msg("username rules")
+	}
+
 	// One flag feeds the certificate request and the token lifetime (loginlifetime.go).
 	lifetime := newLoginLifetime(*certExpiresIn)
 
@@ -378,6 +386,7 @@ func main() {
 		PeopleIncludeGroups: *peopleIncludeGroups,
 		ReservedPrefixes:    delegationPolicies.Prefixes(),
 		GroupNames:          groupNames,
+		RefusedNames:        refusedNames,
 		ServiceCertDuration: *serviceCertExpiresIn,
 		RenewalThreshold:    *certRenewalThreshold,
 	})
@@ -388,6 +397,7 @@ func main() {
 		OAuthClients:           oauthClients.Clients,
 		DelegationPolicies:     delegationPolicies,
 		GroupNames:             groupNames,
+		RefusedNames:           refusedNames,
 		PublicURL:              *publicURL,
 		RestConfig:             comps.RequestConfig,
 		Generator:              gen,
@@ -544,7 +554,7 @@ func main() {
 		}
 
 		// Say on each basic User whether its name is its own (authn#275).
-		runUserStatus(lctx, cfg, operatorNamespace, naming, log)
+		runUserStatus(lctx, cfg, operatorNamespace, naming, refusedNames, log)
 
 		// Delete expired step-up credentials (#49): they are never renewed,
 		// and nothing else removes them.
@@ -765,6 +775,30 @@ func loadGroupNames(reserved string, requireFullPath bool) (kubeconfig.GroupName
 		}
 	}
 	return kubeconfig.NewGroupNames(list, requireFullPath)
+}
+
+// envRefusedPrefixes and envRefusedParts hold usernames.refusedPrefixes and
+// usernames.refusedParts: each a JSON array of strings (the chart renders it).
+const (
+	envRefusedPrefixes = "AUTHN_USERNAMES_REFUSED_PREFIXES"
+	envRefusedParts    = "AUTHN_USERNAMES_REFUSED_PARTS"
+)
+
+// loadRefusedNames builds the rule about usernames nobody holds from the two
+// lists (each a JSON array of strings, "" for none). A list that isn't one, or
+// an entry that is invalid, is an error that names the entry's position: authn
+// refuses to start.
+func loadRefusedNames(prefixes, parts string) (kubeconfig.RefusedNames, error) {
+	var lists [2][]string
+	for i, l := range []struct{ env, raw string }{{envRefusedPrefixes, prefixes}, {envRefusedParts, parts}} {
+		if strings.TrimSpace(l.raw) == "" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(l.raw), &lists[i]); err != nil {
+			return kubeconfig.RefusedNames{}, fmt.Errorf("%s must be a JSON array of strings: %w", l.env, err)
+		}
+	}
+	return kubeconfig.NewRefusedNames(lists[0], lists[1])
 }
 
 // envSecondFactorGroups holds secondFactor.requiredGroups: a JSON array of

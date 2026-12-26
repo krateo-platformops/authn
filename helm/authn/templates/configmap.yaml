@@ -100,6 +100,18 @@ data:
   {{- end }}
   AUTHN_RESERVED_GROUPS: {{ ((.Values.groups).reserved | default list) | toJson | quote }}
   AUTHN_REQUIRE_FULL_PATH: {{ (.Values.groups).requireFullPath | default false | quote }}
+  {{- /* The usernames given to nobody new: see values.yaml, usernames. Not a YAML comment: with empty lists the ConfigMap, and so its checksum, stays the same. */}}
+  {{- range $k := list "AUTHN_USERNAMES_REFUSED_PREFIXES" "AUTHN_USERNAMES_REFUSED_PARTS" }}
+  {{- if hasKey ($.Values.env | default dict) $k }}
+  {{- fail (printf "env.%s is set: set usernames.refusedPrefixes and usernames.refusedParts instead, which render it (a ConfigMap can't hold the key twice)" $k) }}
+  {{- end }}
+  {{- end }}
+  {{- with (.Values.usernames).refusedPrefixes }}
+  AUTHN_USERNAMES_REFUSED_PREFIXES: {{ . | toJson | quote }}
+  {{- end }}
+  {{- with (.Values.usernames).refusedParts }}
+  AUTHN_USERNAMES_REFUSED_PARTS: {{ . | toJson | quote }}
+  {{- end }}
   # The groups whose holders must prove a second factor: see values.yaml, secondFactor.
   {{- if hasKey ($.Values.env | default dict) "AUTHN_SECOND_FACTOR_REQUIRED_GROUPS" }}
   {{- fail "env.AUTHN_SECOND_FACTOR_REQUIRED_GROUPS is set: set secondFactor.requiredGroups instead, which renders it (a ConfigMap can't hold the key twice)" }}
