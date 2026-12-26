@@ -74,8 +74,8 @@ API.
    Losing the lease cancels that work, and the replica campaigns again.
 10. **Serve + graceful shutdown.** `http.Server` with read/write/idle timeouts
     (`main.go:272-278`), served in a goroutine that flips the `healthy` flag
-    (`main.go:301-306`); SIGINT/SIGTERM trigger a 30s graceful `Shutdown` that also
-    flushes the OTel providers (`main.go:280-331`).
+    (`main.go:301-306`); on SIGINT/SIGTERM authn serves for 5 seconds more, then shuts down gracefully
+    ([behavior](./behavior.md#how-a-pod-stops)), and flushes the OTel providers.
 
 `Version` and `Build` are `-ldflags`-injected package vars (`main.go:42-45`), surfaced
 on `/health`.

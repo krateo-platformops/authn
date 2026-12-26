@@ -149,6 +149,23 @@ func shutdownServers(ctx context.Context, servers ...*http.Server) error {
 	return errors.Join(errs...)
 }
 
+// How a pod stops: it serves for stopAfter more, and all its requests are done
+// within stopWithin, both counted from the signal.
+const (
+	stopAfter  = 5 * time.Second
+	stopWithin = 30 * time.Second
+)
+
+// stopServers serves for after more and then shuts the servers down, all within
+// within. A pod gets the signal to stop at the moment Kubernetes begins to take
+// it out of its Services, and requests reach it until every node knows.
+func stopServers(after, within time.Duration, servers ...*http.Server) error {
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	time.Sleep(after)
+	return shutdownServers(ctx, servers...)
+}
+
 // flushTimeout bounds the telemetry and audit flush at shutdown, which runs on
 // its own context after the servers have drained.
 const flushTimeout = 10 * time.Second
