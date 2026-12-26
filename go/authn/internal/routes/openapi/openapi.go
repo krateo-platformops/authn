@@ -1,7 +1,8 @@
-// Package openapi serves authn's OpenAPI 3.1 document at GET /openapi.json.
-// The document is hand-written (openapi.json, embedded); a test in package
-// main fails when a route authn serves is missing from it, or it describes one
-// authn doesn't serve.
+// Package openapi serves authn's OpenAPI 3.1 documents: the public listeners'
+// at GET /openapi.json, the internal listener's at GET /openapi-internal.json,
+// there only. Both are hand-written and embedded; tests in package main fail
+// when a route of a listener is missing from its document, or a document
+// describes one that listener doesn't serve.
 package openapi
 
 import (
@@ -11,27 +12,46 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes"
 )
 
-// Path is where the document is served.
-const Path = "/openapi.json"
+const (
+	// Path is where the public document is served.
+	Path = "/openapi.json"
+	// InternalPath is where the internal listener's is. It differs from Path,
+	// so that no path of the internal listener is one of the public surface.
+	InternalPath = "/openapi-internal.json"
+)
 
 //go:embed openapi.json
 var document []byte
 
-// Document is the OpenAPI document.
+//go:embed openapi-internal.json
+var internalDocument []byte
+
+// Document is the public OpenAPI document.
 func Document() []byte { return append([]byte(nil), document...) }
 
-// Route serves the document.
-func Route() routes.Route { return &route{} }
+// InternalDocument is the internal listener's OpenAPI document.
+func InternalDocument() []byte { return append([]byte(nil), internalDocument...) }
 
-type route struct{}
+// Route serves the public document.
+func Route() routes.Route { return &route{name: "openapi", path: Path, document: document} }
 
-func (*route) Name() string    { return "openapi" }
-func (*route) Pattern() string { return Path }
-func (*route) Method() string  { return http.MethodGet }
-func (*route) Handler() http.HandlerFunc {
+// InternalRoute serves the internal document, for the internal listener only.
+func InternalRoute() routes.Route {
+	return &route{name: "openapi.internal", path: InternalPath, document: internalDocument}
+}
+
+type route struct {
+	name, path string
+	document   []byte
+}
+
+func (r *route) Name() string    { return r.name }
+func (r *route) Pattern() string { return r.path }
+func (r *route) Method() string  { return http.MethodGet }
+func (r *route) Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "public, max-age=300")
-		_, _ = w.Write(document)
+		_, _ = w.Write(r.document)
 	}
 }

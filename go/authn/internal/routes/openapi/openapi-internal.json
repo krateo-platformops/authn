@@ -1,0 +1,1204 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "authn, internal",
+    "version": "1.0.0",
+    "description": "What authn serves on its internal listener, for services inside the cluster only. Not an interface for customers: it can change with any version, and no Ingress or HTTPRoute may reference it. The public interface is GET /openapi.json on the public listener.",
+    "license": {
+      "name": "Apache-2.0"
+    }
+  },
+  "x-internal": true,
+  "tags": [
+    {
+      "name": "usernames"
+    },
+    {
+      "name": "sessions"
+    },
+    {
+      "name": "delegation"
+    },
+    {
+      "name": "discovery"
+    }
+  ],
+  "paths": {
+    "/usernames/check": {
+      "post": {
+        "operationId": "checkUsername",
+        "tags": [
+          "usernames"
+        ],
+        "summary": "Whether a username could be given to a new identity",
+        "description": "Nothing is issued or written. No answer names who holds a name. The caller's mapping sets spec.usernameCheck.allowed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "description": "The username."
+                  },
+                  "claimant": {
+                    "$ref": "#/components/schemas/CheckClaimant"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "available"
+                  ],
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "enum": [
+                        "invalid",
+                        "reserved",
+                        "name_claimed",
+                        "name_held_legacy",
+                        "name_provisioned",
+                        "name_bound"
+                      ],
+                      "description": "Only when the name isn't available."
+                    },
+                    "claimedBy": {
+                      "enum": [
+                        "you",
+                        "another"
+                      ],
+                      "description": "Only for name_claimed and a request with a claimant."
+                    },
+                    "signedIn": {
+                      "type": "boolean",
+                      "description": "Only with claimedBy you: whether that identity has signed in, or only holds a reservation."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestBody or MissingUsername. The body is a JSON object of at most 4 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "UsernameCheckNotAllowed: the caller's ServiceAccount mapping doesn't set spec.usernameCheck.allowed. Or the caller is refused before that: TokenNotAuthenticated, AudienceMismatch, NotAServiceAccount, NoMapping or AmbiguousMapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The caller couldn't be checked: TokenReviewFailed or MappingLookupFailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "UsernameCheckFailed: a lookup couldn't be completed. Treat the name as unavailable and retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usernames/lookup": {
+      "post": {
+        "operationId": "lookupUsernames",
+        "tags": [
+          "usernames"
+        ],
+        "summary": "Which usernames belong to an identity",
+        "description": "The caller's mapping sets spec.usernameLookup.allowed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "identity"
+                ],
+                "properties": {
+                  "identity": {
+                    "$ref": "#/components/schemas/Identity"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The usernames, [] for none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "usernames",
+                    "complete"
+                  ],
+                  "properties": {
+                    "usernames": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "username",
+                          "signedIn"
+                        ],
+                        "properties": {
+                          "username": {
+                            "type": "string"
+                          },
+                          "signedIn": {
+                            "type": "boolean",
+                            "description": "false: only reserved."
+                          }
+                        }
+                      }
+                    },
+                    "complete": {
+                      "type": "boolean",
+                      "description": "false: a Secret that could be this identity's doesn't say whose it is. An empty list means none only with true."
+                    },
+                    "unassigned": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The usernames of those Secrets. Only when there are some."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestBody, or IssuerUnknown: no username, and no configuration has this issuer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "UsernameLookupNotAllowed: the caller's ServiceAccount mapping doesn't set spec.usernameLookup.allowed. Or the caller is refused before that: TokenNotAuthenticated, AudienceMismatch, NotAServiceAccount, NoMapping or AmbiguousMapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The caller couldn't be checked: TokenReviewFailed or MappingLookupFailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "UsernameLookupFailed. Never read it as none.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usernames/reserve": {
+      "post": {
+        "operationId": "reserveUsername",
+        "tags": [
+          "usernames"
+        ],
+        "summary": "Reserve a username for an identity before its first sign-in",
+        "description": "The caller's mapping sets spec.usernameReserve.allowed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "claimant"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "description": "The username."
+                  },
+                  "claimant": {
+                    "$ref": "#/components/schemas/Identity"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reserved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "reserved",
+                    "changed"
+                  ],
+                  "properties": {
+                    "reserved": {
+                      "const": true
+                    },
+                    "changed": {
+                      "type": "boolean",
+                      "description": "false: the same identity already held the name."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestBody or MissingUsername. The body is a JSON object of at most 4 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "UsernameReserveNotAllowed: the caller's ServiceAccount mapping doesn't set spec.usernameReserve.allowed. Or the caller is refused before that: TokenNotAuthenticated, AudienceMismatch, NotAServiceAccount, NoMapping or AmbiguousMapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NameReserved, NameClaimed, NameHeldLegacy, NameProvisioned or NameBound.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "NameInvalid: not a name authn issues.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The caller couldn't be checked: TokenReviewFailed or MappingLookupFailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "UsernameReserveFailed: nothing was decided. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usernames/release": {
+      "post": {
+        "operationId": "releaseUsername",
+        "tags": [
+          "usernames"
+        ],
+        "summary": "Release a reservation nobody has signed in under",
+        "description": "The caller's mapping sets spec.usernameReserve.allowed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "claimant"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "description": "The username."
+                  },
+                  "claimant": {
+                    "$ref": "#/components/schemas/Identity"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done, or nothing to do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "released"
+                  ],
+                  "properties": {
+                    "released": {
+                      "type": "boolean",
+                      "description": "false: this identity has nothing to release under the name."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestBody or MissingUsername. The body is a JSON object of at most 4 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "UsernameReserveNotAllowed: the caller's ServiceAccount mapping doesn't set spec.usernameReserve.allowed. Or the caller is refused before that: TokenNotAuthenticated, AudienceMismatch, NotAServiceAccount, NoMapping or AmbiguousMapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NameInUse: the identity has signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The caller couldn't be checked: TokenReviewFailed or MappingLookupFailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "UsernameReserveFailed: nothing was decided. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/end": {
+      "post": {
+        "operationId": "endSession",
+        "tags": [
+          "sessions"
+        ],
+        "summary": "End a person's sign-in and, with block, block the person",
+        "description": "A failure after the first write answers 503, and a repeat finishes it. The caller's mapping sets spec.sessionEnd.allowed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "block"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "description": "The username."
+                  },
+                  "block": {
+                    "type": "boolean"
+                  },
+                  "claimant": {
+                    "$ref": "#/components/schemas/SessionClaimant"
+                  },
+                  "before": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "End what was issued before this moment, at most a minute ahead. Not used with block true."
+                  },
+                  "cause": {
+                    "$ref": "#/components/schemas/Cause"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "claimant is required with block false."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ended",
+                    "blocked",
+                    "held"
+                  ],
+                  "properties": {
+                    "ended": {
+                      "type": "boolean"
+                    },
+                    "blocked": {
+                      "type": "boolean"
+                    },
+                    "held": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestBody, MissingUsername, MissingBlock or BeforeTooFar. The body is a JSON object of at most 4 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "SessionEndNotAllowed: the caller's ServiceAccount mapping doesn't set spec.sessionEnd.allowed. Or the caller is refused before that: TokenNotAuthenticated, AudienceMismatch, NotAServiceAccount, NoMapping or AmbiguousMapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NotAPerson, NameClaimed or PeopleNamespaceNotSet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The caller couldn't be checked: TokenReviewFailed or MappingLookupFailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SessionEndFailed: what was done stays. Repeat the call.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/unblock": {
+      "post": {
+        "operationId": "unblockSession",
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Lift a person's block",
+        "description": "It restores no sign-in. The caller's mapping sets spec.sessionEnd.allowed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "description": "The username."
+                  },
+                  "claimant": {
+                    "$ref": "#/components/schemas/SessionClaimant"
+                  },
+                  "cause": {
+                    "$ref": "#/components/schemas/Cause"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done, or nothing to do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "changed"
+                  ],
+                  "properties": {
+                    "changed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestBody or MissingUsername. The body is a JSON object of at most 4 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "SessionEndNotAllowed: the caller's ServiceAccount mapping doesn't set spec.sessionEnd.allowed. Or the caller is refused before that: TokenNotAuthenticated, AudienceMismatch, NotAServiceAccount, NoMapping or AmbiguousMapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NotAPerson or NameClaimed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The caller couldn't be checked: TokenReviewFailed or MappingLookupFailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SessionEndFailed: what was done stays. Repeat the call.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/delegate/token": {
+      "post": {
+        "summary": "Exchange a person's token, for a service that signs a client assertion (RFC 7523)",
+        "tags": [
+          "delegation"
+        ],
+        "responses": {
+          "200": {
+            "description": "The delegated token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "UnsupportedGrantType, UnsupportedSubjectToken, MissingSubjectToken or InvalidTarget.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ClientAssertionInvalid or SubjectTokenInvalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RateLimited: the caller asked for tokens under a policy too fast.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "ClientKeyUnavailable or IssuanceFailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SubjectKeyUnavailable; retry (Retry-After).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "description": "Served only when the internal listener serves TLS. The form of POST /delegate plus the client assertion, and no Authorization header.",
+        "operationId": "delegateWithAssertion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "grant_type",
+                  "subject_token",
+                  "subject_token_type",
+                  "client_assertion_type",
+                  "client_assertion"
+                ],
+                "properties": {
+                  "grant_type": {
+                    "const": "urn:ietf:params:oauth:grant-type:token-exchange"
+                  },
+                  "subject_token": {
+                    "type": "string"
+                  },
+                  "subject_token_type": {
+                    "enum": [
+                      "urn:ietf:params:oauth:token-type:jwt",
+                      "urn:ietf:params:oauth:token-type:access_token"
+                    ]
+                  },
+                  "audience": {
+                    "type": "string"
+                  },
+                  "client_assertion_type": {
+                    "const": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                  },
+                  "client_assertion": {
+                    "type": "string",
+                    "description": "A JWT signed with the key the caller's mapping registers."
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "description": "The mapping's name."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/openapi-internal.json": {
+      "get": {
+        "operationId": "internalOpenapi",
+        "tags": [
+          "discovery"
+        ],
+        "summary": "This document",
+        "security": [
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "The OpenAPI 3.1 document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The calling service's projected ServiceAccount token, with the audience authn."
+      }
+    },
+    "schemas": {
+      "Status": {
+        "type": "object",
+        "description": "authn's error body: a Kubernetes-style Status. details.causes[0].reason is the machine-readable cause.",
+        "properties": {
+          "kind": {
+            "const": "Status"
+          },
+          "apiVersion": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "Success",
+              "Failure"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "code": {
+            "type": "integer"
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "causes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "policyCode": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              },
+              "avatarURL": {
+                "type": "string"
+              }
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "strategy": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "previousLogin": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the person signed in the time before. Absent at a first sign-in, for a service and on a step-up."
+          },
+          "data": {
+            "type": "object",
+            "description": "The per-user kubeconfig, including a private key: never log it. Absent on service logins."
+          }
+        }
+      },
+      "Identity": {
+        "type": "object",
+        "required": [
+          "strategy",
+          "issuer",
+          "subject"
+        ],
+        "properties": {
+          "strategy": {
+            "enum": [
+              "oidc",
+              "ldap",
+              "oauth"
+            ]
+          },
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For oidc the issuer exactly as in the ID tokens; for ldap and oauth the configuration's name."
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The identity's stable id at the issuer."
+          }
+        },
+        "description": "An identity of an identity source."
+      },
+      "CheckClaimant": {
+        "type": "object",
+        "required": [
+          "strategy",
+          "issuer",
+          "subject"
+        ],
+        "properties": {
+          "strategy": {
+            "enum": [
+              "basic",
+              "ldap",
+              "oauth",
+              "oidc",
+              "serviceaccount"
+            ]
+          },
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For oidc the issuer exactly as in the ID tokens; for ldap and oauth the configuration's name."
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The identity's stable id at the issuer."
+          }
+        },
+        "description": "The identity the caller expects to hold the name."
+      },
+      "SessionClaimant": {
+        "type": "object",
+        "required": [
+          "strategy",
+          "issuer",
+          "subject"
+        ],
+        "properties": {
+          "strategy": {
+            "enum": [
+              "oidc",
+              "ldap",
+              "oauth",
+              "basic"
+            ]
+          },
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For oidc the issuer exactly as in the ID tokens; for ldap and oauth the configuration's name."
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The identity's stable id at the issuer."
+          }
+        },
+        "description": "The identity whose sign-in is meant."
+      },
+      "Cause": {
+        "type": "object",
+        "required": [
+          "resource",
+          "name"
+        ],
+        "properties": {
+          "group": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "resource": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "namespace": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "uid": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "description": "The object the caller says caused the call. It is recorded, not checked.",
+        "additionalProperties": false
+      }
+    }
+  }
+}

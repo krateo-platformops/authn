@@ -235,6 +235,29 @@ func TestOpenAPIMatchesTheRouteTable(t *testing.T) {
 	}
 }
 
+// The internal document describes every route of the internal listener, with
+// TLS, and nothing else. It is marked as internal, and the public listener
+// doesn't serve it.
+func TestInternalOpenAPIMatchesTheRouteTable(t *testing.T) {
+	o := oauthOptions(t, true)
+	o.InternalTLS = true
+	all := buildInternalRoutes(o)
+
+	rec := get(routes.Serve(all, testLogger()), openapi.InternalPath)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.JSONEq(t, string(openapi.InternalDocument()), rec.Body.String())
+
+	ops, spec := specOperations(t, rec.Body.Bytes())
+	missing, extra := routeDiff(all, ops)
+	assert.Empty(t, missing, "routes the internal OpenAPI document (go/authn/internal/routes/openapi/openapi-internal.json) does not describe")
+	assert.Empty(t, extra, "operations the internal OpenAPI document describes that the internal listener does not serve")
+	assert.Equal(t, true, spec["x-internal"])
+
+	public := get(routes.Serve(oauthRoutes(t, true), testLogger()), openapi.InternalPath)
+	assert.Equal(t, http.StatusNotFound, public.Code, "the public listener must not serve the internal document")
+}
+
 // The check catches both directions.
 func TestOpenAPIGuardCatchesADrift(t *testing.T) {
 	all := oauthRoutes(t, true)
@@ -252,19 +275,26 @@ func TestOpenAPIGuardCatchesADrift(t *testing.T) {
 	assert.Equal(t, []string{"GET /ghost"}, extra, "a spec operation with no route is caught")
 }
 
-// The document is OpenAPI 3.1, declares the bearer and basic schemes, and every
+// Both documents are OpenAPI 3.1, declare the schemes they use, and every
 // reference and security requirement resolves.
 func TestOpenAPIDocumentIsWellFormed(t *testing.T) {
-	_, spec := specOperations(t, openapi.Document())
+	t.Run("public", func(t *testing.T) { wellFormed(t, openapi.Document(), "bearer", "basic") })
+	t.Run("internal", func(t *testing.T) { wellFormed(t, openapi.InternalDocument(), "bearer") })
+}
+
+func wellFormed(t *testing.T, document []byte, declared ...string) {
+	t.Helper()
+	_, spec := specOperations(t, document)
 	assert.True(t, strings.HasPrefix(spec["openapi"].(string), "3.1."), "OpenAPI 3.1")
 	assert.NotEmpty(t, spec["info"].(map[string]any)["title"])
 	comps := spec["components"].(map[string]any)
 	schemes := comps["securitySchemes"].(map[string]any)
-	assert.Equal(t, map[string]any{"type": "http", "scheme": "bearer"}, trimDescription(schemes["bearer"]))
-	assert.Equal(t, map[string]any{"type": "http", "scheme": "basic"}, trimDescription(schemes["basic"]))
+	require.Len(t, schemes, len(declared))
+	for _, scheme := range declared {
+		assert.Equal(t, map[string]any{"type": "http", "scheme": scheme}, trimDescription(schemes[scheme]))
+	}
 
-	raw := string(openapi.Document())
-	for _, ref := range refs(raw) {
+	for _, ref := range refs(string(document)) {
 		name, ok := strings.CutPrefix(ref, "#/components/schemas/")
 		require.True(t, ok, ref)
 		assert.Contains(t, comps["schemas"], name, "dangling $ref %s", ref)

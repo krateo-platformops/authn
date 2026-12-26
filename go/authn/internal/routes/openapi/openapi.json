@@ -152,8 +152,8 @@
               }
             }
           },
-          "400": {
-            "description": "Missing config name or body.",
+          "300": {
+            "description": "AmbiguousUser: more than one entry matches the username.",
             "content": {
               "application/json": {
                 "schema": {
@@ -162,8 +162,8 @@
               }
             }
           },
-          "401": {
-            "description": "Not authenticated.",
+          "400": {
+            "description": "MissingConfigName or InvalidRequestBody.",
             "content": {
               "application/json": {
                 "schema": {
@@ -173,7 +173,17 @@
             }
           },
           "403": {
-            "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "description": "InvalidCredentials (an unknown person, a wrong or an empty password, answered alike), or CredentialRefused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LDAPConfigNotFound: no LDAPConfig of that name.",
             "content": {
               "application/json": {
                 "schema": {
@@ -183,7 +193,7 @@
             }
           },
           "500": {
-            "description": "authn could not finish (IssuanceFailed and others).",
+            "description": "LDAPUnavailable, LDAPConfigInvalid, IssuanceFailed and others.",
             "content": {
               "application/json": {
                 "schema": {
@@ -272,6 +282,16 @@
           },
           "403": {
             "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No configuration of that name.",
             "content": {
               "application/json": {
                 "schema": {
@@ -372,6 +392,16 @@
               }
             }
           },
+          "404": {
+            "description": "No configuration of that name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
           "500": {
             "description": "authn could not finish (IssuanceFailed and others).",
             "content": {
@@ -456,6 +486,16 @@
           },
           "403": {
             "description": "Refused (including a policy refusing the credential: CredentialRefused).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No configuration of that name.",
             "content": {
               "application/json": {
                 "schema": {
@@ -612,6 +652,24 @@
               }
             }
           },
+          "429": {
+            "description": "RateLimited: the caller asked for tokens under a policy too fast.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
           "500": {
             "description": "authn could not finish (IssuanceFailed and others).",
             "content": {
@@ -633,7 +691,7 @@
             }
           }
         },
-        "description": "The Authorization bearer is the acting service's projected ServiceAccount token (audience authn). The internal /delegate/token and /usernames/check are not served publicly and are not described here.",
+        "description": "The Authorization bearer is the acting service's projected ServiceAccount token (audience authn).",
         "operationId": "delegate",
         "requestBody": {
           "required": true,
@@ -1495,6 +1553,11 @@
                 "type": "string"
               }
             }
+          },
+          "previousLogin": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the person signed in the time before. Absent at a first sign-in, for a service and on a step-up."
           },
           "data": {
             "type": "object",
