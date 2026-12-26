@@ -9,6 +9,7 @@ import (
 	"github.com/krateo-platformops/audit/audittest"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers/mappingtest"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -62,6 +63,9 @@ func apiserverWith(t *testing.T, review string, mappingsCode int, mappings strin
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
+		if mappingtest.Answer(w, r, mappings) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/apis/authentication.k8s.io/v1/tokenreviews":
 			_, _ = w.Write([]byte(review))

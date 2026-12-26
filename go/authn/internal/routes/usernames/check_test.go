@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers/mappingtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -38,6 +39,9 @@ func apiserver(t *testing.T, tokenReview, mappingList string) *rest.Config {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if mappingtest.Answer(w, r, mappingList) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/apis/authentication.k8s.io/v1/tokenreviews":
 			_, _ = w.Write([]byte(tokenReview))

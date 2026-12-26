@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers/mappingtest"
 	"github.com/krateo-platformops/authn/internal/logtest"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -31,6 +32,9 @@ func sentinelAPIServer(t *testing.T, mappings string) *rest.Config {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if mappingtest.Answer(w, r, mappings) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/apis/authentication.k8s.io/v1/tokenreviews":
 			_, _ = w.Write([]byte(review(sentinelCaller)))
