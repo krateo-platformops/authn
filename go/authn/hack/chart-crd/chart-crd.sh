@@ -50,7 +50,11 @@ try accept edge-on "{\"edge\":{\"clientAddress\":{\"enabled\":true},\"networkPol
 try accept edge-managed-externally '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"managedExternally":true}}}'
 try accept groups-reserved '{"groups":{"reserved":["viewers","ops:","/team/ops:","Domain Admins"]}}'
 try accept groups-require-full-path '{"groups":{"requireFullPath":true}}'
+try accept usernames-refused '{"usernames":{"refusedPrefixes":["team-"],"refusedParts":["-ops-"]}}'
 echo "== values that must be refused"
+try refuse usernames-prefix-leading-dash '{"usernames":{"refusedPrefixes":["-team"]}}'
+try refuse usernames-part-empty '{"usernames":{"refusedParts":[""]}}'
+try refuse usernames-part-uppercase '{"usernames":{"refusedParts":["Ops"]}}'
 try refuse groups-reserved-lone-colon '{"groups":{"reserved":["viewers",":"]}}'
 try refuse groups-reserved-leading-space '{"groups":{"reserved":[" x"]}}'
 try refuse edge-header-xff '{"edge":{"clientAddress":{"header":"x-forwarded-for"}}}'

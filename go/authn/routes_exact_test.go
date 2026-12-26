@@ -32,7 +32,7 @@ func checkAPIServer(t *testing.T) *rest.Config {
 		case r.URL.Path == mappings:
 			_, _ = io.WriteString(w, `{"apiVersion":"serviceaccount.authn.krateo.io/v1alpha1","kind":"ServiceAccountList","items":[`+
 				`{"metadata":{"name":"il","namespace":"krateo-system"},"spec":{"serviceAccountRef":{"namespace":"krateo-system","name":"il"},`+
-				`"usernameCheck":{"allowed":true}}}]}`)
+				`"usernameCheck":{"allowed":true},"usernameReserve":{"allowed":true}}}]}`)
 		case strings.HasSuffix(r.URL.Path, "/clusterrolebindings"):
 			_, _ = io.WriteString(w, `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBindingList","items":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/rolebindings"):

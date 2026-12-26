@@ -505,6 +505,27 @@ groups:
   reserved: []
   requireFullPath: false
 
+# Usernames given to nobody new, for an installation that keeps names of a certain form for itself.
+#   refusedPrefixes: beginnings, such as "team-".
+#   refusedParts:    parts, such as "-ops-", wherever they are in the name.
+# Plain text, no patterns. Compared with the name's shortened form, the value of the label
+# authn.krateo.io/username-label: at most 56 characters; a name that is longer, has "--" or a character
+# other than a-z, 0-9 and "-" becomes its first 42 characters with every such character replaced by
+# "-", then "--" and 12 hex digits. So "team-" covers "team-a" and "team.a", and the digits count for
+# refusedParts too: a short part of only 0-9 and a-f can match them.
+# The lists apply to names nobody holds. Finish or withdraw open invitations with such names before you
+# set them. Whoever holds a name keeps signing in. They apply to people (basic, ldap, oauth, oidc), who
+# are refused 403 UsernameUnavailable, and to POST /usernames/check and /usernames/reserve, which answer
+# that the name is reserved; not to ServiceAccount mappings or OAuth clients.
+# Set the same lists on every component that hands out names. An entry that is empty, longer than 56
+# characters, has a character other than a-z, 0-9 and "-", or (refusedPrefixes) starts with "-" is
+# refused by the schema, and authn refuses to start with one. Set these values, never the env
+# variables AUTHN_USERNAMES_REFUSED_PREFIXES and AUTHN_USERNAMES_REFUSED_PARTS: the chart refuses both.
+# Empty, the chart renders nothing, so upgrading does not roll the pod for them.
+usernames:
+  refusedPrefixes: []
+  refusedParts: []
+
 # The second factor (authn#255). A person with a group listed here gets a credential only when
 # their sign-in PROVED a second factor: the claim of the identity provider's validated token (the
 # OIDCConfig's spec.secondFactor.claim, default amr), read as a set, holds a value that

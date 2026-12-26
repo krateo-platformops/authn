@@ -50,6 +50,9 @@ type NameLookup interface {
 //     it may not take a reserved name, a name an administrator provisioned,
 //     or a name any RBAC binding already grants rights to, unless the name is
 //     already claimed by this same identity.
+//   - A name nobody holds that the installation refuses (RefusedNames) goes to
+//     no person, whether an identity source or an administrator chose it. A
+//     ServiceAccount mapping isn't a person, and may have it.
 //
 // With exact naming (storage.Naming.Exact, authn#140) the guard reads every
 // name the username's session Secret may have, exact first, and decides only
@@ -59,6 +62,8 @@ type nameGuard struct {
 	lookup NameLookup
 	log    zerolog.Logger
 	naming storage.Naming
+	// refused is the operator's rule about names nobody holds.
+	refused RefusedNames
 }
 
 // fromIdentitySource reports whether the strategy's usernames come from an
@@ -142,18 +147,23 @@ func checkSystemGroups(user userinfo.Info) error {
 	return nil
 }
 
-// NameHeldByAnother says why a sign-in of strategy as who.Subject at who.Issuer
-// under username would be refused because the name isn't its own: RefusalClaimed,
-// RefusalHeldLegacy, or "" when nobody else holds it. It asks the guard itself,
-// so the answer and a sign-in agree. It only reads, and logs nothing. Whatever
-// else refuses a sign-in (a block, a disabled User) isn't looked at.
-func NameHeldByAnother(ctx context.Context, lookup NameLookup, naming storage.Naming, who Claimant, username string) (Refusal, error) {
-	g := nameGuard{lookup: lookup, log: zerolog.Nop(), naming: naming}
+// NameRefusal says why a sign-in of strategy as who.Subject at who.Issuer
+// under username would be refused for its name: RefusalClaimed or
+// RefusalHeldLegacy when it isn't its own, RefusalReserved when nobody holds it
+// and names refuses it, or "". It asks the guard itself, so the answer and a
+// sign-in agree. It only reads, and logs nothing. Whatever else refuses a
+// sign-in (a block, a disabled User) isn't looked at.
+func NameRefusal(ctx context.Context, lookup NameLookup, naming storage.Naming, names RefusedNames, who Claimant, username string) (Refusal, error) {
+	g := nameGuard{lookup: lookup, log: zerolog.Nop(), naming: naming, refused: names}
 	external := fromIdentitySource(who.Strategy)
 	refuse := func(why Refusal, _ string, _ ...any) error { return refused(why, errUsernameUnavailable) }
 	held, err := g.held(ctx, username, external, refuse, func(err error) error { return err })
-	if err == nil && len(held) > 0 {
+	switch {
+	case err != nil:
+	case len(held) > 0:
 		_, err = g.decideHeld(held, who.Strategy, who.Claim(), external, refuse)
+	default:
+		err = g.checkRefused(who.Strategy, username, refuse)
 	}
 	if why := RefusalOf(err); why != "" {
 		return why, nil
@@ -205,6 +215,9 @@ func (g *nameGuard) admit(ctx context.Context, strategy storage.Strategy, user u
 		return g.decideHeld(held, strategy, claim, external, refuse)
 	}
 
+	if err := g.checkRefused(strategy, username, refuse); err != nil {
+		return "", err
+	}
 	if !external {
 		return claim, nil
 	}
@@ -223,6 +236,15 @@ func (g *nameGuard) admit(ctx context.Context, strategy storage.Strategy, user u
 		return "", refuse(RefusalBound, "is already granted rights by a RoleBinding or ClusterRoleBinding")
 	}
 	return claim, nil
+}
+
+// checkRefused refuses a person a name the installation refuses (RefusedNames).
+// The caller has read that nobody holds it.
+func (g *nameGuard) checkRefused(strategy storage.Strategy, username string, refuse func(Refusal, string, ...any) error) error {
+	if isPersonStrategy(strategy) && g.refused.Refuses(username) {
+		return refuse(RefusalReserved, "matches usernames.refusedPrefixes or usernames.refusedParts")
+	}
+	return nil
 }
 
 // held returns the username's session Secrets the guard decides from: it
