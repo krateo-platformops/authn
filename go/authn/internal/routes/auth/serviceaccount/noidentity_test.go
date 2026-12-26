@@ -12,6 +12,7 @@ import (
 	"time"
 
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers/mappingtest"
 	"github.com/krateo-platformops/authn/internal/logtest"
 	"github.com/krateo-platformops/authn/internal/logtest/gentest"
 	"github.com/krateo-platformops/authn/internal/status"
@@ -40,6 +41,9 @@ func sentinelAPIServer(t *testing.T, review string, mappingsCode int, mappings s
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if mappingtest.Answer(w, r, mappings) {
+			return
+		}
 		switch r.URL.Path {
 		case "/apis/authentication.k8s.io/v1/tokenreviews":
 			_, _ = w.Write([]byte(review))

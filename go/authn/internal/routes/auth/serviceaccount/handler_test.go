@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers/mappingtest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -117,6 +118,9 @@ func fakeAPIServer(t *testing.T, rep ...apiReplies) *httptest.Server {
 	}
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if mappingtest.Answer(w, r, cfg.mappings) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/apis/authentication.k8s.io/v1/tokenreviews":
 			reply(w, cfg.tokenReviewCode, cfg.tokenReview)

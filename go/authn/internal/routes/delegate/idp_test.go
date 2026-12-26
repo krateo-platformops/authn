@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers/mappingtest"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"math/big"
 	"net/http"
@@ -157,6 +158,9 @@ func idpAPIServerWith(t *testing.T, delegation string, specs map[string]string) 
 	const configs = "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs/"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if mappingtest.Answer(w, r, mapping(delegation)) {
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/apis/authentication.k8s.io/v1/tokenreviews":
 			_, _ = w.Write([]byte(reviewOK))
