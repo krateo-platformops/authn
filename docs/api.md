@@ -671,8 +671,8 @@ warn line). An unknown LDAP user was a `404` before; it is now this `403`.
 | `InvalidCredentials` | 403 | No entry matches the username, the server refused the user's bind (wrong password, account disabled), or the password is empty, answered alike | Retype credentials |
 | `LDAPConfigLookupFailed` | 500 | authn could not read the LDAPConfig or its bind Secret | Retry later |
 | `LDAPConfigInvalid` | 500 | `spec.groupSearch.filter` doesn't parse as a template, can't render, or doesn't render an LDAP filter. Found before authn connects to the server | Tell an administrator |
-| `LDAPUnavailable` | 500 | authn could not connect to the LDAP server: dial, StartTLS, or a dropped connection | Retry later |
-| `LDAPBindFailed` | 500 | The server refused the `bindDN` bind (wrong or missing `bindSecret`), or failed the user's bind for a reason other than their credentials | Tell an administrator |
+| `LDAPUnavailable` | 500 | authn could not reach the LDAP server, or lost it: dial, StartTLS, a dropped connection, or no answer in time (10 seconds to connect, 20 seconds for the whole exchange) | Retry later |
+| `LDAPBindFailed` | 500 | The server refused the `bindDN` bind (wrong or missing `bindSecret`) or, without a `bindDN`, the anonymous one, or failed the user's bind for a reason other than their credentials | Tell an administrator |
 | `LDAPSearchFailed` | 500 | The user or group search failed, e.g. `baseDN` doesn't exist | Tell an administrator |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |

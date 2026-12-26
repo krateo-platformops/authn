@@ -67,22 +67,23 @@ const (
 // login doesn't call are left to the nil embedded Client and panic.
 type fakeLDAP struct {
 	ldap.Client
-	startTLS  error
-	adminBind error
-	userBind  error
-	search    error
-	entries   int
-	userDN    string        // the DN of the user's entry; default aliceDN
-	userOU    []string      // the user entry's ou values
-	uid, mail string        // the user entry's uid (default alice) and mail
-	groupErr  error         // the group search's error
-	groups    []*ldap.Entry // the group search's answer; default one group, cn=devs
-	searches  int
-	requests  []*ldap.SearchRequest // every search, in order
-	binds     []string              // every bind DN, in order
-	passwords []string              // every bind password, in order
-	ops       []string              // every operation, in order: "starttls", "bind", "search"
-	tlsConfig *tls.Config           // what StartTLS was called with
+	startTLS   error
+	adminBind  error
+	userBind   error
+	absentBind error // the bind of an entry that doesn't exist; default InvalidCredentials
+	search     error
+	entries    int
+	userDN     string        // the DN of the user's entry; default aliceDN
+	userOU     []string      // the user entry's ou values
+	uid, mail  string        // the user entry's uid (default alice) and mail
+	groupErr   error         // the group search's error
+	groups     []*ldap.Entry // the group search's answer; default one group, cn=devs
+	searches   int
+	requests   []*ldap.SearchRequest // every search, in order
+	binds      []string              // every bind DN, in order
+	passwords  []string              // every bind password, in order
+	ops        []string              // every operation, in order: "starttls", "bind", "search"
+	tlsConfig  *tls.Config           // what StartTLS was called with
 }
 
 func (f *fakeLDAP) Close() error { return nil }
@@ -101,7 +102,18 @@ func (f *fakeLDAP) Bind(dn, password string) error {
 	case f.user():
 		return f.userBind
 	}
-	return fmt.Errorf("unexpected bind as %q", dn)
+	if f.absentBind != nil {
+		return f.absentBind
+	}
+	return ldapErr(ldap.LDAPResultInvalidCredentials) // no such entry
+}
+
+func (f *fakeLDAP) UnauthenticatedBind(username string) error {
+	f.ops = append(f.ops, "anonymous bind")
+	if username != "" {
+		return fmt.Errorf("unexpected anonymous bind as %q", username)
+	}
+	return nil
 }
 
 func (f *fakeLDAP) user() string {

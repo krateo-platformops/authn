@@ -19,6 +19,10 @@ Curated history, newest first. Durable decisions live in
   doesn't serve it, and the public document stays without them.
 - **Fixed:** `GET /openapi.json` lacked `previousLogin` in the login answer, the 300 and 404 of `/ldap/login`, the 404 of the OAuth and OIDC routes
   and the 429 of `/delegate`.
+- **Fixed:** an `LDAPConfig` without `bindDN` and `bindSecret` signs people in with an anonymous search, as documented. Until now every sign-in with
+  one answered `500 LDAPBindFailed`.
+- **Fixed:** a sign-in at an LDAP server that can't be reached or stops answering ends with `500 LDAPUnavailable`: after 10 seconds without a
+  connection, or 20 seconds in all. A connection that drops during a bind or a search has this cause too.
 
 ## 2026-12-26 — 0.103.0: the CRDs stay when their chart is uninstalled
 - **Changed:** the six CRDs of `authn-crds` carry `helm.sh/resource-policy: keep`. Uninstalling the chart leaves them, and with them every user and
