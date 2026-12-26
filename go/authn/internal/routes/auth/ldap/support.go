@@ -94,6 +94,13 @@ func renderGroupFilter(tmpl *template.Template, dn, username string) (string, er
 	return buf.String(), err
 }
 
+// configUnusable is the failure of the LDAPConfig name for reason, which only
+// the server log names.
+func configUnusable(name string, reason error) error {
+	return status.FailedPrivately(CauseLDAPConfigInvalid, errors.New("the LDAPConfig can't be used"),
+		fmt.Errorf("LDAPConfig %q: %w", name, reason))
+}
+
 // getConfig reads the LDAPConfig name and its bind Secret. An LDAPConfig that
 // doesn't exist is the caller's mistake (404); one authn can't read, or whose
 // bind Secret it can't read, is authn's failure (500), and so is one whose
@@ -155,7 +162,10 @@ func getConfig(rc *rest.Config, name string) (ldapConfig, error) {
 	res.groupFilter = tmpl
 
 	if ref := cfg.Spec.BindSecret; ref != nil {
-		sec, err := secrets.Get(context.Background(), rc, ref)
+		sec, err := secrets.GetReferenced(context.Background(), rc, "spec.bindSecret", ref)
+		if errors.Is(err, secrets.ErrNotOwnNamespace) {
+			return res, configUnusable(name, err)
+		}
 		if err != nil {
 			return res, status.Failed(CauseLDAPConfigLookupFailed, fmt.Errorf("reading the bind secret: %w", err))
 		}
@@ -169,7 +179,10 @@ func getConfig(rc *rest.Config, name string) (ldapConfig, error) {
 	// a misconfigured LDAPConfig. Both are found here, before any connection.
 	var roots *x509.CertPool
 	if ref := cfg.Spec.TLSCA; ref != nil {
-		sec, err := secrets.Get(context.Background(), rc, ref)
+		sec, err := secrets.GetReferenced(context.Background(), rc, "spec.tlsCA", ref)
+		if errors.Is(err, secrets.ErrNotOwnNamespace) {
+			return res, configUnusable(name, err)
+		}
 		if err != nil {
 			return res, status.Failed(CauseLDAPConfigLookupFailed, fmt.Errorf("reading spec.tlsCA: %w", err))
 		}

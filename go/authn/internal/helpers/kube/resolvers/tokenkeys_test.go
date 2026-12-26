@@ -300,6 +300,7 @@ func TestDiscoveryIsCachedByClient(t *testing.T) {
 
 // GET /strategies reads a provider's document with its spec.tlsCA too.
 func TestEndpointsOfAProviderWithAPrivateCA(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
 	idp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": discoveredIssuer,
 			"authorization_endpoint": "https://idp.example/auth", "token_endpoint": "https://idp.example/token"})
