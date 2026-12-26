@@ -314,6 +314,12 @@ unchanged: the audit module has no denial reason for this (the closest,
 `invalid_request`, would misname it), so it stays `failure` with the apiserver's status
 code.
 
+### How a pod stops
+When Kubernetes tells a pod to stop, authn answers requests for 5 seconds more (`stopServers`, `listeners.go`): Kubernetes takes the
+pod out of its Services at the same moment, and requests still reach it until every node knows. `/health` answers `503` from the
+signal on. Then authn stops accepting and finishes the requests it has, all within 30 seconds of the signal. The leader's
+work ends at the signal, so another replica takes over at once.
+
 ### The running line
 
 Every authn pod writes this line when it is ready, and then once an hour (`runningline.go`):

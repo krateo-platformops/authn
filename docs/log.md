@@ -14,13 +14,17 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — an upgrade refuses no request
+- **Fixed:** a pod that is told to stop serves for 5 seconds more, and only then stops accepting. Kubernetes still sends it requests for a moment
+  after the signal, and those were refused ([behavior](./behavior.md#how-a-pod-stops)).
+
 ## Unreleased — usernames given to nobody new
 - **Added:** `usernames.refusedPrefixes` and `usernames.refusedParts`, two lists of beginnings and parts of usernames that no person is given
   ([behavior](./behavior.md#usernames-given-to-nobody-new)). Both are empty by default, and then nothing changes. The lists apply to names nobody
   holds. Finish or withdraw open invitations with such names before you set them. Set the same lists on every component that hands out names.
 - **Added:** the reason `Reserved` of a basic `User`'s condition `NameAvailable`, for a name on one of the lists.
 
-## Unreleased — a line that says authn is running
+## 2026-12-26 — 0.105.0: a line that says authn is running
 - **Added:** every authn pod logs `authn is running` when it is ready and then once an hour, with its version, the token-signing key's ID and
   thumbprint, and its uptime ([behavior](./behavior.md#the-running-line)). A quiet authn can be told from one whose log no longer arrives, and a
   changed signing key shows even if its ID stays the same.
