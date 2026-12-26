@@ -33,7 +33,7 @@ kubectl get -n krateo-system -o json users.basic.authn.krateo.io,ldapconfigs.lda
 
 An empty output means nothing to change.
 
-## Unreleased — a line that says authn is running
+## 2026-12-26 — 0.105.0: a line that says authn is running
 - **Added:** every authn pod logs `authn is running` when it is ready and then once an hour, with its version, the token-signing key's ID and
   thumbprint, and its uptime ([behavior](./behavior.md#the-running-line)). A quiet authn can be told from one whose log no longer arrives, and a
   changed signing key shows even if its ID stays the same.
