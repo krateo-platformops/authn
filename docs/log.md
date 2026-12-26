@@ -14,7 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — a line that says authn is running
+## Unreleased — an upgrade refuses no request
+- **Fixed:** a pod that is told to stop serves for 5 seconds more, and only then stops accepting. Kubernetes still sends it requests for a moment
+  after the signal, and those were refused ([behavior](./behavior.md#how-a-pod-stops)).
+
+## 2026-12-26 — 0.105.0: a line that says authn is running
 - **Added:** every authn pod logs `authn is running` when it is ready and then once an hour, with its version, the token-signing key's ID and
   thumbprint, and its uptime ([behavior](./behavior.md#the-running-line)). A quiet authn can be told from one whose log no longer arrives, and a
   changed signing key shows even if its ID stays the same.
