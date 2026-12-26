@@ -433,6 +433,36 @@
         }
       }
     },
+    "usernames": {
+      "type": "object",
+      "title": "Usernames",
+      "additionalProperties": false,
+      "description": "Usernames given to nobody new. The entries are plain text, compared with the name's shortened form (the value of the label authn.krateo.io/username-label). The lists apply to names nobody holds. Finish or withdraw open invitations with such names before you set them. Set the same lists on every component that hands out names. Rendered as AUTHN_USERNAMES_REFUSED_PREFIXES and AUTHN_USERNAMES_REFUSED_PARTS, each only when its list is not empty.",
+      "properties": {
+        "refusedPrefixes": {
+          "type": "array",
+          "title": "Refused beginnings",
+          "default": [],
+          "items": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "description": "Beginnings of usernames that no person is given, such as team-. Empty by default."
+        },
+        "refusedParts": {
+          "type": "array",
+          "title": "Refused parts",
+          "default": [],
+          "items": {
+            "type": "string",
+            "maxLength": 56,
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "description": "Parts of usernames that no person is given, such as -ops-, wherever they are in the name. Empty by default."
+        }
+      }
+    },
     "secondFactor": {
       "type": "object",
       "title": "Second factor",

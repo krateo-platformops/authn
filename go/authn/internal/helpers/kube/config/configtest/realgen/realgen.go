@@ -61,6 +61,18 @@ func New(t testing.TB, prefixes ...string) *Gen {
 // groups.requireFullPath).
 func NewWith(t testing.TB, names kubeconfig.GroupNames, prefixes ...string) *Gen {
 	t.Helper()
+	return newGen(t, kubeconfig.ReservedGroupPrefixes(prefixes...), kubeconfig.WithGroupNames(names))
+}
+
+// NewRefusing is New with the operator's rule about usernames nobody holds
+// (usernames.refusedPrefixes, usernames.refusedParts).
+func NewRefusing(t testing.TB, names kubeconfig.RefusedNames) *Gen {
+	t.Helper()
+	return newGen(t, kubeconfig.WithRefusedNames(names))
+}
+
+func newGen(t testing.TB, opts ...kubeconfig.GeneratorOption) *Gen {
+	t.Helper()
 	signer, created := configtest.FakeSigner(t)
 	store := &memStore{}
 	g := &Gen{store: store, csrs: created}
@@ -79,11 +91,11 @@ func NewWith(t testing.TB, names kubeconfig.GroupNames, prefixes ...string) *Gen
 		store.mu.Unlock()
 		return false, nil, nil
 	})
-	gen := kubeconfig.NewGenerator(nil,
+	gen := kubeconfig.NewGenerator(nil, append([]kubeconfig.GeneratorOption{
 		kubeconfig.CAData("ca"), kubeconfig.KubernetesURL("https://k8s.example"),
 		kubeconfig.Log(zerolog.Nop()), kubeconfig.Lookup(openLookup{}),
 		kubeconfig.Storage(store), kubeconfig.CSRClient(signer),
-		kubeconfig.ReservedGroupPrefixes(prefixes...), kubeconfig.WithGroupNames(names), kubeconfig.CertDuration(time.Hour))
+		kubeconfig.CertDuration(time.Hour)}, opts...)...)
 	g.Generator = gen
 	return g
 }

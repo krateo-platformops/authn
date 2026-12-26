@@ -28,8 +28,8 @@ type UserSpec struct {
 }
 
 // ConditionNameAvailable is the condition that says whether the User's name is
-// its own to sign in with. False: the name belongs to somebody else, so every
-// sign-in of this User is refused.
+// its own to sign in with. False: the name belongs to somebody else, or the
+// installation refuses it, so every sign-in of this User is refused.
 const ConditionNameAvailable = "NameAvailable"
 
 // The reasons of ConditionNameAvailable.
@@ -41,6 +41,10 @@ const (
 	// ReasonNameHeldByEarlierCredential: a credential from before names were
 	// tied to an identity holds the name, and it isn't this User's.
 	ReasonNameHeldByEarlierCredential = "HeldByEarlierCredential"
+	// ReasonNameReserved: nobody holds the name, and the installation gives
+	// names of this form to nobody new (usernames.refusedPrefixes,
+	// usernames.refusedParts).
+	ReasonNameReserved = "Reserved"
 )
 
 // UserStatus is what authn found out about the User.

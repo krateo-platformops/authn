@@ -3,13 +3,9 @@ package usernames
 import (
 	"net/http"
 	"testing"
-	"time"
 
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
-	"github.com/krateo-platformops/authn/internal/helpers/kube/config/configtest"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
-	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
@@ -20,17 +16,7 @@ import (
 // login route does after it has verified the identity.
 func signIn(t *testing.T, rc *rest.Config, naming storage.Naming, username, sub string) error {
 	t.Helper()
-	signer, _ := configtest.FakeSigner(t)
-	lookup, err := kubeconfig.NewNameLookup(rc)
-	require.NoError(t, err)
-	gen := kubeconfig.NewGenerator(nil,
-		kubeconfig.CAData("ca"), kubeconfig.KubernetesURL("https://k8s.example"), kubeconfig.Log(zerolog.Nop()),
-		kubeconfig.Lookup(lookup), kubeconfig.Storage(storage.NewStore(rc, naming)), kubeconfig.Naming(naming),
-		kubeconfig.CSRClient(signer), kubeconfig.CertDuration(time.Hour))
-	u := userinfo.NewDefaultUser(username, "random", []string{"devs"}, nil)
-	u.Subject = userinfo.Subject{Issuer: issuer, ID: sub}
-	_, err = gen.Generate(storage.StrategyOIDC, userinfo.NewHumanUser(u))
-	return err
+	return signInRefusing(t, rc, naming, kubeconfig.RefusedNames{}, username, sub)
 }
 
 // The operator's order: the account, the reservation, the rights, the first
