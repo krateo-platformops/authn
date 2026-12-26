@@ -399,8 +399,9 @@ branches they drive, not every line authn can log.
   (LDAP result 49, 48 or 53, or an empty password) → `403` `InvalidCredentials`, one
   byte-identical body with the real reason logged only.
   authn's side is a `500`: the LDAPConfig or its bind Secret unreadable
-  (`LDAPConfigLookupFailed`), dial, StartTLS or a dropped connection
-  (`LDAPUnavailable`), the `bindDN` bind refused or a user bind failing for another
+  (`LDAPConfigLookupFailed`), dial, StartTLS, a dropped connection or no answer in time
+  (`LDAPUnavailable`: 10 seconds to connect, 20 for the whole exchange, so the caller is
+  answered before the portal gives up), the `bindDN` bind refused or a user bind failing for another
   reason (`LDAPBindFailed`), the user or group search failing, e.g. `NoSuchObject` for
   a wrong `baseDN` (`LDAPSearchFailed`), and a `spec.groupSearch.filter` that isn't a
   usable template (`LDAPConfigInvalid`).
@@ -602,7 +603,10 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
 
 ### `LDAPConfig` (`ldap.authn.krateo.io`) — `apis/authn/ldap/v1alpha1/types.go`
 - `spec.dialURL` (required), `spec.baseDN` (required).
-- `spec.bindDN` + `spec.bindSecret` (optional; omit for anonymous bind).
+- `spec.bindDN` + `spec.bindSecret` (optional; omit **both** for an anonymous bind: the server
+  must let anonymous clients search the entries and read `uid`, `cn` and `mail`, and the
+  groups). A `bindDN` without a password is refused, `500 LDAPBindFailed`. The person's own
+  password is always checked with a bind of their own.
 - `spec.tls` (optional bool): `StartTLS` before any bind. The server's certificate is
   verified (#160; Diego, 2026-11-14) for the host in `spec.dialURL`, against `spec.tlsCA`
   when set, otherwise the system roots, TLS 1.2 or later. An `ldaps://` `dialURL` is

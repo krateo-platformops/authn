@@ -9,11 +9,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/krateo-platformops/authn/internal/auditlog"
@@ -186,10 +188,63 @@ func getConfig(rc *rest.Config, name string) (ldapConfig, error) {
 	return res, nil
 }
 
+// How long a sign-in waits for the LDAP server: connectLimit to connect, and
+// exchangeLimit for everything, the connection included. The portal gives up
+// after 30 seconds, and the issuance that follows ends its own wait 40 seconds
+// after the request arrived (answerby), so both get their answer.
+const (
+	connectLimit  = 10 * time.Second
+	exchangeLimit = 20 * time.Second
+)
+
 // dial connects to the LDAP server, verifying an ldaps:// server with
 // tlsConfig; tests replace it with a fake.
 var dial = func(url string, tlsConfig *tls.Config) (ldap.Client, error) {
-	return ldap.DialURL(url, ldap.DialWithTLSConfig(tlsConfig))
+	return connect(url, tlsConfig, connectLimit, exchangeLimit)
+}
+
+// connect is dial with its limits. The one deadline is set on the connection
+// itself, so it holds for every request and for the StartTLS handshake, which
+// go-ldap's own request timeout doesn't cover: once it passes, whatever waits
+// for the server ends with an error.
+func connect(dialURL string, tlsConfig *tls.Config, connectLimit, exchangeLimit time.Duration) (ldap.Client, error) {
+	until := time.Now().Add(exchangeLimit)
+	dialer := &net.Dialer{Timeout: connectLimit, Deadline: until}
+	u, err := url.Parse(dialURL)
+	if err != nil {
+		return nil, ldap.NewError(ldap.ErrorNetwork, err)
+	}
+	address := func(defaultPort string) string {
+		port := u.Port()
+		if port == "" {
+			port = defaultPort
+		}
+		return net.JoinHostPort(u.Hostname(), port)
+	}
+
+	var conn net.Conn
+	switch u.Scheme {
+	case "ldap":
+		conn, err = dialer.Dial("tcp", address(ldap.DefaultLdapPort))
+	case "ldaps":
+		// The dialer's limits cover the TLS handshake as well.
+		var tlsConn *tls.Conn
+		if tlsConn, err = tls.DialWithDialer(dialer, "tcp", address(ldap.DefaultLdapsPort), tlsConfig); err == nil {
+			conn = tlsConn
+		}
+	default:
+		return ldap.DialURL(dialURL, ldap.DialWithDialer(dialer), ldap.DialWithTLSConfig(tlsConfig))
+	}
+	if err != nil {
+		return nil, ldap.NewError(ldap.ErrorNetwork, err)
+	}
+	if err := conn.SetDeadline(until); err != nil {
+		_ = conn.Close()
+		return nil, ldap.NewError(ldap.ErrorNetwork, err)
+	}
+	c := ldap.NewConn(conn, u.Scheme == "ldaps")
+	c.Start()
+	return c, nil
 }
 
 // verifyingTLSConfig is the TLS the LDAP login uses for StartTLS and
@@ -230,8 +285,8 @@ func doLogin(username, password string, cfg ldapConfig) (userinfo.Info, error) {
 		}
 	}
 
-	// First bind with the admin user
-	err = l.Bind(cfg.bindDN, cfg.bindSecret)
+	// First bind as authn itself
+	err = bindForSearch(l, cfg)
 	if err != nil {
 		return nil, serverFailure(CauseLDAPBindFailed, err)
 	}
@@ -257,7 +312,10 @@ func doLogin(username, password string, cfg ldapConfig) (userinfo.Info, error) {
 		// Equal work for known and unknown users: a known user costs a second
 		// bind, so an unknown one makes it too, as an entry that cannot exist,
 		// with the typed password, and ignores the result.
-		_ = l.Bind(absentDN(cfg.baseDN), password)
+		// A lost connection is the server's failure, as it is for a known user.
+		if err := l.Bind(absentDN(cfg.baseDN), password); lostConnection(err) {
+			return nil, serverFailure(CauseLDAPBindFailed, err)
+		}
 		return nil, auditlog.Refusing(invalidCredentials(errNotFound), auditlog.SignInUnknownAccount, auditlog.Target{})
 	}
 
@@ -300,6 +358,18 @@ func doLogin(username, password string, cfg ldapConfig) (userinfo.Info, error) {
 	// The user's groups are exactly what the group search found (#72): the
 	// user entry's own attributes (e.g. ou) are not groups.
 	return ldapEntryToUserInfo(user, prefixed(cfg.groupPrefix, groupNames(groupSR.Entries, cfg.groupNameAttr)), cfg.name), nil
+}
+
+// bindForSearch binds as spec.bindDN, or anonymously when the LDAPConfig names
+// neither a bindDN nor a password. go-ldap refuses an empty password in Bind,
+// so the anonymous bind has its own call. A bindDN without a password stays
+// refused: a server may take that for an anonymous bind (RFC 4513, 5.1.2), and
+// the person's own bind goes through Bind for the same reason.
+func bindForSearch(l ldap.Client, cfg ldapConfig) error {
+	if cfg.bindDN == "" && cfg.bindSecret == "" {
+		return l.UnauthenticatedBind("")
+	}
+	return l.Bind(cfg.bindDN, cfg.bindSecret)
 }
 
 // absentDN is a DN under baseDN that no entry has: its one RDN is random, and
@@ -377,10 +447,21 @@ func refusesUser(err error) bool {
 // serverFailure is authn's failure talking to the LDAP server: a lost
 // connection is LDAPUnavailable, any other error is cause.
 func serverFailure(cause status.CauseType, err error) error {
-	if ldap.IsErrorWithCode(err, ldap.ErrorNetwork) {
+	if lostConnection(err) {
 		return status.Failed(CauseLDAPUnavailable, ldapResult(err))
 	}
 	return status.Failed(cause, ldapResult(err))
+}
+
+// lostConnection reports whether err is the connection's, not an answer of the
+// server. go-ldap gives a read or write that failed under a waiting request
+// back without a result code of any kind.
+func lostConnection(err error) bool {
+	if err == nil {
+		return false
+	}
+	var le *ldap.Error
+	return !errors.As(err, &le) || le.ResultCode == ldap.ErrorNetwork
 }
 
 // ldapResult describes err by its LDAP result code alone, and a lost
