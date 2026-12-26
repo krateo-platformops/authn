@@ -2,6 +2,7 @@ package jwks
 
 import (
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
@@ -45,6 +46,17 @@ func (k Key) jwk() jwk {
 		N:   base64.RawURLEncoding.EncodeToString(k.Pub.N.Bytes()),
 		E:   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.Pub.E)).Bytes()),
 	}
+}
+
+// Thumbprint is the key's JWK SHA-256 thumbprint (RFC 7638), base64url without
+// padding: a name for the key itself, whatever its KID. It is computed from the
+// public key alone, so anybody can compute it from the JWKS.
+func (k Key) Thumbprint() string {
+	j := k.jwk()
+	// The required members in lexicographic order, without whitespace. The
+	// values are base64url and "RSA", so nothing needs escaping.
+	sum := sha256.Sum256([]byte(`{"e":"` + j.E + `","kty":"` + j.Kty + `","n":"` + j.N + `"}`))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // Endpoint serves the JWKS at GET /.well-known/jwks.json: the current signing

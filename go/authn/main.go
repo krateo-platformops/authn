@@ -626,6 +626,11 @@ func main() {
 
 	// Listen for the interrupt signal.
 	log.Info().Msgf("server is ready to handle requests at @ %s", server.Addr)
+	go runningLine{
+		Version:       Version,
+		KID:           *jwtKeyID,
+		KeyThumbprint: jwks.Key{KID: *jwtKeyID, Pub: &privateKey.PublicKey}.Thumbprint(),
+	}.write(ctx, log, runningLineEvery)
 	<-ctx.Done()
 
 	// Restore default behavior on the interrupt signal and notify user of shutdown.

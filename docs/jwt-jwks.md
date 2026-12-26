@@ -225,6 +225,8 @@ resolves `lookup`, so offline renders always show the generate branch. Only a li
 proves the key was kept. A change in the `/.well-known/jwks.json` body with no rotation
 configured (same `kid`, no `previousKeys`) means the key was regenerated, and every
 outstanding token stopped verifying. Treat it as an incident, not a roll artefact.
+The running line in authn's log shows it too: `keyThumbprint` changes with the key, whatever the `kid`
+([behavior](./behavior.md#the-running-line)).
 
 Run each step's upgrade with `--wait` (or follow it with `kubectl rollout status`). A bad
 previous-key setting makes the new pod exit at boot while the old pod keeps serving, so
