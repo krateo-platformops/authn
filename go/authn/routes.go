@@ -374,6 +374,8 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// service that opted in (spec.sessionEnd), authn#260.
 		sessionsroute.EndRoute(o.RestConfig, sessionsOptions(o)),
 		sessionsroute.UnblockRoute(o.RestConfig, sessionsOptions(o)),
+		// What this listener serves, as OpenAPI.
+		openapi.InternalRoute(),
 	}
 	// The exchange for a service that signs a client assertion
 	// (spec.clientAssertion): a gateway's built-in token exchange. A

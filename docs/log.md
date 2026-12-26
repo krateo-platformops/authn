@@ -14,7 +14,13 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — the CRDs stay when their chart is uninstalled
+## Unreleased — the internal routes have an OpenAPI document
+- **Added:** `GET /openapi-internal.json` on the internal listener describes the routes that only services inside the cluster call. The public listener
+  doesn't serve it, and the public document stays without them.
+- **Fixed:** `GET /openapi.json` lacked `previousLogin` in the login answer, the 300 and 404 of `/ldap/login`, the 404 of the OAuth and OIDC routes
+  and the 429 of `/delegate`.
+
+## 2026-12-26 — 0.103.0: the CRDs stay when their chart is uninstalled
 - **Changed:** the six CRDs of `authn-crds` carry `helm.sh/resource-policy: keep`. Uninstalling the chart leaves them, and with them every user and
   sign-in configuration. Removing them is now a step by hand ([how](./configuration.md#the-crds-chart)). Nothing changes in the schemas.
 

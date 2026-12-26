@@ -354,10 +354,10 @@ func TestSmokeAnswers(t *testing.T) {
 }
 
 // internalSurface is every route on authn's internal listener.
-var internalSurface = []string{"POST /sessions/end", "POST /sessions/unblock", "POST /usernames/check", "POST /usernames/lookup", "POST /usernames/release", "POST /usernames/reserve"}
+var internalSurface = []string{"GET /openapi-internal.json", "POST /sessions/end", "POST /sessions/unblock", "POST /usernames/check", "POST /usernames/lookup", "POST /usernames/release", "POST /usernames/reserve"}
 
 // internalTLSSurface is every route on it when it serves TLS.
-var internalTLSSurface = []string{"POST /delegate/token", "POST /sessions/end", "POST /sessions/unblock", "POST /usernames/check", "POST /usernames/lookup", "POST /usernames/release", "POST /usernames/reserve"}
+var internalTLSSurface = []string{"GET /openapi-internal.json", "POST /delegate/token", "POST /sessions/end", "POST /sessions/unblock", "POST /usernames/check", "POST /usernames/lookup", "POST /usernames/release", "POST /usernames/reserve"}
 
 // TestInternalSurface pins the internal listener's routes, and that none of
 // them is on the public listener: the public routes (HTTPRoutes forward every
