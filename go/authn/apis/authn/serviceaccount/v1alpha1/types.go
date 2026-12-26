@@ -197,6 +197,7 @@ type SubjectTokenSource struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,categories={krateo,authn}
+// +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
 
 // ServiceAccount is an AuthN service-identity mapping for Kubernetes intra-service auth.
 // metadata.name is the issued username (exactly like basic.User).

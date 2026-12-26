@@ -237,6 +237,7 @@ type OIDCSecondFactorMethod struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,categories={krateo,authn,oidc}
+// +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
 
 // OIDCConfig is a AuthN Service OIDC configuration.
 type OIDCConfig struct {

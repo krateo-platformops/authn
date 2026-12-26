@@ -43,6 +43,33 @@ func TestChartCRDsAreTheGeneratedOnes(t *testing.T) {
 	}
 }
 
+// Deleting a CRD deletes every object of its kind. Each CRD of the chart is kept
+// when the chart's release is uninstalled, so that removing the release never
+// removes the users and the sign-in configurations.
+func TestChartCRDsAreKeptOnUninstall(t *testing.T) {
+	shipped, err := filepath.Glob(filepath.Join("..", "..", "helm", "authn-crds", "templates", "*.yaml"))
+	if err != nil || len(shipped) == 0 {
+		t.Fatalf("no CRDs in the chart (%v)", err)
+	}
+	for _, path := range shipped {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var crd struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		}
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			t.Fatal(err)
+		}
+		if got := crd.Metadata.Annotations["helm.sh/resource-policy"]; got != "keep" {
+			t.Errorf("%s: helm.sh/resource-policy = %q, want keep", filepath.Base(path), got)
+		}
+	}
+}
+
 // OIDCConfig spec.listed defaults to true in the schema, so a stored object
 // that predates the field is listed.
 func TestOIDCConfigListedDefaultsToTrue(t *testing.T) {
