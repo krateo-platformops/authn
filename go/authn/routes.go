@@ -85,6 +85,9 @@ type routeOptions struct {
 	// BasicUnlisted leaves basic out of GET /strategies (AUTHN_BASIC_LISTED
 	// false); /basic/login is unaffected. Not a security control.
 	BasicUnlisted bool
+	// ReturnKubeconfig puts the kubeconfig into the answer of a person's
+	// sign-in (AUTHN_RETURN_KUBECONFIG); false leaves it out.
+	ReturnKubeconfig bool
 	// OAuthClients are the clients POST /token serves (client credentials,
 	// RFC 6749 section 4.4). None: every request to it is refused
 	// invalid_client, and the discovery document leaves the token endpoint
@@ -147,6 +150,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtDuration:         o.JwtDuration,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
+		ReturnKubeconfig:    o.ReturnKubeconfig,
 		DecoySecret:         o.BasicDecoySecret,
 	})))
 
@@ -173,6 +177,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtDuration:         o.JwtDuration,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
+		ReturnKubeconfig:    o.ReturnKubeconfig,
 	})))
 
 	accessToken, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
@@ -207,6 +212,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtDuration:         o.JwtDuration,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
+		ReturnKubeconfig:    o.ReturnKubeconfig,
 	})))
 
 	all = append(all, person(oidc.Login(restActionContext(), o.RestConfig, oidc.LoginOptions{
@@ -215,6 +221,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtDuration:         o.JwtDuration,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
+		ReturnKubeconfig:    o.ReturnKubeconfig,
 	})))
 
 	// Step-up (#49): a short-lived krateo:loa:2 credential for an OIDC login

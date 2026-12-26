@@ -16,6 +16,9 @@ import (
 // DefaultJwtDuration is the token lifetime used when a caller supplies none.
 const DefaultJwtDuration = time.Hour * 8
 
+// EnvReturnKubeconfig is the variable chart value signIn.returnKubeconfig renders.
+const EnvReturnKubeconfig = "AUTHN_RETURN_KUBECONFIG"
+
 // Strategy names the login that issued a session, in the same terms as
 // GET /strategies: Kind and, for a strategy configured by a CR, Name match an
 // entry there. A client uses it to tell how the person signed in, for example
@@ -32,9 +35,12 @@ type Extras struct {
 	JwtDuration   time.Duration
 	JwtPrivateKey *rsa.PrivateKey
 	JwtKeyID      string
-	// CertNotAfter is the real expiry of the client certificate carried in the
-	// same response. The token is clamped to it. Zero leaves it unclamped.
+	// CertNotAfter is the real expiry of the client certificate issued by the
+	// same login. The token is clamped to it. Zero leaves it unclamped.
 	CertNotAfter time.Time
+	// ReturnKubeconfig puts the kubeconfig into the answer's "data"
+	// (EnvReturnKubeconfig). False, the default, leaves it out.
+	ReturnKubeconfig bool
 	// Principal is the kind of identity signing in, signed into the token as
 	// its "principal" claim. Each login sets it from how the person or
 	// service authenticated, never from the request; a token is never signed
@@ -91,7 +97,8 @@ func TokenDuration(requested time.Duration, notAfter time.Time) time.Duration {
 	return tokenDuration(requested, notAfter)
 }
 
-// Success writes the login response. It builds the whole body, signing the
+// Success writes the login response. dat, the kubeconfig, is in it only with
+// extras.ReturnKubeconfig. It builds the whole body, signing the
 // token, before writing anything. If that fails, it answers the request itself
 // with a 500 Status whose cause is IssuanceFailed, and returns the error so
 // the caller can log it. Every login therefore answers, and none can send an
@@ -112,11 +119,12 @@ func Success(w http.ResponseWriter, dat []byte, extras *Extras) error {
 }
 
 func successBody(dat []byte, extras *Extras) (_ []byte, err error) {
-	out := response{
-		Data: dat,
-	}
+	out := response{}
 
 	if extras != nil {
+		if extras.ReturnKubeconfig {
+			out.Data = dat
+		}
 		out.Strategy = extras.Strategy
 		if at := extras.PreviousLogin; !at.IsZero() {
 			out.PreviousLogin = at.UTC().Format(time.RFC3339)

@@ -18,6 +18,10 @@ Curated history, newest first. Durable decisions live in
 - **Fixed:** the step-up sweep logged `certificate unreadable, left in place` every 5 minutes for a step-up Secret whose credential `POST /logout` or
   `POST /sessions/end` had taken out. It leaves such a Secret alone and says nothing.
 
+## 0.118.0 — the answer to a sign-in without the kubeconfig
+- **Changed:** the answer to a sign-in no longer contains the kubeconfig. `signIn.returnKubeconfig: true` brings it back. The
+  download for local accounts, `GET /basic/login?d`, stays ([configuration](./configuration.md)).
+
 ## 0.117.0 — parameters for a translated sign-in button
 - **Added:** `graphics.displayNameParams` on OIDCConfig, LDAPConfig and OAuthConfig: texts for the placeholders in the message of `displayNameKey`, such as
   `{name: Keycloak}`. `GET /strategies` passes them through ([behavior](./behavior.md)). It needs the `authn-crds` of the same release.
