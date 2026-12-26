@@ -638,11 +638,8 @@ func main() {
 	log.Info().Msg("server is shutting down gracefully, press Ctrl+C again to force")
 	atomic.StoreInt32(&healthy, 0)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	// Every listener stops accepting at once and drains together, within ctx.
-	shutdownErr := shutdownServers(ctx, append(tlsServers, server, internalServer, edgeServer)...)
+	// Every listener serves for a moment more, then all stop accepting and drain together.
+	shutdownErr := stopServers(stopAfter, stopWithin, append(tlsServers, server, internalServer, edgeServer)...)
 	if shutdownErr != nil {
 		log.Err(shutdownErr).Msg("server forced to shutdown")
 	}

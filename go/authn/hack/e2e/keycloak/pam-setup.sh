@@ -202,6 +202,11 @@ helm --kubeconfig "$KUBECONFIG" --kube-context "$CTX" upgrade authn "$AUTHN_CHAR
   --set pam.credentialsNamespace=krateo-pam-credentials --set "otel.endpoint=$OTEL_ENDPOINT" \
   --wait --timeout 4m >/dev/null || die "helm upgrade authn"
 "${K[@]}" -n "$NS" rollout status deploy/authn --timeout=180s || die "authn rollout"
+# The port-forward stays on the pod it was opened to until that pod is gone, and a pod that stops still serves for a moment.
+for _ in $(seq 1 60); do
+  [[ $("${K[@]}" -n "$NS" get pods -l app.kubernetes.io/name=authn -o name | wc -l) -eq 1 ]] && break; sleep 2
+done
+[[ $("${K[@]}" -n "$NS" get pods -l app.kubernetes.io/name=authn -o name | wc -l) -eq 1 ]] || die "the old authn pod is still there"
 for _ in $(seq 1 60); do curl -sf -o /dev/null "$AUTHN_URL/strategies" && break; sleep 2; done # cluster.sh's port-forward restarts itself
 curl -sf -o /dev/null "$AUTHN_URL/strategies" || die "authn not reachable at $AUTHN_URL after the upgrade"
 
