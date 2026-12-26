@@ -14,7 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — a line that says authn is running
+## Unreleased — many programs signing in at once wait less
+- **Changed:** a service's mapping is found in a list that may be a moment old, and then read by its name, which is always current
+  (`resolvers.ServiceAccountForSA`). From about ten sign-ins a second on, the list that was always current made each wait for up to 100 ms. A mapping that
+  is deleted or changed still counts at once.
+
+## 2026-12-26 — 0.105.0: a line that says authn is running
 - **Added:** every authn pod logs `authn is running` when it is ready and then once an hour, with its version, the token-signing key's ID and
   thumbprint, and its uptime ([behavior](./behavior.md#the-running-line)). A quiet authn can be told from one whose log no longer arrives, and a
   changed signing key shows even if its ID stays the same.
