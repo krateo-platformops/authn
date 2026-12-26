@@ -314,6 +314,23 @@ unchanged: the audit module has no denial reason for this (the closest,
 `invalid_request`, would misname it), so it stays `failure` with the apiserver's status
 code.
 
+### The running line
+
+Every authn pod writes this line when it is ready, and then once an hour (`runningline.go`):
+
+```json
+{"level":"info","service":"authn","version":"0.105.0","kid":"krateo-authn-key-1","keyThumbprint":"NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs","uptimeSeconds":3600,"time":1798300800,"message":"authn is running"}
+```
+
+authn writes no line for a successful sign-in (the audit record says it), so a quiet authn and one whose log no longer
+arrives look the same without it. An alert can count the lines per pod.
+
+- `kid` is the key ID in the header of every token (`jwt.kid`). `keyThumbprint` is the signing key's own fingerprint: the
+  JWK SHA-256 thumbprint (RFC 7638) of the public key. The `kid` is a setting and can stay the same when the key changes;
+  the thumbprint can't.
+- `uptimeSeconds` is the time since the pod's first running line, which has `0`. `time` is in Unix seconds.
+- The message and the names of the fields don't change without a note in the [log](./log.md).
+
 ### No identity in a log line
 
 No log line names an identity: not a username, an OIDC `sub`, an LDAP DN, a claim, an

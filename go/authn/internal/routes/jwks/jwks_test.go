@@ -163,3 +163,24 @@ func TestRotationKeepsTokensSignedWithThePreviousKeyValid(t *testing.T) {
 	assert.Equal(t, "key-2", set.Keys[0].Kid)
 	assert.Equal(t, "key-1", set.Keys[1].Kid)
 }
+
+// The example of RFC 7638, section 3.1: the thumbprint names the key, and the
+// KID has no part in it.
+func TestThumbprintIsTheRFCs(t *testing.T) {
+	n, err := base64.RawURLEncoding.DecodeString("0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAt" +
+		"VT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn6" +
+		"4tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FD" +
+		"W2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n9" +
+		"1CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINH" +
+		"aQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw")
+	require.NoError(t, err)
+	pub := &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: 65537}
+
+	const want = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
+	assert.Equal(t, want, Key{KID: "2011-04-29", Pub: pub}.Thumbprint())
+	assert.Equal(t, want, Key{KID: "another", Pub: pub}.Thumbprint())
+
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	assert.NotEqual(t, want, Key{KID: "2011-04-29", Pub: &other.PublicKey}.Thumbprint(), "another key under the same KID")
+}
