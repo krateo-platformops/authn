@@ -109,10 +109,10 @@ var (
 // ReserveUsername reserves username for who before who's first sign-in: the
 // session Secret's shell, created and nothing else, so the name's claim is
 // who's from now on. The name guard decides, as at a first sign-in of an
-// identity source (nameGuard.admit): a reserved name, a name the exact naming
-// can't issue, a provisioned name, one another claim holds, a legacy Secret of
-// somebody else, and a name an RBAC binding already grants rights to are
-// refused.
+// identity source (nameGuard.admit): a reserved name, one names refuses and
+// nobody holds, a name the exact naming can't issue, a provisioned name, one
+// another claim holds, a legacy Secret of somebody else, and a name an RBAC
+// binding already grants rights to are refused.
 //
 // The shell is the Secret under naming.SessionName: type Opaque, no data, no
 // labels, the username annotation (storage.UsernameAnnotation), the claim, and
@@ -120,7 +120,7 @@ var (
 // Secret's annotations and drops the marker. The same identity again changes
 // nothing (Changed false), the race with another reservation or a sign-in
 // included: a Secret that appears under the name is read again and decided.
-func ReserveUsername(ctx context.Context, lookup NameLookup, store ReservationStore, naming storage.Naming, log zerolog.Logger, username string, who Claimant, now time.Time) (Reservation, error) {
+func ReserveUsername(ctx context.Context, lookup NameLookup, store ReservationStore, naming storage.Naming, names RefusedNames, log zerolog.Logger, username string, who Claimant, now time.Time) (Reservation, error) {
 	out := Reservation{Name: naming.SessionName(username)}
 	if ns, err := util.GetOperatorNamespace(); err == nil {
 		out.Namespace = ns
@@ -138,7 +138,7 @@ func ReserveUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 		return out, refused(RefusalNotIssued, errors.New("the username isn't one authn issues"))
 	}
 	claim := who.Claim()
-	g := nameGuard{lookup: lookup, log: log, naming: naming}
+	g := nameGuard{lookup: lookup, log: log, naming: naming, refused: names}
 	user := &userinfo.DefaultUser{Name: username, Subject: userinfo.Subject{Issuer: who.Issuer, ID: who.Subject}}
 	if _, err := g.admit(ctx, who.Strategy, user); err != nil {
 		return out, err

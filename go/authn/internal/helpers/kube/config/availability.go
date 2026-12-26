@@ -18,7 +18,8 @@ const (
 	// UnavailableInvalid: not a username authn issues (empty, too long, or
 	// not in the DNS-1123 form; plumbing usernames.Check).
 	UnavailableInvalid Unavailable = "invalid"
-	// UnavailableReserved: a name reserved to Kubernetes or the platform.
+	// UnavailableReserved: a name reserved to Kubernetes or the platform, or
+	// one nobody holds that the installation refuses (RefusedNames).
 	UnavailableReserved Unavailable = "reserved"
 	// UnavailableClaimed: an identity holds the name's claim.
 	UnavailableClaimed Unavailable = "name_claimed"
@@ -111,7 +112,7 @@ type NameCheck struct {
 // authn would write; name_held_legacy otherwise. Only a name_claimed answer is
 // compared with expected.
 func CheckUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (Unavailable, ClaimedBy, error) {
-	c, err := CheckUsernameDetail(ctx, lookup, naming, username, expected)
+	c, err := CheckUsernameDetail(ctx, lookup, naming, RefusedNames{}, username, expected)
 	return c.Unavailable, c.ClaimedBy, err
 }
 
@@ -119,9 +120,11 @@ func CheckUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 // has signed in (NameCheck.SignedIn), for a name its claim holds. With exact
 // naming every name the session Secret may have is read (SessionNames), as the
 // guard and SessionIdentity do: an own session under any of them is a sign-in,
-// even when a reservation sits under the first.
-func CheckUsernameDetail(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (NameCheck, error) {
-	why, by, err := checkUsernameFor(ctx, lookup, naming, username, expected)
+// even when a reservation sits under the first. names is the installation's rule
+// about names nobody holds: one it matches is UnavailableReserved, after every
+// answer about who holds the name. The shorter forms above apply no such rule.
+func CheckUsernameDetail(ctx context.Context, lookup NameLookup, naming storage.Naming, names RefusedNames, username, expected string) (NameCheck, error) {
+	why, by, err := checkUsernameFor(ctx, lookup, naming, names, username, expected)
 	c := NameCheck{Unavailable: why, ClaimedBy: by}
 	if err != nil || by != ClaimedByYou {
 		return c, err
@@ -180,7 +183,7 @@ func ownOr(ctx context.Context, lookup NameLookup, naming storage.Naming, userna
 	return why, "", nil
 }
 
-func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (Unavailable, ClaimedBy, error) {
+func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Naming, names RefusedNames, username, expected string) (Unavailable, ClaimedBy, error) {
 	if lookup == nil {
 		return "", "", errors.New("no name lookup")
 	}
@@ -232,6 +235,9 @@ func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 			}
 			return UnavailableHeldLegacy, "", nil
 		}
+	}
+	if names.Refuses(username) {
+		return UnavailableReserved, "", nil
 	}
 	provisioned, err := lookup.Provisioned(ctx, username)
 	if err != nil {

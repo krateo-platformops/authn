@@ -41,6 +41,10 @@ type componentConfig struct {
 	// (kubeconfig.WithGroupNames): reserved names, and full paths.
 	GroupNames kubeconfig.GroupNames
 
+	// RefusedNames is the operator's rule about usernames nobody holds
+	// (kubeconfig.WithRefusedNames).
+	RefusedNames kubeconfig.RefusedNames
+
 	// LoginTimesNamespace is where each person's sign-in times are recorded
 	// (internal/logintimes); empty records none.
 	LoginTimesNamespace string
@@ -104,6 +108,7 @@ func newComponents(c componentConfig) components {
 		kubeconfig.Log(c.Log),
 		kubeconfig.ReservedGroupPrefixes(c.ReservedPrefixes...),
 		kubeconfig.WithGroupNames(c.GroupNames),
+		kubeconfig.WithRefusedNames(c.RefusedNames),
 	}
 	if c.LoginTimesNamespace != "" {
 		if cli, err := kubernetes.NewForConfig(forRequests); err != nil {

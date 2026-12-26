@@ -8,6 +8,7 @@ import (
 	"time"
 
 	basicv1alpha1 "github.com/krateo-platformops/authn/apis/authn/basic/v1alpha1"
+	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -114,6 +115,32 @@ func TestPassSaysWhoseTheNameIs(t *testing.T) {
 				assert.Zero(t, res.Written, "nothing changed, nothing is written")
 			})
 		}
+	}
+}
+
+// A User whose name nobody holds and the installation refuses says so; one that
+// has signed in, or has another name, is as before.
+func TestPassSaysTheInstallationRefusesTheName(t *testing.T) {
+	names, err := kubeconfig.NewRefusedNames([]string{"team-"}, nil)
+	require.NoError(t, err)
+	for _, exact := range []bool{false, true} {
+		own := held("team-b", storage.EncodeClaim(storage.StrategyBasic, ns, "team-b"), "basic")
+		l := &lookup{secrets: map[string]*corev1.Secret{"team-b": own, own.Name: own}}
+		c := client(user("team-a"), user("team-b"), user("alice"))
+		o := Options{Client: c, Namespace: ns, Lookup: l, Naming: storage.Naming{Exact: exact}, RefusedNames: names}
+		res, err := Pass(context.Background(), o)
+		require.NoError(t, err)
+		assert.Equal(t, Result{Users: 3, Taken: 1, Written: 3}, res)
+		got := conditionOf(t, c, "team-a")
+		assert.Equal(t, metav1.ConditionFalse, got.Status)
+		assert.Equal(t, basicv1alpha1.ReasonNameReserved, got.Reason)
+		assert.Equal(t, metav1.ConditionTrue, conditionOf(t, c, "team-b").Status)
+		assert.Equal(t, metav1.ConditionTrue, conditionOf(t, c, "alice").Status)
+
+		o.RefusedNames = kubeconfig.RefusedNames{}
+		_, err = Pass(context.Background(), o)
+		require.NoError(t, err)
+		assert.Equal(t, metav1.ConditionTrue, conditionOf(t, c, "team-a").Status, "the list was taken back")
 	}
 }
 

@@ -42,14 +42,16 @@ type Options struct {
 	Namespace string
 	Lookup    kubeconfig.NameLookup
 	Naming    storage.Naming
-	Interval  time.Duration
-	Log       zerolog.Logger
+	// RefusedNames is the installation's rule about names nobody holds.
+	RefusedNames kubeconfig.RefusedNames
+	Interval     time.Duration
+	Log          zerolog.Logger
 }
 
 // Result counts what a pass found, for the log line and for tests.
 type Result struct {
 	Users   int
-	Taken   int // whose name belongs to somebody else
+	Taken   int // whose name belongs to somebody else, or is refused by the installation
 	Written int
 	Failed  int // couldn't be told or written; the next pass tries again
 }
@@ -75,7 +77,7 @@ func Pass(ctx context.Context, o Options) (Result, error) {
 		}
 		// The identity a sign-in of this User has (internal/routes/auth/basic).
 		who := kubeconfig.Claimant{Strategy: storage.StrategyBasic, Issuer: user.Namespace, Subject: user.Name}
-		why, err := kubeconfig.NameHeldByAnother(ctx, o.Lookup, o.Naming, who, user.Name)
+		why, err := kubeconfig.NameRefusal(ctx, o.Lookup, o.Naming, o.RefusedNames, who, user.Name)
 		if err != nil {
 			res.Failed++
 			continue
@@ -113,6 +115,9 @@ func condition(why kubeconfig.Refusal, generation int64) metav1.Condition {
 	case kubeconfig.RefusalHeldLegacy:
 		c.Status, c.Reason = metav1.ConditionFalse, basicv1alpha1.ReasonNameHeldByEarlierCredential
 		c.Message = "an earlier credential that isn't this User's holds the name: this User can't sign in"
+	case kubeconfig.RefusalReserved:
+		c.Status, c.Reason = metav1.ConditionFalse, basicv1alpha1.ReasonNameReserved
+		c.Message = "this installation gives names of this form to nobody new: this User can't sign in. Create one with another name"
 	default:
 		c.Status, c.Reason = metav1.ConditionFalse, basicv1alpha1.ReasonNameHeldByAnother
 		c.Message = "the name belongs to another identity: this User can't sign in. Create one with another name"

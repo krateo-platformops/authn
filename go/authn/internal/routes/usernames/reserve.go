@@ -169,7 +169,7 @@ func (r *reservation) Handler() http.HandlerFunc {
 		if r.release() {
 			res, err = kubeconfig.ReleaseUsername(req.Context(), lookup, store, r.opts.Naming, username, who)
 		} else {
-			res, err = kubeconfig.ReserveUsername(req.Context(), lookup, store, r.opts.Naming, *log, username, who, now())
+			res, err = kubeconfig.ReserveUsername(req.Context(), lookup, store, r.opts.Naming, r.opts.RefusedNames, *log, username, who, now())
 		}
 		if err != nil {
 			if cause, code, refused := refusalCause(err); refused {
