@@ -14,7 +14,26 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — a line that says authn is running
+## Unreleased — a sign-in object's Secrets are in authn's own namespace
+- **Changed:** a Secret reference in a `User`, `LDAPConfig`, `OAuthConfig` or `OIDCConfig` must name authn's own namespace. With another one, or an
+  empty one, the sign-in is refused before the Secret is read, and the log says which field to correct
+  ([behavior](./behavior.md#secrets-the-objects-refer-to)). The chart gives authn no right to read Secrets elsewhere, so nothing changes for an
+  installation with the chart's own rights.
+
+**Upgrading.** If authn was given rights to Secrets in another namespace, move the Secrets that its sign-in objects refer to into authn's
+namespace first, and correct the references. This lists the references to change. It reads the objects, not the Secrets; `krateo-system`
+stands for authn's namespace:
+
+```sh
+kubectl get -n krateo-system -o json users.basic.authn.krateo.io,ldapconfigs.ldap.authn.krateo.io,oauthconfigs.oauth.authn.krateo.io,oidcconfigs.oidc.authn.krateo.io \
+  | jq -r '.items[] | .metadata.namespace as $own | "\(.kind) \(.metadata.name)" as $object | .spec | to_entries[]
+    | select(.key | IN("passwordRef", "bindSecret", "tlsCA", "clientSecretRef", "clientSecret"))
+    | select(.value.namespace != $own) | "\($object): spec.\(.key) names \(.value.namespace)"'
+```
+
+An empty output means nothing to change.
+
+## 2026-12-26 — 0.105.0: a line that says authn is running
 - **Added:** every authn pod logs `authn is running` when it is ready and then once an hour, with its version, the token-signing key's ID and
   thumbprint, and its uptime ([behavior](./behavior.md#the-running-line)). A quiet authn can be told from one whose log no longer arrives, and a
   changed signing key shows even if its ID stays the same.

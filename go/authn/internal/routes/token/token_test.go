@@ -386,6 +386,16 @@ func TestWrongSecretIsInvalidClient(t *testing.T) {
 	}
 }
 
+// A client's Secret is named by the administrator's chart values, not by a
+// sign-in object: it may be in a namespace other than authn's own.
+func TestAClientSecretMayBeInAnotherNamespace(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "authn-system")
+	r := newRig(t) // its Secrets are in krateo-system
+	rec := r.post(grant(), basicHeader("ci-pipeline", goodSecret))
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, 1, r.api.reads("ci-client"))
+}
+
 // An unknown client is refused exactly as a known one with a wrong secret.
 func TestUnknownClientIsInvalidClient(t *testing.T) {
 	r := newRig(t)

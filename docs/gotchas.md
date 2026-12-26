@@ -137,6 +137,8 @@ Every lookup (`User`, `ServiceAccount` mappings, `LDAPConfig`, `OAuthConfig`,
 (`util.GetOperatorNamespace()`, from `POD_NAMESPACE` —
 `internal/helpers/kube/resolvers/*.go`). A CR created in any other namespace is
 invisible: the strategy won't appear in `/strategies` and logins against it fail.
+The Secrets these CRs refer to must be in the same namespace
+([behavior](./behavior.md#secrets-the-objects-refer-to)).
 
 ## Intra-service auth needs `create tokenreviews` RBAC
 `/serviceaccount/login` validates the caller's SA token by creating a `TokenReview`
