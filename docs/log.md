@@ -14,7 +14,7 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — the internal routes have an OpenAPI document
+## 2026-12-26 — 0.104.0: LDAP sign-in with an anonymous search, and an answer every time
 - **Added:** `GET /openapi-internal.json` on the internal listener describes the routes that only services inside the cluster call. The public listener
   doesn't serve it, and the public document stays without them.
 - **Fixed:** `GET /openapi.json` lacked `previousLogin` in the login answer, the 300 and 404 of `/ldap/login`, the 404 of the OAuth and OIDC routes
