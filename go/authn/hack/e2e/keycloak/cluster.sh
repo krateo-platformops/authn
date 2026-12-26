@@ -237,6 +237,10 @@ mkdir -p "$WORKDIR"
   # shellcheck disable=SC2016 # $1 is the generated script's own argument
   printf 'helm upgrade authn %s -n %q --reuse-values --set "exactUsernames.enabled=$1" --wait --timeout 4m >/dev/null\n' "$(printf '%q ' "${CHART[@]}")" "$NS"
   printf 'kubectl -n %q rollout status deploy/authn --timeout=180s\n' "$NS"
+  # Until the old pod is gone, the port-forward still reaches it.
+  # shellcheck disable=SC2016 # expanded by the generated script
+  printf 'for _ in $(seq 1 60); do [[ $(kubectl -n %q get pods -l app.kubernetes.io/name=authn -o name | wc -l) -eq 1 ]] && exit 0; sleep 2; done\n' "$NS"
+  printf 'echo "the old authn pod is still there" >&2; exit 1\n'
 } >"$EXACT_TOGGLE"
 chmod +x "$EXACT_TOGGLE"
 step "guard.sh"
