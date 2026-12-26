@@ -21,6 +21,7 @@ on:
       - go/authn/apis/**
       - go/authn/crds/**
       - go/authn/internal/crdvalidation/**
+      - go/authn/internal/connectionstatus/**
       - go/authn/internal/userstatus/**
       - helm/authn/templates/role.yaml
       - go/authn/go.mod
@@ -33,6 +34,7 @@ on:
       - go/authn/apis/**
       - go/authn/crds/**
       - go/authn/internal/crdvalidation/**
+      - go/authn/internal/connectionstatus/**
       - go/authn/internal/userstatus/**
       - helm/authn/templates/role.yaml
       - go/authn/go.mod

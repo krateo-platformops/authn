@@ -19,8 +19,8 @@ is [behavior.md](./behavior.md); field-level pitfalls are in
 Five namespaced CRD groups under `*.authn.krateo.io`, version `v1alpha1`, generated
 from the Go types under [`go/authn/apis/`](../go/authn/apis/) (drift-gated in CI) and
 shipped by the [`authn-crds` chart](../helm/authn-crds/templates/). authn only
-**reads** them at request time — no controller, no status writes — and only **in its
-operator namespace** (`POD_NAMESPACE`).
+**reads** them at request time, and only **in its operator namespace** (`POD_NAMESPACE`). It writes
+nothing of them but the conditions in the status of `User`, `LDAPConfig`, `OAuthConfig` and `OIDCConfig`.
 
 | CRD | Kind | Configures |
 |---|---|---|
@@ -56,6 +56,11 @@ kubectl get users.basic.authn.krateo.io -o wide
 
 authn writes it within about a minute, on creation and whenever the answer changes, and never says who holds the name. It is for
 people and tools to read: a sign-in decides for itself. It says nothing about other reasons a sign-in is refused (`spec.disabled`, a block).
+
+### Is the connection encrypted?
+
+`LDAPConfig`, `OAuthConfig` and `OIDCConfig` have the condition `ConnectionEncrypted` in `status.conditions`: `False` when authn calls an
+address of the spec without TLS. It is information only, nothing is refused ([which addresses count](./behavior.md#is-the-connection-encrypted)).
 
 ## The HTTP surface
 

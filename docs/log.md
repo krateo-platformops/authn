@@ -14,6 +14,13 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — a sign-in configuration says whether its connection is encrypted
+- **Added:** the condition `ConnectionEncrypted` on `OIDCConfig`, `OAuthConfig` and `LDAPConfig`, with a column in `kubectl get`. `False` means that authn
+  calls an address of the object over `http://`, or over `ldap://` without `spec.tls: true`. It is information only: nothing is refused, and no sign-in
+  changes ([behavior](./behavior.md#is-the-connection-encrypted)).
+- **Changed:** authn's Role gets `update` on the `/status` of the three kinds in its own namespace, and the kinds have a status subresource: the
+  `authn-crds` of the same release first. With an older one the condition is missing and nothing else changes.
+
 ## Unreleased — a line that says authn is running
 - **Added:** every authn pod logs `authn is running` when it is ready and then once an hour, with its version, the token-signing key's ID and
   thumbprint, and its uptime ([behavior](./behavior.md#the-running-line)). A quiet authn can be told from one whose log no longer arrives, and a

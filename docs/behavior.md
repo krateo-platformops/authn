@@ -501,8 +501,9 @@ branches they drive, not every line authn can log.
 ## CRDs it reads
 
 authn owns five namespaced CRDs (group `*.authn.krateo.io`, version `v1alpha1`),
-rendered under `crds/`. It only **reads** them at request time — there is no
-controller that writes status — and it resolves them **in its operator namespace**
+rendered under `crds/`. A request only **reads** them. The leader writes two conditions, for
+people to read: `NameAvailable` on a `User` ([api](./api.md#is-a-users-name-its-own)) and
+[`ConnectionEncrypted`](#is-the-connection-encrypted). authn resolves the objects **in its operator namespace**
 (`POD_NAMESPACE`, `internal/helpers/kube/util/util.go:23-38`).
 
 ### `User` (`basic.authn.krateo.io`) — `apis/authn/basic/v1alpha1/types.go`
@@ -722,7 +723,43 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   RESTAction compiles the identity) and `spec.graphics` (optional)
   (`v1alpha1/types.go:9-14`).
 
-Shared types (`Graphics`, `ObjectRef`, `SecretKeySelector`) — `apis/core/core.go`.
+### Is the connection encrypted?
+
+`OIDCConfig`, `OAuthConfig` and `LDAPConfig` say in their status whether the addresses in the spec that authn itself
+calls are encrypted (`internal/connectionstatus`):
+
+```
+kubectl get oidcconfigs.oidc.authn.krateo.io,oauthconfigs.oauth.authn.krateo.io,ldapconfigs.ldap.authn.krateo.io -o wide
+```
+
+**It is information only. Nothing is refused because of it, and no sign-in reads it.**
+
+| `ConnectionEncrypted` | Reason | Meaning |
+|---|---|---|
+| `True` | `Encrypted` | Every address below that is set uses TLS |
+| `False` | `NotEncrypted` | At least one doesn't: `http://`, or `ldap://` without `spec.tls: true`. The message names the fields |
+| `Unknown` | `AddressNotRecognized` | An address has no host or another scheme (`ldapi://` for example), or isn't a URL |
+| `Unknown` | `NoAddress` | None of the addresses is set |
+| absent | | Not known yet, or `authn-crds` is older than the condition |
+
+| Kind | Addresses that count |
+|---|---|
+| `OIDCConfig` | `discoveryURL`, `tokenURL`, `userInfoURL`, and with `providerSignOut` also `endSessionURL`, which authn then calls |
+| `OAuthConfig` | `tokenURL` |
+| `LDAPConfig` | `dialURL`; with `spec.tls: true` an `ldap://` address counts as encrypted, because StartTLS comes before any bind |
+
+- An address that only the browser opens doesn't count: `authorizationURL`, `authURL`, the redirect addresses, and
+  `endSessionURL` without `providerSignOut`.
+- Only what the object holds is looked at, and nobody is called. **The endpoints that come from the discovery document,
+  the signing keys' address among them, are not checked**: `True` says nothing about them. Nor is the API that a
+  `restActionRef` calls, or whether the server's certificate can be verified.
+- The message names fields and never repeats an address, which may hold a user name and password.
+- The replica that holds the renewal Lease looks once a minute, in authn's namespace: one list per kind, and a write only
+  when the condition or the object's generation changed. An `authn-crds` without the status subresource costs one refused
+  request per kind and minute. The log line `sign-in configurations checked for encryption` has the numbers, only when they change.
+
+Shared types (`Graphics`, `ObjectRef`, `SecretKeySelector`) — `apis/core/core.go`; the status of the
+three kinds — `apis/core/connection.go`.
 
 ## Integration contracts
 

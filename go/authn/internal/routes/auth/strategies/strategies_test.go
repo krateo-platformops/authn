@@ -665,3 +665,69 @@ func TestOIDCStrategiesAdvertiseTheProviderSignOut(t *testing.T) {
 		assert.Equal(t, "https://portal.example/auth?kind=oidc", u.Query().Get("redirect_uri"))
 	}
 }
+
+// The condition ConnectionEncrypted changes nothing in the list, and writing it
+// (a new resourceVersion) makes authn read no discovery document again.
+func TestStrategiesIgnoreTheConnectionStatus(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system")
+	var discoveries atomic.Int32
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		discoveries.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issuer":"https://idp.example","authorization_endpoint":"https://idp.example/auth?state=fixed","token_endpoint":"https://idp.example/token"}`))
+	}))
+	t.Cleanup(idp.Close)
+
+	specs := map[string][3]string{
+		"/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs": {"oidc.authn.krateo.io", "OIDCConfig",
+			`{"discoveryURL":"` + idp.URL + `","redirectURI":"https://portal.example/auth","clientID":"portal"}`},
+		"/apis/ldap.authn.krateo.io/v1alpha1/namespaces/krateo-system/ldapconfigs": {"ldap.authn.krateo.io", "LDAPConfig",
+			`{"dialURL":"ldap://ldap.example","baseDN":"dc=example"}`},
+		"/apis/oauth.authn.krateo.io/v1alpha1/namespaces/krateo-system/oauthconfigs": {"oauth.authn.krateo.io", "OAuthConfig",
+			`{"clientID":"portal","authURL":"https://idp.example/auth","tokenURL":"http://idp.example/token","redirectURL":"https://portal.example/auth"}`},
+	}
+	var rv atomic.Int32
+	status := func() string {
+		if rv.Load() == 0 {
+			return ""
+		}
+		return `,"status":{"conditions":[{"type":"ConnectionEncrypted","status":"False","reason":"NotEncrypted","message":"m","lastTransitionTime":"2026-01-01T00:00:00Z"}]}`
+	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s, ok := specs[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"apiVersion":"%[1]s/v1alpha1","kind":"%[2]sList","metadata":{},"items":[{"apiVersion":"%[1]s/v1alpha1","kind":"%[2]s",
+			"metadata":{"name":"one","namespace":"krateo-system","resourceVersion":"%[3]d"},"spec":%[4]s%[5]s}]}`, s[0], s[1], rv.Load(), s[2], status())
+	}))
+	t.Cleanup(api.Close)
+
+	handler := List(&rest.Config{Host: api.URL}, true).Handler()
+	list := func() []strategy {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var got []strategy
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		// The state in an authorization request is new every time.
+		for _, s := range got {
+			if a := s.Extensions["authCodeURL"]; a != "" {
+				u, err := url.Parse(a)
+				require.NoError(t, err)
+				q := u.Query()
+				q.Del("state")
+				u.RawQuery = q.Encode()
+				s.Extensions["authCodeURL"] = u.String()
+			}
+		}
+		return got
+	}
+	before := list()
+	require.Len(t, before, 3)
+	rv.Store(1)
+	assert.Equal(t, before, list())
+	assert.EqualValues(t, 1, discoveries.Load(), "the discovery document stays cached")
+}
