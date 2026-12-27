@@ -21,6 +21,14 @@ Curated history, newest first. Durable decisions live in
 - **Changed:** authn's Role gets `update` on the `/status` of the three kinds in its own namespace, and the kinds have a status subresource: the
   `authn-crds` of the same release first. With an older one the condition is missing and nothing else changes.
 
+## Unreleased — an answer that says when to try again
+- **Changed:** when the cluster's signer issues no certificate in time, the answer is `503` with the cause `SignerTimeout` and `Retry-After`, on
+  every route that issues one ([behavior](./behavior.md#no-certificate-in-time)). It was `500 IssuanceFailed`, or `500 exchange_failed` on
+  `/pam/exchange`. `/token` answers `503 temporarily_unavailable` instead of `500 server_error`. A denied or failed certificate request and an
+  error of the apiserver stay `500`.
+- **Added:** the metrics `authn.certificate.issued` and `authn.certificate.wait.timed_out`, by `listener`, and the log line `certificate not issued
+  in time`, at most one in 10 seconds.
+
 ## 2026-12-26 — 0.107.0: usernames given to nobody new, and Secrets only from authn's own namespace
 - **Added:** `usernames.refusedPrefixes` and `usernames.refusedParts`, two lists of beginnings and parts of usernames that no person is given
   ([behavior](./behavior.md#usernames-given-to-nobody-new)). Both are empty by default, and then nothing changes. The lists apply to names nobody

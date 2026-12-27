@@ -29,6 +29,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/identitybackfill"
+	"github.com/krateo-platformops/authn/internal/issuance"
 	"github.com/krateo-platformops/authn/internal/leader"
 	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/krateo-platformops/authn/internal/routes/auth/basic"
@@ -242,6 +243,10 @@ func main() {
 			Str("auditEndpoint", enabledEndpoint(telemetry.LogsEnabled(), telemetry.SignalAudit)).
 			Msg("OpenTelemetry enabled")
 	}
+
+	// Certificates issued for requests, and those not issued in time: counters,
+	// and a line in the log.
+	issuance.Install(issuance.New(log))
 
 	// Kubernetes configuration
 	var cfg *rest.Config
@@ -660,6 +665,8 @@ func main() {
 	// The pending summaries of refused sign-ins go first: they are records, and
 	// the audit pipeline is flushed below (authn#254).
 	auditRec.FlushSummaries()
+	// And the certificate timeouts no line has reported yet.
+	issuance.Current().Flush()
 	// After the servers, so the requests they drained have written their spans,
 	// metrics and records; and on a context of their own, since a forced
 	// shutdown means ctx has expired, and a flush on it would export nothing.

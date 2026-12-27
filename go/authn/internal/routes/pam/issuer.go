@@ -15,7 +15,7 @@ import (
 type CSRIssuer struct{ Client kubernetes.Interface }
 
 func (i CSRIssuer) Issue(ctx context.Context, log zerolog.Logger, grantUID, username string, groups []string, life time.Duration) ([]byte, []byte, time.Time, error) {
-	crt, key, leaf, err := kubeconfig.ClientCertificate(i.Client, log, grantUID, username, groups, life, answerby.WaitUntil(ctx))
+	crt, key, leaf, err := kubeconfig.ClientCertificate(i.Client, log, grantUID, username, groups, life, answerby.WaitUntil(ctx), answerby.ListenerOf(ctx))
 	if err != nil {
 		return nil, nil, time.Time{}, err
 	}

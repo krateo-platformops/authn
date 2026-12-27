@@ -16,19 +16,22 @@ import (
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/configtest"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/rs/zerolog"
 	certv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
 
 // Gen is the real generator and what it did.
 type Gen struct {
 	kubeconfig.Generator
-	store *memStore
-	csrs  *[]string
-	orgs  [][]string // guarded by store.mu
+	store  *memStore
+	signer *fake.Clientset
+	csrs   *[]string
+	orgs   [][]string // guarded by store.mu
 }
 
 // CSRs are the certificate signing requests the generator sent: one per
@@ -71,11 +74,37 @@ func NewRefusing(t testing.TB, names kubeconfig.RefusedNames) *Gen {
 	return newGen(t, kubeconfig.WithRefusedNames(names))
 }
 
+// NotSigning makes g's signer issue nothing (configtest.NotSigning), and each
+// issuance wait a moment only. It returns g.
+func (g *Gen) NotSigning(conditions ...certv1.RequestConditionType) *Gen {
+	configtest.NotSigning(g.signer, conditions...)
+	g.Generator = shortWait{g.Generator}
+	return g
+}
+
+// shortWait is a generator whose wait for the certificate ends soon, whatever
+// the request allows.
+type shortWait struct{ kubeconfig.Generator }
+
+func soon(o *kubeconfig.IssueOptions) { o.Until = time.Now().Add(300 * time.Millisecond) }
+
+func (s shortWait) Generate(st storage.Strategy, u userinfo.Info, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+	return s.Generator.Generate(st, u, append(opts, soon)...)
+}
+
+func (s shortWait) GenerateStepUp(st storage.Strategy, u userinfo.Info, ttl time.Duration, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+	return s.Generator.GenerateStepUp(st, u, ttl, append(opts, soon)...)
+}
+
+func (s shortWait) GenerateDelegated(st storage.Strategy, u userinfo.Info, actor, claim string, ttl time.Duration, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
+	return s.Generator.GenerateDelegated(st, u, actor, claim, ttl, append(opts, soon)...)
+}
+
 func newGen(t testing.TB, opts ...kubeconfig.GeneratorOption) *Gen {
 	t.Helper()
 	signer, created := configtest.FakeSigner(t)
 	store := &memStore{}
-	g := &Gen{store: store, csrs: created}
+	g := &Gen{store: store, csrs: created, signer: signer}
 	signer.PrependReactor("create", "certificatesigningrequests", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		csr := a.(k8stesting.CreateAction).GetObject().(*certv1.CertificateSigningRequest)
 		block, _ := pem.Decode(csr.Spec.Request)

@@ -141,7 +141,7 @@ func (r *route) scopedGrant(wri http.ResponseWriter, req *http.Request, log zero
 
 	fail := func(err error, msg string) {
 		status.LogFailure(log, err).Msg(msg)
-		encode.Failure(wri, status.FromError(err))
+		encode.Refusal(wri, err)
 	}
 	deny := func(why auditlog.DelegationDenial, cause status.CauseType, reason string) {
 		r.opts.Audit.Delegation(req, actor, principal, subject, act, audit.OutcomeDenied, why, "")

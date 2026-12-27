@@ -790,9 +790,47 @@ equivalent). authn then watches the CSR, so the login continues as soon as the s
 issues the certificate; a denied or failed CSR ends it at once. The wait ends 10 seconds
 before the listener that took the request stops accepting its answer (`internal/answerby`):
 40 seconds after the request arrived on the public and edge listeners, 10 on the internal
-one. The caller is then answered `500 IssuanceFailed` ("Retry later"), the CSR is deleted
-and nothing is stored (authn#287). The minted cert's CN = username and O = groups become the caller's
+one. The caller is then answered `503 SignerTimeout` with `Retry-After`, the CSR is deleted
+and nothing is stored ([below](#no-certificate-in-time)). The minted cert's CN = username and O = groups become the caller's
 Kubernetes identity.
+
+### No certificate in time
+
+When the wait for a certificate ends, authn reads the CSR once more, for 2 seconds at most (`internal/helpers/kube/certs.go`):
+
+- It still waits for its signer: the answer is `503` with the cause `SignerTimeout` and `Retry-After: 5`, on every route that
+  issues a certificate: the logins, `/oidc/stepup`, `/serviceaccount/login`, `/delegate`, `/delegate/token` and `/pam/exchange`.
+  `/token` answers `503 temporarily_unavailable`, in RFC 6749's format, with the same `Retry-After`. A redirect sign-in starts over,
+  since its code is used up.
+- It has its certificate by now: the request goes on with it.
+- It was denied, failed, deleted or replaced, or the apiserver doesn't answer: `500 IssuanceFailed`
+  (`exchange_failed` on `/pam/exchange`), as without a timeout.
+
+A request that has no time left before a CSR is created is `500 IssuanceFailed` too: the signer was never asked. The audit
+record of a `SignerTimeout` is a `failure`, as for every issuance that fails.
+
+Two counters say how often it happens. They are exported with the other metrics (`OTEL_METRICS_ENABLED`), have the unit
+`{request}` and one attribute, `listener`: `public` (the public and the edge listener, with or without TLS) or `internal`. Both
+start at 0 for both listeners.
+
+| Metric | Counts |
+|---|---|
+| `authn.certificate.issued` | Certificates the signer issued for a request |
+| `authn.certificate.wait.timed_out` | Requests answered for want of a certificate in time (`SignerTimeout`) |
+
+authn's own certificate, which no request waits for, is in neither. The log has a line for it too (`internal/issuance`):
+
+```json
+{"level":"warn","service":"authn","cause":"SignerTimeout","waited_seconds":40,"count":3,"issued_last_minute":12,"time":1798300800,"message":"certificate not issued in time"}
+```
+
+- `count` is the number of timeouts since the last such line, and `waited_seconds` the longest wait among them.
+- `issued_last_minute` is how many certificates this process got for requests in the last 60 seconds: any number but 0
+  means that the signer works and is behind. 0 says so of this process only: with several copies of authn, look at all of them.
+- A process writes one line in 10 seconds at most. The timeouts of these 10 seconds are written when they end, or when the process
+  stops.
+- The line names nobody. Each request also has its own error line, with its `session.id`.
+- The message and the names of the fields don't change without a note in the [log](./log.md).
 
 ### Kubernetes TokenReview API (intra-service auth)
 The `/serviceaccount/login` strategy validates the caller's projected ServiceAccount
