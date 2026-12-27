@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,13 +92,22 @@ contexts: [{name: c, context: {cluster: c, user: u}}]
 current-context: c
 `
 
-// free is a port nobody listens on now.
+// given are the ports free has returned.
+var given sync.Map
+
+// free is a port nobody listens on now, and another one at every call: the
+// system may offer a port again as soon as it is closed.
 func free(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	defer l.Close()
-	return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	for {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+		require.NoError(t, l.Close())
+		if _, again := given.LoadOrStore(port, true); !again {
+			return port
+		}
+	}
 }
 
 // startAuthn runs the real binary, built from this package, until it exits or
