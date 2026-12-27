@@ -175,7 +175,8 @@ func ldapErr(code uint16) error { return ldap.NewError(code, errors.New("from th
 
 // fakeAPIServer serves the LDAPConfig "corp" (dialing dialURL, with StartTLS,
 // and with groupSearch as its spec.groupSearch JSON when it isn't empty) and
-// its bind Secret, each answering with the given code.
+// its bind Secret, each answering with the given code. The LDAPConfig's status
+// says that the connection isn't encrypted, which no sign-in reads.
 func fakeAPIServer(t *testing.T, configCode, secretCode int, dialURL, groupSearch string) *httptest.Server {
 	t.Helper()
 	if groupSearch != "" {
@@ -196,7 +197,9 @@ func fakeAPIServer(t *testing.T, configCode, secretCode int, dialURL, groupSearc
 			}
 			fmt.Fprintf(w, `{"apiVersion":"ldap.authn.krateo.io/v1alpha1","kind":"LDAPConfig","metadata":{"name":"corp","namespace":"krateo-system"},
 				"spec":{"dialURL":%q,"baseDN":"dc=example","bindDN":%q,"tls":true,
-				"bindSecret":{"name":"ldap-bind","namespace":"krateo-system","key":"password"}%s}}`, dialURL, adminDN, groupSearch)
+				"bindSecret":{"name":"ldap-bind","namespace":"krateo-system","key":"password"}%s},
+				"status":{"conditions":[{"type":"ConnectionEncrypted","status":"False","reason":"NotEncrypted","message":"m","lastTransitionTime":"2026-01-01T00:00:00Z"}]}}`,
+				dialURL, adminDN, groupSearch)
 		case "/api/v1/namespaces/krateo-system/secrets/ldap-bind":
 			if secretCode != http.StatusOK {
 				fail(w, secretCode)

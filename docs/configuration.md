@@ -245,6 +245,11 @@ The CRDs are chart **templates**, not files in the chart's `crds/` directory, so
 inspect a version's schema, render it:
 `helm template x oci://ghcr.io/krateo-platformops/charts/authn-crds --version X.Y.Z`.
 
+Upgrade it before the app chart. With an `authn-crds` older than the condition `ConnectionEncrypted`
+([behavior](./behavior.md#is-the-connection-encrypted)) authn runs as before and only the condition is missing; a newer
+`authn-crds` works with an older authn, and the condition's column stays empty. There is no setting for the condition: it
+is information only and refuses nothing.
+
 The CRDs stay when the release is uninstalled (`helm.sh/resource-policy: keep`), because deleting a CRD deletes every
 object of its kind: users, sign-in configurations, `ServiceAccount` mappings and `Person` objects. To remove them for
 good, delete them by hand after the uninstall. To install the chart again over CRDs that were kept, use the same release

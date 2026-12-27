@@ -72,3 +72,22 @@ rules:
   - get
   - list
   - watch
+# whether authn's connection to the server is encrypted (condition ConnectionEncrypted)
+- apiGroups:
+  - oauth.authn.krateo.io
+  resources:
+  - oauthconfigs/status
+  verbs:
+  - update
+- apiGroups:
+  - ldap.authn.krateo.io
+  resources:
+  - ldapconfigs/status
+  verbs:
+  - update
+- apiGroups:
+  - oidc.authn.krateo.io
+  resources:
+  - oidcconfigs/status
+  verbs:
+  - update

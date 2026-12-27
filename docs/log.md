@@ -14,6 +14,13 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — a sign-in configuration says whether its connection is encrypted
+- **Added:** the condition `ConnectionEncrypted` on `OIDCConfig`, `OAuthConfig` and `LDAPConfig`, with a column in `kubectl get`. `False` means that authn
+  calls an address of the object over `http://`, or over `ldap://` without `spec.tls: true`. It is information only: nothing is refused, and no sign-in
+  changes ([behavior](./behavior.md#is-the-connection-encrypted)).
+- **Changed:** authn's Role gets `update` on the `/status` of the three kinds in its own namespace, and the kinds have a status subresource: the
+  `authn-crds` of the same release first. With an older one the condition is missing and nothing else changes.
+
 ## Unreleased — an answer that says when to try again
 - **Changed:** when the cluster's signer issues no certificate in time, the answer is `503` with the cause `SignerTimeout` and `Retry-After`, on
   every route that issues one ([behavior](./behavior.md#no-certificate-in-time)). It was `500 IssuanceFailed`, or `500 exchange_failed` on
