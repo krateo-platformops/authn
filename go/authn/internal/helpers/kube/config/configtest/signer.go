@@ -10,11 +10,14 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	certv1 "k8s.io/api/certificates/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -127,4 +130,33 @@ func FakeSigner(t testing.TB) (*fake.Clientset, *[]string) {
 	})
 
 	return cli, &created
+}
+
+// NotSigning makes a FakeSigner issue nothing: a CSR stays as it was approved.
+// With conditions, the CSR gets those, such as CertificateDenied, instead.
+func NotSigning(cli *fake.Clientset, conditions ...certv1.RequestConditionType) {
+	cli.PrependReactor("update", "certificatesigningrequests", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.GetSubresource() != "approval" {
+			return false, nil, nil
+		}
+		csr := a.(k8stesting.UpdateAction).GetObject().(*certv1.CertificateSigningRequest).DeepCopy()
+		if len(conditions) > 0 {
+			csr.Status.Conditions = nil
+		}
+		for _, c := range conditions {
+			csr.Status.Conditions = append(csr.Status.Conditions, certv1.CertificateSigningRequestCondition{Type: c, Status: "True"})
+		}
+		return true, csr, cli.Tracker().Update(certv1.SchemeGroupVersion.WithResource("certificatesigningrequests"), csr, "")
+	})
+}
+
+// AssertSignerTimeout checks a route's answer when no certificate was issued in
+// time: 503, when to try again, and the cause, with nobody named.
+func AssertSignerTimeout(t testing.TB, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Equal(t, "5", rec.Header().Get("Retry-After"))
+	assert.JSONEq(t, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"ServiceUnavailable","code":503,
+		"message":"no certificate was issued in time, try again",
+		"details":{"causes":[{"reason":"SignerTimeout","message":"no certificate was issued in time, try again"}]}}`, rec.Body.String())
 }

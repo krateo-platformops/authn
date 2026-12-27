@@ -132,6 +132,16 @@ type CauseType string
 // but authn could not issue its credential or sign its token (500).
 const CauseIssuanceFailed CauseType = "IssuanceFailed"
 
+// CauseSignerTimeout is shared by every route that issues a certificate: the
+// cluster's signer issued none before the wait ended (503, with Retry-After).
+// Nothing is wrong with the request, and the same one may succeed.
+const CauseSignerTimeout CauseType = "SignerTimeout"
+
+// signerRetryAfter is the Retry-After of a SignerTimeout. The caller has already
+// waited 10 to 40 seconds, so it is short; it isn't 0, so that callers whose
+// waits ended together don't all return at once to a signer that is behind.
+const signerRetryAfter = 5 * time.Second
+
 // CauseCredentialRefused is shared by every login, the step-up and the
 // delegation: a cluster admission policy (a webhook, a ValidatingAdmissionPolicy)
 // refused the write of the person's credential Secret. Retrying doesn't help.
@@ -297,7 +307,9 @@ func New(code int, err error) Status {
 // code that says whose failure it is:
 //   - 401/403: the request was refused, and retrying it unchanged fails again;
 //   - 500: authn could not finish the job, and the same request may succeed
-//     once authn's dependency or configuration is fixed.
+//     once authn's dependency or configuration is fixed;
+//   - 503: authn could not finish the job now, and the same request may succeed
+//     shortly.
 //
 // Err is answered to the caller, and logged. Private, when set, is the real
 // reason, which only LogFailure sees: it is never part of the response.
@@ -351,6 +363,23 @@ func Failed(cause CauseType, err error) CauseError {
 // provider's key URL, which the caller has no use for.
 func FailedPrivately(cause CauseType, public, private error) CauseError {
 	return CauseError{Code: http.StatusInternalServerError, Cause: cause, Err: public, Private: private}
+}
+
+// SignerTimedOut is the failure (503) of an issuance that got no certificate in
+// time. private, which names no one, is only logged.
+func SignerTimedOut(private error) CauseError {
+	return CauseError{Code: http.StatusServiceUnavailable, Cause: CauseSignerTimeout,
+		Err: errors.New("no certificate was issued in time, try again"), Private: private, RetryAfter: signerRetryAfter}
+}
+
+// AsSignerTimeout returns the SignerTimedOut that err is or wraps, for a route
+// that answers its own failures with a cause or a format of its own.
+func AsSignerTimeout(err error) (CauseError, bool) {
+	var ce CauseError
+	if errors.As(err, &ce) && ce.Cause == CauseSignerTimeout {
+		return ce, true
+	}
+	return CauseError{}, false
 }
 
 // CredentialRefusedText is the whole text answered for a CredentialRefused.

@@ -11,6 +11,8 @@ import (
 
 	"github.com/krateo-platformops/authn/internal/answerby"
 	"github.com/krateo-platformops/authn/internal/helpers/kube"
+	"github.com/krateo-platformops/authn/internal/issuance"
+	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/rs/zerolog"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/keyutil"
@@ -24,6 +26,9 @@ type generateClientCertAndKeyOpts struct {
 	// until is when the wait for the certificate ends (answerby.WaitUntil);
 	// zero: answerby.Default from now.
 	until time.Time
+	// listener took the request the certificate is for (answerby.ListenerOf);
+	// "" when no request waits for it, which isn't counted.
+	listener answerby.Listener
 }
 
 // generateClientCertAndKey mints a client certificate through the Kubernetes CSR
@@ -35,7 +40,8 @@ func generateClientCertAndKey(client kubernetes.Interface, l zerolog.Logger, o g
 		o.until = answerby.WaitUntil(context.Background())
 	}
 	if !time.Now().Before(o.until) {
-		// Nothing is asked of the cluster that no answer could follow.
+		// Nothing is asked of the cluster that no answer could follow. It isn't
+		// the signer's timeout: the signer was never asked.
 		return "", "", nil, errors.New("no time left to wait for a certificate: the request took too long before it")
 	}
 
@@ -86,10 +92,16 @@ func generateClientCertAndKey(client kubernetes.Interface, l zerolog.Logger, o g
 
 	// wait for certificate
 	l.Debug().Msg("waiting for certificate...")
+	began := time.Now()
 	crt, err := kube.WaitForCertificate(client, csr.Name, csr.UID, o.until)
 	if err != nil {
+		if _, ok := status.AsSignerTimeout(err); ok {
+			issuance.Current().TimedOut(o.listener, time.Since(began))
+		}
 		return "", "", nil, err
 	}
+
+	issuance.Current().Issued(o.listener)
 
 	leaf, err := kube.ParseCertificatePEM(crt)
 	if err != nil {
@@ -122,11 +134,12 @@ func generateClientCertAndKey(client kubernetes.Interface, l zerolog.Logger, o g
 // for username and groups, valid for duration, and returns it with its key
 // both PEM-encoded, and the parsed leaf, whose NotAfter is the granted expiry
 // (the signer may grant less). It stores nothing: the caller decides where the
-// credential goes. until ends the wait for the signer (answerby.WaitUntil).
+// credential goes. until ends the wait for the signer (answerby.WaitUntil), and
+// listener took the request (answerby.ListenerOf).
 // Neither the key nor the certificate is logged.
-func ClientCertificate(client kubernetes.Interface, l zerolog.Logger, userID, username string, groups []string, duration time.Duration, until time.Time) (certPEM, keyPEM []byte, leaf *x509.Certificate, err error) {
+func ClientCertificate(client kubernetes.Interface, l zerolog.Logger, userID, username string, groups []string, duration time.Duration, until time.Time, listener answerby.Listener) (certPEM, keyPEM []byte, leaf *x509.Certificate, err error) {
 	crtB64, keyB64, leaf, err := generateClientCertAndKey(client, l, generateClientCertAndKeyOpts{
-		duration: duration, userID: userID, username: username, groups: groups, until: until,
+		duration: duration, userID: userID, username: username, groups: groups, until: until, listener: listener,
 	})
 	if err != nil {
 		return nil, nil, nil, err

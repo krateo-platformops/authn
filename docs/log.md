@@ -14,7 +14,19 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — a sign-in object's Secrets are in authn's own namespace
+## Unreleased — an answer that says when to try again
+- **Changed:** when the cluster's signer issues no certificate in time, the answer is `503` with the cause `SignerTimeout` and `Retry-After`, on
+  every route that issues one ([behavior](./behavior.md#no-certificate-in-time)). It was `500 IssuanceFailed`, or `500 exchange_failed` on
+  `/pam/exchange`. `/token` answers `503 temporarily_unavailable` instead of `500 server_error`. A denied or failed certificate request and an
+  error of the apiserver stay `500`.
+- **Added:** the metrics `authn.certificate.issued` and `authn.certificate.wait.timed_out`, by `listener`, and the log line `certificate not issued
+  in time`, at most one in 10 seconds.
+
+## 2026-12-26 — 0.107.0: usernames given to nobody new, and Secrets only from authn's own namespace
+- **Added:** `usernames.refusedPrefixes` and `usernames.refusedParts`, two lists of beginnings and parts of usernames that no person is given
+  ([behavior](./behavior.md#usernames-given-to-nobody-new)). Both are empty by default, and then nothing changes. The lists apply to names nobody
+  holds. Finish or withdraw open invitations with such names before you set them. Set the same lists on every component that hands out names.
+- **Added:** the reason `Reserved` of a basic `User`'s condition `NameAvailable`, for a name on one of the lists.
 - **Changed:** a Secret reference in a `User`, `LDAPConfig`, `OAuthConfig` or `OIDCConfig` must name authn's own namespace. With another one, or an
   empty one, the sign-in is refused before the Secret is read, and the log says which field to correct
   ([behavior](./behavior.md#secrets-the-objects-refer-to)). The chart gives authn no right to read Secrets elsewhere, so nothing changes for an
@@ -33,15 +45,9 @@ kubectl get -n krateo-system -o json users.basic.authn.krateo.io,ldapconfigs.lda
 
 An empty output means nothing to change.
 
-## Unreleased — an upgrade refuses no request
+## 2026-12-26 — 0.106.0: an upgrade refuses no request
 - **Fixed:** a pod that is told to stop serves for 5 seconds more, and only then stops accepting. Kubernetes still sends it requests for a moment
   after the signal, and those were refused ([behavior](./behavior.md#how-a-pod-stops)).
-
-## Unreleased — usernames given to nobody new
-- **Added:** `usernames.refusedPrefixes` and `usernames.refusedParts`, two lists of beginnings and parts of usernames that no person is given
-  ([behavior](./behavior.md#usernames-given-to-nobody-new)). Both are empty by default, and then nothing changes. The lists apply to names nobody
-  holds. Finish or withdraw open invitations with such names before you set them. Set the same lists on every component that hands out names.
-- **Added:** the reason `Reserved` of a basic `User`'s condition `NameAvailable`, for a name on one of the lists.
 
 ## 2026-12-26 — 0.105.0: a line that says authn is running
 - **Added:** every authn pod logs `authn is running` when it is ready and then once an hour, with its version, the token-signing key's ID and
