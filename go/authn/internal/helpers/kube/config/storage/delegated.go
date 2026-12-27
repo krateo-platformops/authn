@@ -117,8 +117,9 @@ func (st *secretStore) putDelegated(ns, username string, nfo *AuthInfo) (Written
 
 	// Another exchange for the same person and actor may write between the
 	// read and the update: a conflict is that race, so the Secret is read
-	// again and judged again, a bounded number of times.
-	for attempt := 1; ; attempt++ {
+	// again and judged again, for a bounded time.
+	race := newContention()
+	for {
 		have, err := secrets.Get(context.TODO(), st.rc, &core.SecretKeySelector{Name: name, Namespace: ns})
 		if err != nil {
 			return w, kerr.Wrap("reading the existing delegated credential Secret", err)
@@ -144,15 +145,12 @@ func (st *secretStore) putDelegated(ns, username string, nfo *AuthInfo) (Written
 		if err == nil {
 			return written(w, "update", code, &sec), nil
 		}
-		if apierrors.IsConflict(err) && attempt < maxDelegatedAttempts {
+		if apierrors.IsConflict(err) && race.again() {
 			continue
 		}
 		return written(w, "update", code, nil), kerr.Wrap("updating the delegated credential Secret", err)
 	}
 }
-
-// maxDelegatedAttempts bounds the read-judge-update rounds of one put.
-const maxDelegatedAttempts = 5
 
 // validNotAfter is the NotAfter of the certificate sec holds, and whether it
 // is valid at now (NotBefore <= now < NotAfter). A Secret with no readable

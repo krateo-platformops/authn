@@ -189,7 +189,7 @@ func TestPutDelegatedConcurrentExchanges(t *testing.T) {
 	}
 }
 
-// A conflict is read and judged again, a bounded number of times.
+// A conflict is read and judged again, for a bounded time.
 func TestPutDelegatedRetriesAConflict(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
 	gets := func(api *secretsAPI) int { return countRequests(api, "GET "+aliceDelegated) }
@@ -213,13 +213,14 @@ func TestPutDelegatedRetriesAConflict(t *testing.T) {
 		assert.Equal(t, "update", w.Verb)
 		assert.Equal(t, 3, gets(api))
 	})
-	t.Run("gives up after a bounded number of attempts", func(t *testing.T) {
+	t.Run("gives up after a bounded time", func(t *testing.T) {
+		limitContention(t, 200*time.Millisecond)
 		api, rc := newSecretsAPI(t, seeded(short))
 		api.afterGet = bump
 		w, err := Default(rc).Put("alice", delegatedFor(t, time.Hour))
 		require.Error(t, err)
 		assert.Equal(t, 409, w.StatusCode)
-		assert.Equal(t, maxDelegatedAttempts, gets(api))
+		assert.Greater(t, gets(api), 1)
 	})
 	t.Run("a longer certificate landing in between is kept", func(t *testing.T) {
 		api, rc := newSecretsAPI(t, seeded(short))
