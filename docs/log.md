@@ -14,10 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — the request metrics name authn's own addresses
+## Unreleased — the request metrics and traces name authn's own addresses
 - **Changed:** `http.route` in `http.server.request.count`, `http.server.error.count` and `http.server.request.duration` is one of authn's own
   addresses, and is absent for any other path. A method that HTTP doesn't define is `_OTHER`. A request whose caller closed the connection before
-  a `5xx` answer has the status code `499`, and isn't in `http.server.error.count` ([behavior](./behavior.md#request-metrics)).
+  a `5xx` answer has the status code `499`, and isn't in `http.server.error.count` ([behavior](./behavior.md#request-metrics-and-traces)).
+- **Changed:** a request's server span has `http.route` too, and its name is that address, or the method for any other path. Its status code follows
+  the same rule, and `499` is no error. `url.path` stays as it was.
 
 ## 2026-12-27 — 0.109.0: a sign-in configuration says whether its connection is encrypted
 - **Added:** the condition `ConnectionEncrypted` on `OIDCConfig`, `OAuthConfig` and `LDAPConfig`, with a column in `kubectl get`. `False` means that authn

@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
@@ -25,8 +24,8 @@ import (
 //   - http.route is the pattern the route table reports (MatchedRoute), and is
 //     absent for a path that isn't one of authn's;
 //   - http.request.method is _OTHER for a method HTTP doesn't define;
-//   - a request whose caller closed the connection before a 5xx answer has the
-//     status code 499 (StatusClientClosedRequest), and is no error.
+//   - http.response.status_code is the status written: 499 for a caller that
+//     has gone (Answered).
 func MetricsMiddleware(next http.Handler) http.Handler {
 	meter := otel.Meter("github.com/krateo-platformops/authn")
 
@@ -53,13 +52,9 @@ func MetricsMiddleware(next http.Handler) http.Handler {
 		sw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), routeKey{}, &route)))
 
-		code := sw.status
-		if code >= http.StatusInternalServerError && errors.Is(r.Context().Err(), context.Canceled) {
-			code = StatusClientClosedRequest
-		}
 		set := []attribute.KeyValue{
-			attribute.String("http.request.method", method(r.Method)),
-			attribute.Int("http.response.status_code", code),
+			attribute.String("http.request.method", Method(r.Method)),
+			attribute.Int("http.response.status_code", sw.status),
 		}
 		if route != "" {
 			set = append(set, attribute.String("http.route", route))
@@ -68,34 +63,10 @@ func MetricsMiddleware(next http.Handler) http.Handler {
 
 		requestCount.Add(r.Context(), 1, attrs)
 		duration.Record(r.Context(), time.Since(start).Seconds(), attrs)
-		if code >= http.StatusInternalServerError {
+		if sw.status >= http.StatusInternalServerError {
 			errorCount.Add(r.Context(), 1, attrs)
 		}
 	})
-}
-
-// StatusClientClosedRequest is the status code counted for a request whose
-// caller closed the connection before authn's 5xx answer. Nobody receives it.
-const StatusClientClosedRequest = 499
-
-type routeKey struct{}
-
-// MatchedRoute tells ctx's request's metrics which route its path is, by the
-// route's own pattern. Without the metrics it does nothing.
-func MatchedRoute(ctx context.Context, pattern string) {
-	if route, ok := ctx.Value(routeKey{}).(*string); ok {
-		*route = pattern
-	}
-}
-
-// method is m when HTTP defines it, and _OTHER otherwise.
-func method(m string) string {
-	switch m {
-	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
-		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
-		return m
-	}
-	return "_OTHER"
 }
 
 // statusRecorder captures the response status code for metric labelling.

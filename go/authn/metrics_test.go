@@ -13,8 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 // testRoute answers its path and method with h.
@@ -28,14 +31,21 @@ func (r testRoute) Pattern() string           { return r.path }
 func (r testRoute) Method() string            { return r.method }
 func (r testRoute) Handler() http.HandlerFunc { return r.h }
 
-// The metrics name authn's own routes and no other path or method, and a
-// request whose caller has gone is no error, through the chain main serves.
-func TestRequestMetrics(t *testing.T) {
+// The metrics and the server spans name authn's own routes and no other path or
+// method, and a request whose caller has gone is no error, through the chain
+// main serves.
+func TestRequestTelemetry(t *testing.T) {
 	t.Setenv(telemetry.EnvMetricsEnabled, "true")
 	reader := sdkmetric.NewManualReader()
 	before := otel.GetMeterProvider()
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	t.Cleanup(func() { otel.SetMeterProvider(before) })
+
+	t.Setenv(telemetry.EnvTracingEnabled, "true")
+	spans := tracetest.NewSpanRecorder()
+	tracerBefore := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
+	t.Cleanup(func() { otel.SetTracerProvider(tracerBefore) })
 
 	leave := func() {}
 	answer := func(code int) http.HandlerFunc {
@@ -86,6 +96,9 @@ func TestRequestMetrics(t *testing.T) {
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(t.Context(), &rm))
 	for _, sm := range rm.ScopeMetrics {
+		if sm.Scope.Name != "github.com/krateo-platformops/authn" {
+			continue // otelhttp's own
+		}
 		for _, m := range sm.Metrics {
 			switch data := m.Data.(type) {
 			case metricdata.Sum[int64]:
@@ -115,4 +128,34 @@ func TestRequestMetrics(t *testing.T) {
 	for r, n := range want {
 		assert.EqualValues(t, n, durations[r], r)
 	}
+
+	type span struct {
+		name, route string
+		code        int64
+		err         bool
+	}
+	var got []span
+	for _, sp := range spans.Ended() {
+		s := span{name: sp.Name(), err: sp.Status().Code == codes.Error}
+		for _, kv := range sp.Attributes() {
+			switch kv.Key {
+			case "http.route":
+				s.route = kv.Value.AsString()
+			case "http.response.status_code":
+				s.code = kv.Value.AsInt64()
+			}
+		}
+		got = append(got, s)
+	}
+	assert.Equal(t, []span{
+		{"/ok", "/ok", 200, false},
+		{"/ok", "/ok", 200, false},
+		{"/ok", "/ok", 405, false},
+		{"/fails", "/fails", 500, true},
+		{"/left", "/left", 499, false},
+		{"/left-ok", "/left-ok", 200, false},
+		{"GET", "", 404, false},
+		{"GET", "", 404, false},
+		{"_OTHER", "", 404, false},
+	}, got)
 }

@@ -207,17 +207,20 @@ func wrapListeners(public, internal, edge http.Handler, corsOn bool) (http.Handl
 // instrument is OpenTelemetry's HTTP server instrumentation (gated, default
 // OFF). When metrics are opted in, it emits http.server.* instruments; when
 // tracing is opted in, it wraps with otelhttp so each inbound request becomes a
-// server span (named by URL path) and traceparent is extracted. /health is
+// server span (named by its route, telemetry.MatchedRoute) and traceparent is extracted. /health is
 // filtered out of tracing to avoid probe noise. When both are off, h is
 // returned untouched.
 func instrument(h http.Handler) http.Handler {
+	if telemetry.MetricsEnabled() || telemetry.TracingEnabled() {
+		h = telemetry.Answered(h)
+	}
 	if telemetry.MetricsEnabled() {
 		h = telemetry.MetricsMiddleware(h)
 	}
 	if telemetry.TracingEnabled() {
 		h = otelhttp.NewHandler(h, serviceName,
 			otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-				return r.URL.Path
+				return telemetry.Method(r.Method)
 			}),
 			otelhttp.WithFilter(func(r *http.Request) bool {
 				return r.URL.Path != health.Path
