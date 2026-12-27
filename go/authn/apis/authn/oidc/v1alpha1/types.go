@@ -236,8 +236,12 @@ type OIDCSecondFactorMethod struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,categories={krateo,authn,oidc}
 // +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
+// +kubebuilder:printcolumn:name="ConnectionEncrypted",type=string,JSONPath=`.status.conditions[?(@.type=="ConnectionEncrypted")].status`
+// +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="ConnectionEncrypted")].reason`,priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // OIDCConfig is a AuthN Service OIDC configuration.
 type OIDCConfig struct {
@@ -245,6 +249,8 @@ type OIDCConfig struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	Spec OIDCConfigSpec `json:"spec"`
+	// +optional
+	Status core.ConnectionStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true

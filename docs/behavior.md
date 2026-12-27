@@ -507,8 +507,9 @@ branches they drive, not every line authn can log.
 ## CRDs it reads
 
 authn owns five namespaced CRDs (group `*.authn.krateo.io`, version `v1alpha1`),
-rendered under `crds/`. It only **reads** them at request time — there is no
-controller that writes status — and it resolves them **in its operator namespace**
+rendered under `crds/`. A request only **reads** them. The leader writes two conditions, for
+people to read: `NameAvailable` on a `User` ([api](./api.md#is-a-users-name-its-own)) and
+[`ConnectionEncrypted`](#is-the-connection-encrypted). authn resolves the objects **in its operator namespace**
 (`POD_NAMESPACE`, `internal/helpers/kube/util/util.go:23-38`).
 
 ### Secrets the objects refer to
@@ -738,7 +739,43 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   RESTAction compiles the identity) and `spec.graphics` (optional)
   (`v1alpha1/types.go:9-14`).
 
-Shared types (`Graphics`, `ObjectRef`, `SecretKeySelector`) — `apis/core/core.go`.
+### Is the connection encrypted?
+
+`OIDCConfig`, `OAuthConfig` and `LDAPConfig` say in their status whether the addresses in the spec that authn itself
+calls are encrypted (`internal/connectionstatus`):
+
+```
+kubectl get oidcconfigs.oidc.authn.krateo.io,oauthconfigs.oauth.authn.krateo.io,ldapconfigs.ldap.authn.krateo.io -o wide
+```
+
+**It is information only. Nothing is refused because of it, and no sign-in reads it.**
+
+| `ConnectionEncrypted` | Reason | Meaning |
+|---|---|---|
+| `True` | `Encrypted` | Every address below that is set uses TLS |
+| `False` | `NotEncrypted` | At least one doesn't: `http://`, or `ldap://` without `spec.tls: true`. The message names the fields |
+| `Unknown` | `AddressNotRecognized` | An address has no host or another scheme (`ldapi://` for example), or isn't a URL |
+| `Unknown` | `NoAddress` | None of the addresses is set |
+| absent | | Not known yet, or `authn-crds` is older than the condition |
+
+| Kind | Addresses that count |
+|---|---|
+| `OIDCConfig` | `discoveryURL`, `tokenURL`, `userInfoURL`, and with `providerSignOut` also `endSessionURL`, which authn then calls |
+| `OAuthConfig` | `tokenURL` |
+| `LDAPConfig` | `dialURL`; with `spec.tls: true` an `ldap://` address counts as encrypted, because StartTLS comes before any bind |
+
+- An address that only the browser opens doesn't count: `authorizationURL`, `authURL`, the redirect addresses, and
+  `endSessionURL` without `providerSignOut`.
+- Only what the object holds is looked at, and nobody is called. **The endpoints that come from the discovery document,
+  the signing keys' address among them, are not checked**: `True` says nothing about them. Nor is the API that a
+  `restActionRef` calls, or whether the server's certificate can be verified.
+- The message names fields and never repeats an address, which may hold a user name and password.
+- The replica that holds the renewal Lease looks once a minute, in authn's namespace: one list per kind, and a write only
+  when the condition or the object's generation changed. An `authn-crds` without the status subresource costs one refused
+  request per kind and minute. The log line `sign-in configurations checked for encryption` has the numbers, only when they change.
+
+Shared types (`Graphics`, `ObjectRef`, `SecretKeySelector`) — `apis/core/core.go`; the status of the
+three kinds — `apis/core/connection.go`.
 
 ## Integration contracts
 
@@ -753,9 +790,47 @@ equivalent). authn then watches the CSR, so the login continues as soon as the s
 issues the certificate; a denied or failed CSR ends it at once. The wait ends 10 seconds
 before the listener that took the request stops accepting its answer (`internal/answerby`):
 40 seconds after the request arrived on the public and edge listeners, 10 on the internal
-one. The caller is then answered `500 IssuanceFailed` ("Retry later"), the CSR is deleted
-and nothing is stored (authn#287). The minted cert's CN = username and O = groups become the caller's
+one. The caller is then answered `503 SignerTimeout` with `Retry-After`, the CSR is deleted
+and nothing is stored ([below](#no-certificate-in-time)). The minted cert's CN = username and O = groups become the caller's
 Kubernetes identity.
+
+### No certificate in time
+
+When the wait for a certificate ends, authn reads the CSR once more, for 2 seconds at most (`internal/helpers/kube/certs.go`):
+
+- It still waits for its signer: the answer is `503` with the cause `SignerTimeout` and `Retry-After: 5`, on every route that
+  issues a certificate: the logins, `/oidc/stepup`, `/serviceaccount/login`, `/delegate`, `/delegate/token` and `/pam/exchange`.
+  `/token` answers `503 temporarily_unavailable`, in RFC 6749's format, with the same `Retry-After`. A redirect sign-in starts over,
+  since its code is used up.
+- It has its certificate by now: the request goes on with it.
+- It was denied, failed, deleted or replaced, or the apiserver doesn't answer: `500 IssuanceFailed`
+  (`exchange_failed` on `/pam/exchange`), as without a timeout.
+
+A request that has no time left before a CSR is created is `500 IssuanceFailed` too: the signer was never asked. The audit
+record of a `SignerTimeout` is a `failure`, as for every issuance that fails.
+
+Two counters say how often it happens. They are exported with the other metrics (`OTEL_METRICS_ENABLED`), have the unit
+`{request}` and one attribute, `listener`: `public` (the public and the edge listener, with or without TLS) or `internal`. Both
+start at 0 for both listeners.
+
+| Metric | Counts |
+|---|---|
+| `authn.certificate.issued` | Certificates the signer issued for a request |
+| `authn.certificate.wait.timed_out` | Requests answered for want of a certificate in time (`SignerTimeout`) |
+
+authn's own certificate, which no request waits for, is in neither. The log has a line for it too (`internal/issuance`):
+
+```json
+{"level":"warn","service":"authn","cause":"SignerTimeout","waited_seconds":40,"count":3,"issued_last_minute":12,"time":1798300800,"message":"certificate not issued in time"}
+```
+
+- `count` is the number of timeouts since the last such line, and `waited_seconds` the longest wait among them.
+- `issued_last_minute` is how many certificates this process got for requests in the last 60 seconds: any number but 0
+  means that the signer works and is behind. 0 says so of this process only: with several copies of authn, look at all of them.
+- A process writes one line in 10 seconds at most. The timeouts of these 10 seconds are written when they end, or when the process
+  stops.
+- The line names nobody. Each request also has its own error line, with its `session.id`.
+- The message and the names of the fields don't change without a note in the [log](./log.md).
 
 ### Kubernetes TokenReview API (intra-service auth)
 The `/serviceaccount/login` strategy validates the caller's projected ServiceAccount
@@ -1439,6 +1514,20 @@ its short form), which authn records only when a trusted edge proxy established 
   `audit.gap` says how many were missing, from when to when. A failed export of
   audit records, metrics or traces is also a line of authn's own JSON log
   ([gotchas](./gotchas.md#how-to-tell-from-authns-log-whether-telemetry-leaves-it)).
+
+### Request metrics and traces
+
+With `OTEL_METRICS_ENABLED`, every request is in `http.server.request.count` and `http.server.request.duration`, and one answered
+with `5xx` also in `http.server.error.count` (`internal/telemetry/metrics_middleware.go`). Their attributes:
+
+| Attribute | Value |
+|---|---|
+| `http.route` | The address, when it is one of authn's own (`/oidc/login` for example); absent for any other path |
+| `http.request.method` | The method; `_OTHER` for one that HTTP doesn't define |
+| `http.response.status_code` | The status answered. `499` when the caller closed the connection before a `5xx` answer: nobody received it, and it isn't in `http.server.error.count` |
+
+With `OTEL_TRACING_ENABLED`, a request's server span has the same `http.route` and status code, and `499` is no error there. The span is named
+after the address, or after the method when the path isn't one of authn's own; `url.path` has the path as it was sent. `/health` has no span.
 
 ### Checking a username for a new identity
 

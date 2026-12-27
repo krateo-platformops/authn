@@ -90,8 +90,12 @@ type LDAPGroupSearch struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,categories={krateo,authn,ldap}
 // +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
+// +kubebuilder:printcolumn:name="ConnectionEncrypted",type=string,JSONPath=`.status.conditions[?(@.type=="ConnectionEncrypted")].status`
+// +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="ConnectionEncrypted")].reason`,priority=1
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // LDAPConfig is a AuthN Service LDAP configuration.
 type LDAPConfig struct {
@@ -99,6 +103,8 @@ type LDAPConfig struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	Spec LDAPConfigSpec `json:"spec"`
+	// +optional
+	Status core.ConnectionStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true

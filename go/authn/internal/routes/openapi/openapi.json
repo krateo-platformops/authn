@@ -113,6 +113,24 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "SignerTimeout: no certificate was issued in time; retry (Retry-After).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
           }
         },
         "operationId": "basicLogin",
@@ -194,6 +212,24 @@
           },
           "500": {
             "description": "LDAPUnavailable, LDAPConfigInvalid, IssuanceFailed and others.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SignerTimeout: no certificate was issued in time; retry (Retry-After).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -309,6 +345,24 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "SignerTimeout: no certificate was issued in time; start the sign-in again after Retry-After, the code is used up.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
           }
         },
         "operationId": "oauthLogin",
@@ -404,6 +458,24 @@
           },
           "500": {
             "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SignerTimeout: no certificate was issued in time; start the sign-in again after Retry-After, the code is used up.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -513,6 +585,24 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "SignerTimeout: no certificate was issued in time; start the sign-in again after Retry-After, the code is used up.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
           }
         },
         "operationId": "oidcStepUp",
@@ -587,6 +677,24 @@
           },
           "500": {
             "description": "authn could not finish (IssuanceFailed and others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SignerTimeout: no certificate was issued in time; retry (Retry-After).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -681,7 +789,15 @@
             }
           },
           "503": {
-            "description": "SubjectKeyUnavailable; retry (Retry-After).",
+            "description": "SubjectKeyUnavailable, or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -815,6 +931,24 @@
           },
           "500": {
             "description": "exchange_failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SignerTimeout: no certificate was issued in time; retry (Retry-After).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1251,6 +1385,24 @@
           },
           "500": {
             "description": "server_error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "temporarily_unavailable: no certificate was issued in time; retry (Retry-After).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

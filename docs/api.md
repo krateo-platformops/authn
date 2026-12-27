@@ -19,9 +19,9 @@ is [behavior.md](./behavior.md); field-level pitfalls are in
 Five namespaced CRD groups under `*.authn.krateo.io`, version `v1alpha1`, generated
 from the Go types under [`go/authn/apis/`](../go/authn/apis/) (drift-gated in CI) and
 shipped by the [`authn-crds` chart](../helm/authn-crds/templates/). authn only
-**reads** them at request time — no controller, no status writes — and only **in its
-operator namespace** (`POD_NAMESPACE`). A Secret they refer to must be there too
-([behavior](./behavior.md#secrets-the-objects-refer-to)).
+**reads** them at request time, and only **in its operator namespace** (`POD_NAMESPACE`). It writes
+nothing of them but the conditions in the status of `User`, `LDAPConfig`, `OAuthConfig` and `OIDCConfig`.
+A Secret they refer to must be in that namespace too ([behavior](./behavior.md#secrets-the-objects-refer-to)).
 
 | CRD | Kind | Configures |
 |---|---|---|
@@ -58,6 +58,11 @@ kubectl get users.basic.authn.krateo.io -o wide
 
 authn writes it within about a minute, on creation and whenever the answer changes, and never says who holds the name. It is for
 people and tools to read: a sign-in decides for itself. It says nothing about other reasons a sign-in is refused (`spec.disabled`, a block).
+
+### Is the connection encrypted?
+
+`LDAPConfig`, `OAuthConfig` and `OIDCConfig` have the condition `ConnectionEncrypted` in `status.conditions`: `False` when authn calls an
+address of the spec without TLS. It is information only, nothing is refused ([which addresses count](./behavior.md#is-the-connection-encrypted)).
 
 ## The HTTP surface
 
@@ -155,6 +160,7 @@ No `scope` is defined; one is refused (`invalid_scope`).
 | 429 | `temporarily_unavailable`, with `Retry-After` | More requests for one `client_id` than its budget, before it is authenticated |
 | 403 | `unauthorized_client` | A cluster admission policy refused the identity's credential (`CredentialRefused` elsewhere) |
 | 500 | `server_error` | authn couldn't mint the credential or sign the token (the client was authenticated) |
+| 503 | `temporarily_unavailable`, with `Retry-After` | The cluster's signer issued no certificate in time (`SignerTimeout` elsewhere) |
 
 **Existence is not observable.** A client that doesn't exist (or has none of the credential presented)
 makes authn read the basic-login decoy Secret (`AUTHN_BASIC_DECOY_SECRET`, as `/basic/login` does), so a
@@ -474,6 +480,7 @@ mirroring Kubernetes `StatusDetails`:
 | `MappingLookupFailed` | 500 | authn could not list the mappings | Retry later |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated and mapped, but authn could not issue its clientconfig or sign its JWT | Retry later |
+| `SignerTimeout` | 503, with `Retry-After` | The caller was authenticated, but the cluster's signer issued no certificate before the wait ended ([behavior](./behavior.md#no-certificate-in-time)). Nothing is stored. A denied or failed certificate request, and an error of the apiserver, is `IssuanceFailed` | Retry after `Retry-After` |
 | `SessionEnded` | 401 | The person's sign-in was ended, by an administrator (`POST /sessions/end`) or by the person (`POST /logout`), or the request began before it was ended: a token or sign-in issued before that moment counts for nothing. Also from `/delegate`, `/exchange` and `/pam/exchange` for such a token. A sign-in that begins in the one to two seconds after an end gets a `Retry-After`: a redirect sign-in has to start over after it, its code is used up | Sign in again |
 | `AccountBlocked` | 403 | The person is blocked (`POST /sessions/end` with `block: true`): no sign-in, step-up or exchange of an identity provider's token is served until an administrator unblocks them | Ask an administrator |
 
@@ -512,6 +519,7 @@ form is checked before authn calls the apiserver. On top of those:
 | `DelegationTooDeep` | 403 | The actor chain, this service included, would be deeper than the mapping's `spec.delegation.maxDepth` (default 3) | Fix the client |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the delegated credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | authn could not sign the delegated token or mint its delegated credential (the CSR or the Secret write failed), or (an access token) no listed OIDCConfig issued it and one is misconfigured (missing, a discovery URL answering 404 or a redirect, a document without `jwks_uri`, an issuer conflict), or its OIDCConfig sets `restActionRef`. The answer never names the provider's addresses or the OIDCConfig; authn's log does | Retry later; an admin fixes the OIDCConfig |
+| `SignerTimeout` | 503, with `Retry-After` | The caller was authenticated, but the cluster's signer issued no certificate before the wait ended ([behavior](./behavior.md#no-certificate-in-time)). Nothing is stored. A denied or failed certificate request, and an error of the apiserver, is `IssuanceFailed` | Retry after `Retry-After` |
 
 A namespace-scoped request is one that sends `policy` (with `namespace`, and an optional `ttl` as a
 Go duration; no `subject_token`, `subject_token_type`, `audience`). Only `policy` makes a request scoped: an
@@ -548,6 +556,7 @@ failed). The checks run in this order, and the first that refuses answers.
 | `grant_not_approved` | 403 | `status.approvedBy` is empty, or equals the requester (four-eyes: nobody approves their own grant) | Ask another administrator to approve |
 | `credential_grant_mismatch` | 409 | The Secret `pam-<grant>` exists with a `breakglass.krateo.io/grant-uid` other than the live Grant's UID (a Grant re-created over a surviving Secret). authn neither reuses nor overwrites it | Tell an administrator: the break-glass controller removes it |
 | `exchange_failed` | 500 | authn could not read the Grant, sign the token, issue the certificate (or the signer made one outliving the Grant: it is never stored) or store the Secret. The answer names nothing; the log has the apiserver's error class | Retry later |
+| `SignerTimeout` | 503, with `Retry-After` | The caller was authenticated, but the cluster's signer issued no certificate before the wait ended ([behavior](./behavior.md#no-certificate-in-time)). Nothing is stored. A denied or failed certificate request, and an error of the apiserver, is `exchange_failed` | Retry after `Retry-After` |
 
 ### `/exchange` failures
 
@@ -597,6 +606,7 @@ the same login fails again), and `500` when authn or its IdP failed.
 | `RESTActionIdentityInvalid` | 500 | The RESTAction was resolved, but its answer isn't a usable identity: a field it sets has the wrong type (e.g. `groups` not a list). Retrying won't change it. An answer that isn't JSON at all is snowplow's failure, `RESTActionFailed` | Tell an administrator |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
+| `SignerTimeout` | 503, with `Retry-After` | The caller was authenticated, but the cluster's signer issued no certificate before the wait ended ([behavior](./behavior.md#no-certificate-in-time)). Nothing is stored. A denied or failed certificate request, and an error of the apiserver, is `IssuanceFailed` | Start the sign-in again, after `Retry-After`: the code is used up |
 
 Before #81, a missing or unreadable OIDCConfig answered `417` without a cause, and
 every other failure here without a cause answered `500`, including a refused code,
@@ -620,6 +630,7 @@ any failed code exchange answered `417`.
 | `RESTActionIdentityInvalid` | 500 | The RESTAction was resolved, but its answer isn't a usable identity (see `/oidc/login`). Its answer must carry `name` and `subject`, the provider's stable user id (for GitHub `(.userInfo.id\|tostring)`); without `subject`, authn can't tell this user from one who takes the same login later. An OAuthConfig without `restActionRef` identifies no one and answers this too | Tell an administrator |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
+| `SignerTimeout` | 503, with `Retry-After` | The caller was authenticated, but the cluster's signer issued no certificate before the wait ended ([behavior](./behavior.md#no-certificate-in-time)). Nothing is stored. A denied or failed certificate request, and an error of the apiserver, is `IssuanceFailed` | Start the sign-in again, after `Retry-After`: the code is used up |
 
 ### `/oidc/stepup` failures
 
@@ -634,12 +645,13 @@ Every `/oidc/login` failure above applies, plus:
 | `StepUpMisconfigured` | 500 | `spec.stepUp` has no `acrValues`, an empty acr value or one containing whitespace, a non-positive `maxAge`, or a `ttl` under 10m (the CSR API's minimum) | Tell an administrator |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The step-up was proven, but the credential or its token couldn't be issued | Retry later |
+| `SignerTimeout` | 503, with `Retry-After` | The caller was authenticated, but the cluster's signer issued no certificate before the wait ended ([behavior](./behavior.md#no-certificate-in-time)). Nothing is stored. A denied or failed certificate request, and an error of the apiserver, is `IssuanceFailed` | Start the sign-in again, after `Retry-After`: the code is used up |
 
 ### `/basic/login` and `/ldap/login` failures
 
 Basic and ldap follow the same contract as `/serviceaccount/login`: every
 failure is a `Status` with its cause in `details.causes[0].reason`, a refusal of the
-caller is `401`/`403`, and authn's own failure is `500`. Before, both answered `403`
+caller is `401`/`403`, and authn's own failure is `500`, or `503` when it is worth trying again shortly. Before, both answered `403`
 when authn couldn't read the User, the Secret or the LDAP server, and ldap answered
 `417` when it couldn't read the LDAPConfig. An ambiguous LDAP user keeps its `300`; its
 body says `"status":"Failure"` since #81 (it said `Success`).
@@ -661,6 +673,7 @@ warn line). An unknown LDAP user was a `404` before; it is now this `403`.
 | `PasswordLookupFailed` | 500 | authn could not read the password Secret | Retry later |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
+| `SignerTimeout` | 503, with `Retry-After` | The caller was authenticated, but the cluster's signer issued no certificate before the wait ended ([behavior](./behavior.md#no-certificate-in-time)). Nothing is stored. A denied or failed certificate request, and an error of the apiserver, is `IssuanceFailed` | Retry after `Retry-After` |
 
 `/ldap/login`:
 
@@ -678,6 +691,7 @@ warn line). An unknown LDAP user was a `404` before; it is now this `403`.
 | `LDAPSearchFailed` | 500 | The user or group search failed, e.g. `baseDN` doesn't exist | Tell an administrator |
 | `CredentialRefused` | 403 | A cluster admission policy (a webhook, a ValidatingAdmissionPolicy) refused the write of the credential Secret: the apiserver answered `400`, `403` or `422`. `details.causes[0].policyCode` holds the code the policy declared (see "A policy refuses the credential"), when it declared one. An RBAC gap in authn's own permissions answers `403` too and lands here; authn's log line keeps the apiserver's class (e.g. `Bad Request (400)`) to tell them apart | Tell an administrator; retrying won't help |
 | `IssuanceFailed` | 500 | The caller was authenticated, but authn could not issue its clientconfig or sign its JWT | Retry later |
+| `SignerTimeout` | 503, with `Retry-After` | The caller was authenticated, but the cluster's signer issued no certificate before the wait ended ([behavior](./behavior.md#no-certificate-in-time)). Nothing is stored. A denied or failed certificate request, and an error of the apiserver, is `IssuanceFailed` | Retry after `Retry-After` |
 
 Every `Status` whose code isn't `2xx` says `"status":"Failure"`. Before #81 a `400` or a
 `300` said `Success`.

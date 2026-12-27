@@ -131,16 +131,25 @@ func TestNewServers(t *testing.T) {
 }
 
 // Each server's requests carry that server's own write timeout, so an
-// issuance's wait ends while its answer can still be written (authn#287).
+// issuance's wait ends while its answer can still be written (authn#287), and
+// the listener's name: the edge listener is the public surface (authn#324).
 func TestServersCarryTheirWriteTimeout(t *testing.T) {
 	var until time.Time
-	h := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { until = answerby.WaitUntil(r.Context()) })
+	var listener answerby.Listener
+	h := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		until, listener = answerby.WaitUntil(r.Context()), answerby.ListenerOf(r.Context())
+	})
 	public, internal, edge, err := newServers(h, h, h, 8082, 8090, 8092, nil)
 	require.NoError(t, err)
 	for name, s := range map[string]*http.Server{"public": public, "internal": internal, "edge": edge} {
 		require.Greater(t, s.WriteTimeout, answerby.Reserve+5*time.Second, name)
 		s.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
 		assert.WithinDuration(t, time.Now().Add(s.WriteTimeout-answerby.Reserve), until, time.Second, name)
+		want := answerby.Public
+		if name == "internal" {
+			want = answerby.Internal
+		}
+		assert.Equal(t, want, listener, name)
 	}
 }
 

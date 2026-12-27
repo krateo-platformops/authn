@@ -107,6 +107,7 @@ const (
 	CauseTokenInvalid   status.CauseType = "token_invalid"   // 401
 	CauseInvalidRequest status.CauseType = "invalid_request" // 400
 	CauseExchangeFailed status.CauseType = "exchange_failed" // 500
+	// No certificate in time is status.CauseSignerTimeout (503), as on every route.
 )
 
 // Grants reads a Grant live: no informer, no cache.
@@ -285,6 +286,11 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 	failed := func(msg string, private error) {
 		rec.Outcome = audit.OutcomeFailure
 		r.opts.Audit.PAMExchange(req, rec)
+		if timeout, ok := status.AsSignerTimeout(private); ok {
+			status.LogFailure(*log, timeout).Msg(msg)
+			encode.Refusal(wri, timeout)
+			return
+		}
 		// The apiserver's error can carry names: it is class-logged only.
 		fail(status.FailedPrivately(CauseExchangeFailed, errors.New("the break-glass exchange failed"), private), msg)
 	}

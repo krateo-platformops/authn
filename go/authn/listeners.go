@@ -56,7 +56,8 @@ func listenerHandlers(o routeOptions, log zerolog.Logger, edgeHeader string) (pu
 }
 
 // The servers' write timeouts: an answer written later is never received. Each
-// request carries its server's (answerby), which bounds an issuance's wait.
+// request carries its server's (answerby), which bounds an issuance's wait, and
+// whether the public surface or the internal listener took it.
 const (
 	publicWriteTimeout   = 50 * time.Second
 	internalWriteTimeout = 20 * time.Second
@@ -80,7 +81,7 @@ func newServers(public, internal, edge http.Handler, publicPort, internalPort, e
 	publicServer := func(addr int, h http.Handler) *http.Server {
 		return &http.Server{
 			Addr:         fmt.Sprintf(":%d", addr),
-			Handler:      answerby.Handler(h, publicWriteTimeout),
+			Handler:      answerby.Handler(h, publicWriteTimeout, answerby.Public),
 			ReadTimeout:  10 * time.Second,
 			WriteTimeout: publicWriteTimeout,
 			IdleTimeout:  30 * time.Second,
@@ -88,7 +89,7 @@ func newServers(public, internal, edge http.Handler, publicPort, internalPort, e
 	}
 	return publicServer(publicPort, public), &http.Server{
 		Addr:         fmt.Sprintf(":%d", internalPort),
-		Handler:      answerby.Handler(internal, internalWriteTimeout),
+		Handler:      answerby.Handler(internal, internalWriteTimeout, answerby.Internal),
 		TLSConfig:    internalTLS,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: internalWriteTimeout,
@@ -206,17 +207,20 @@ func wrapListeners(public, internal, edge http.Handler, corsOn bool) (http.Handl
 // instrument is OpenTelemetry's HTTP server instrumentation (gated, default
 // OFF). When metrics are opted in, it emits http.server.* instruments; when
 // tracing is opted in, it wraps with otelhttp so each inbound request becomes a
-// server span (named by URL path) and traceparent is extracted. /health is
+// server span (named by its route, telemetry.MatchedRoute) and traceparent is extracted. /health is
 // filtered out of tracing to avoid probe noise. When both are off, h is
 // returned untouched.
 func instrument(h http.Handler) http.Handler {
+	if telemetry.MetricsEnabled() || telemetry.TracingEnabled() {
+		h = telemetry.Answered(h)
+	}
 	if telemetry.MetricsEnabled() {
 		h = telemetry.MetricsMiddleware(h)
 	}
 	if telemetry.TracingEnabled() {
 		h = otelhttp.NewHandler(h, serviceName,
 			otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-				return r.URL.Path
+				return telemetry.Method(r.Method)
 			}),
 			otelhttp.WithFilter(func(r *http.Request) bool {
 				return r.URL.Path != health.Path

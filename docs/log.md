@@ -19,6 +19,28 @@ Curated history, newest first. Durable decisions live in
   (`resolvers.ServiceAccountForSA`). From about ten sign-ins a second on, the list that was always current made each wait for up to 100 ms. A mapping that
   is deleted or changed still counts at once.
 
+## 2026-12-27 — 0.110.0: the request metrics and traces name authn's own addresses
+- **Changed:** `http.route` in `http.server.request.count`, `http.server.error.count` and `http.server.request.duration` is one of authn's own
+  addresses, and is absent for any other path. A method that HTTP doesn't define is `_OTHER`. A request whose caller closed the connection before
+  a `5xx` answer has the status code `499`, and isn't in `http.server.error.count` ([behavior](./behavior.md#request-metrics-and-traces)).
+- **Changed:** a request's server span has `http.route` too, and its name is that address, or the method for any other path. Its status code follows
+  the same rule, and `499` is no error. `url.path` stays as it was.
+
+## 2026-12-27 — 0.109.0: a sign-in configuration says whether its connection is encrypted
+- **Added:** the condition `ConnectionEncrypted` on `OIDCConfig`, `OAuthConfig` and `LDAPConfig`, with a column in `kubectl get`. `False` means that authn
+  calls an address of the object over `http://`, or over `ldap://` without `spec.tls: true`. It is information only: nothing is refused, and no sign-in
+  changes ([behavior](./behavior.md#is-the-connection-encrypted)).
+- **Changed:** authn's Role gets `update` on the `/status` of the three kinds in its own namespace, and the kinds have a status subresource: the
+  `authn-crds` of the same release first. With an older one the condition is missing and nothing else changes.
+
+## 2026-12-27 — 0.108.0: an answer that says when to try again
+- **Changed:** when the cluster's signer issues no certificate in time, the answer is `503` with the cause `SignerTimeout` and `Retry-After`, on
+  every route that issues one ([behavior](./behavior.md#no-certificate-in-time)). It was `500 IssuanceFailed`, or `500 exchange_failed` on
+  `/pam/exchange`. `/token` answers `503 temporarily_unavailable` instead of `500 server_error`. A denied or failed certificate request and an
+  error of the apiserver stay `500`.
+- **Added:** the metrics `authn.certificate.issued` and `authn.certificate.wait.timed_out`, by `listener`, and the log line `certificate not issued
+  in time`, at most one in 10 seconds.
+
 ## 2026-12-26 — 0.107.0: usernames given to nobody new, and Secrets only from authn's own namespace
 - **Added:** `usernames.refusedPrefixes` and `usernames.refusedParts`, two lists of beginnings and parts of usernames that no person is given
   ([behavior](./behavior.md#usernames-given-to-nobody-new)). Both are empty by default, and then nothing changes. The lists apply to names nobody
