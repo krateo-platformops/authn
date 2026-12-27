@@ -66,7 +66,7 @@ func TestConcurrentIssuanceUsesDistinctCSRs(t *testing.T) {
 // P-256: an RSA key would be nearly all of what a sign-in costs.
 func TestClientCertificateHasAP256Key(t *testing.T) {
 	cli, _ := fakeSigner(t)
-	certPEM, keyPEM, _, err := ClientCertificate(cli, zerolog.Nop(), "1", "alice", []string{"devs"}, time.Minute, time.Time{})
+	certPEM, keyPEM, _, err := ClientCertificate(cli, zerolog.Nop(), "1", "alice", []string{"devs"}, time.Minute, time.Time{}, "")
 	require.NoError(t, err)
 	assert.Contains(t, string(keyPEM), "-----BEGIN EC PRIVATE KEY-----")
 	pair, err := tls.X509KeyPair(certPEM, keyPEM)

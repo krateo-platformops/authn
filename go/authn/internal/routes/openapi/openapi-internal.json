@@ -880,7 +880,15 @@
             }
           },
           "503": {
-            "description": "SubjectKeyUnavailable; retry (Retry-After).",
+            "description": "SubjectKeyUnavailable, or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until asking again is worthwhile.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

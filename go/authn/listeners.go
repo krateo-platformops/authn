@@ -56,7 +56,8 @@ func listenerHandlers(o routeOptions, log zerolog.Logger, edgeHeader string) (pu
 }
 
 // The servers' write timeouts: an answer written later is never received. Each
-// request carries its server's (answerby), which bounds an issuance's wait.
+// request carries its server's (answerby), which bounds an issuance's wait, and
+// whether the public surface or the internal listener took it.
 const (
 	publicWriteTimeout   = 50 * time.Second
 	internalWriteTimeout = 20 * time.Second
@@ -80,7 +81,7 @@ func newServers(public, internal, edge http.Handler, publicPort, internalPort, e
 	publicServer := func(addr int, h http.Handler) *http.Server {
 		return &http.Server{
 			Addr:         fmt.Sprintf(":%d", addr),
-			Handler:      answerby.Handler(h, publicWriteTimeout),
+			Handler:      answerby.Handler(h, publicWriteTimeout, answerby.Public),
 			ReadTimeout:  10 * time.Second,
 			WriteTimeout: publicWriteTimeout,
 			IdleTimeout:  30 * time.Second,
@@ -88,7 +89,7 @@ func newServers(public, internal, edge http.Handler, publicPort, internalPort, e
 	}
 	return publicServer(publicPort, public), &http.Server{
 		Addr:         fmt.Sprintf(":%d", internalPort),
-		Handler:      answerby.Handler(internal, internalWriteTimeout),
+		Handler:      answerby.Handler(internal, internalWriteTimeout, answerby.Internal),
 		TLSConfig:    internalTLS,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: internalWriteTimeout,

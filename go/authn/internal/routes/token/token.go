@@ -215,7 +215,7 @@ func write(wri http.ResponseWriter, rf *refusal) {
 		wri.Header().Set("WWW-Authenticate", `Basic realm="krateo", charset="UTF-8"`)
 	}
 	if rf.retry > 0 {
-		wri.Header().Set("Retry-After", strconv.Itoa(int(rf.retry.Seconds())+1))
+		wri.Header().Set("Retry-After", strconv.Itoa(int((rf.retry+time.Second-1)/time.Second)))
 	}
 	wri.WriteHeader(rf.httpCode)
 	_ = json.NewEncoder(wri).Encode(map[string]string{"error": rf.code, "error_description": rf.desc})
@@ -414,7 +414,13 @@ func (r *route) issue(req *http.Request, c *Client) ([]byte, *refusal) {
 		if st := status.FromError(err); st.Code == http.StatusForbidden {
 			return nil, &refusal{http.StatusForbidden, errUnauthorizedClient, "the identity's credential was refused", err, 0}
 		}
-		return nil, serverError(fmt.Errorf("minting the credential: %w", err))
+		err = fmt.Errorf("minting the credential: %w", err)
+		if timeout, ok := status.AsSignerTimeout(err); ok {
+			// The cause has no place in RFC 6749's answer: the code, the text and
+			// Retry-After say it.
+			return nil, &refusal{timeout.Code, errTemporarilyUnavail, timeout.Error(), err, timeout.RetryAfter}
+		}
+		return nil, serverError(err)
 	}
 
 	// A token never outlives the credential issued with it.
