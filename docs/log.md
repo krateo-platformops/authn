@@ -19,6 +19,11 @@ Curated history, newest first. Durable decisions live in
   (`resolvers.ServiceAccountForSA`). From about ten sign-ins a second on, the list that was always current made each wait for up to 100 ms. A mapping that
   is deleted or changed still counts at once.
 
+## Unreleased — many sign-ins of one identity at once
+- **Fixed:** sign-ins of one identity that write its Secret at the same moment are repeated for up to 5 seconds, with a random pause, instead of 4 times
+  in a row (5 times for a delegated credential). When enough of them met, some were answered `500 IssuanceFailed`
+  ([behavior](./behavior.md#many-sign-ins-of-one-identity-at-once)).
+
 ## 2026-12-27 — 0.110.0: the request metrics and traces name authn's own addresses
 - **Changed:** `http.route` in `http.server.request.count`, `http.server.error.count` and `http.server.request.duration` is one of authn's own
   addresses, and is absent for any other path. A method that HTTP doesn't define is `_OTHER`. A request whose caller closed the connection before

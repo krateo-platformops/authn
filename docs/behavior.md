@@ -1218,6 +1218,13 @@ otherwise pass.
   another identity is refused (`UsernameUnavailable`), and the certificate just minted
   is neither stored nor returned (`storage.ErrClaimedByAnother`).
 
+### Many sign-ins of one identity at once
+All sign-ins of one identity write the same Secret, `<username>-clientconfig`, and each write replaces exactly the version it read. When several meet,
+one is stored and the others read the Secret again, check it again and repeat, for up to 5 seconds, with a random pause that grows from 10 to 250 ms
+(`storage/contention.go`). Every one of them gets its own certificate and token; the Secret holds the credential written last. The same goes for the
+delegated credential of one person and actor. If the Secret still changes after 5 seconds, the sign-in fails with `500 IssuanceFailed`, and a repeat may
+succeed.
+
 ### Audit records
 With `OTEL_LOGS_ENABLED` on (default `OTEL_ENABLED`, which the chart turns on), authn writes one audit record (audit
 library schema v1, AUDIT-4) per credential it writes for a verified caller, one per

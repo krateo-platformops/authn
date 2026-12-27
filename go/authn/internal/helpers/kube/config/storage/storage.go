@@ -299,10 +299,6 @@ func previousLogin(have *corev1.Secret, strategy Strategy) time.Time {
 	return at
 }
 
-// putAttempts bounds how often a write that lost a race with another one (a
-// conflict) is read again and repeated.
-const putAttempts = 4
-
 // ErrSessionEnded: the person's sign-in was ended (valid-after) after the
 // request that asks for this credential arrived. Nothing was stored. The
 // person signs in again.
@@ -417,7 +413,8 @@ func laterValidAfter(a, b string) string {
 // stores nothing (limitsToKeep). Two sign-ins of one person at the same moment
 // are the ordinary case of a conflict: both succeed.
 func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInfo, w Written) (Written, error) {
-	for attempt := 0; attempt < putAttempts; attempt++ {
+	race := newContention()
+	for {
 		have, err := secrets.Get(context.TODO(), st.rc, &core.SecretKeySelector{Name: sec.Name, Namespace: ns})
 		if err != nil {
 			return w, kerr.Wrap("reading the existing credential Secret", err)
@@ -433,7 +430,7 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 		sec.ResourceVersion = have.ResourceVersion
 
 		code, err := secrets.Update(context.TODO(), st.rc, sec)
-		if errors.IsConflict(err) {
+		if errors.IsConflict(err) && race.again() {
 			continue
 		}
 		if err != nil {
@@ -444,7 +441,6 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 		}
 		return written(w, "update", code, sec), nil
 	}
-	return written(w, "update", 409, nil), kerr.Wrap("updating the credential Secret", errors.NewConflict(corev1.Resource("secrets"), "", stderrors.New("kept changing")))
 }
 
 // limitsToKeep is the valid-after and the block (BlockedAnnotation) the
