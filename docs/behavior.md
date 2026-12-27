@@ -1515,6 +1515,20 @@ its short form), which authn records only when a trusted edge proxy established 
   audit records, metrics or traces is also a line of authn's own JSON log
   ([gotchas](./gotchas.md#how-to-tell-from-authns-log-whether-telemetry-leaves-it)).
 
+### Request metrics and traces
+
+With `OTEL_METRICS_ENABLED`, every request is in `http.server.request.count` and `http.server.request.duration`, and one answered
+with `5xx` also in `http.server.error.count` (`internal/telemetry/metrics_middleware.go`). Their attributes:
+
+| Attribute | Value |
+|---|---|
+| `http.route` | The address, when it is one of authn's own (`/oidc/login` for example); absent for any other path |
+| `http.request.method` | The method; `_OTHER` for one that HTTP doesn't define |
+| `http.response.status_code` | The status answered. `499` when the caller closed the connection before a `5xx` answer: nobody received it, and it isn't in `http.server.error.count` |
+
+With `OTEL_TRACING_ENABLED`, a request's server span has the same `http.route` and status code, and `499` is no error there. The span is named
+after the address, or after the method when the path isn't one of authn's own; `url.path` has the path as it was sent. `/health` has no span.
+
 ### Checking a username for a new identity
 
 `POST /usernames/check`, on the internal listener only, answers whether a username could be

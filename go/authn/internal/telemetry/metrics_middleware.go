@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -18,6 +19,13 @@ import (
 // If wrapped anyway with metrics off, the no-op meter makes every record a
 // cheap no-op — but the off-path in main.go skips wrapping entirely so the
 // handler chain stays byte-identical.
+//
+// The attributes, by the semantic conventions:
+//   - http.route is the pattern the route table reports (MatchedRoute), and is
+//     absent for a path that isn't one of authn's;
+//   - http.request.method is _OTHER for a method HTTP doesn't define;
+//   - http.response.status_code is the status written: 499 for a caller that
+//     has gone (Answered).
 func MetricsMiddleware(next http.Handler) http.Handler {
 	meter := otel.Meter("github.com/krateo-platformops/authn")
 
@@ -40,14 +48,18 @@ func MetricsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
+		var route string
 		sw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(sw, r)
+		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), routeKey{}, &route)))
 
-		attrs := metric.WithAttributes(
-			attribute.String("http.request.method", r.Method),
-			attribute.String("http.route", r.URL.Path),
+		set := []attribute.KeyValue{
+			attribute.String("http.request.method", Method(r.Method)),
 			attribute.Int("http.response.status_code", sw.status),
-		)
+		}
+		if route != "" {
+			set = append(set, attribute.String("http.route", route))
+		}
+		attrs := metric.WithAttributes(set...)
 
 		requestCount.Add(r.Context(), 1, attrs)
 		duration.Record(r.Context(), time.Since(start).Seconds(), attrs)

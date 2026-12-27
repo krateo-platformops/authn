@@ -6,6 +6,7 @@ import (
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/authn/internal/auditlog"
+	"github.com/krateo-platformops/authn/internal/telemetry"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -24,6 +25,7 @@ func Serve(all []Route, log zerolog.Logger) http.Handler {
 			if req.URL.Path != route.Pattern() {
 				continue
 			}
+			telemetry.MatchedRoute(req.Context(), route.Pattern())
 
 			if req.Method != route.Method() {
 				allow = append(allow, route.Method())
