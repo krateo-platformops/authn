@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -40,7 +41,11 @@ func getConfig(rc *rest.Config, name string) (*oauth2.Config, *core.ObjectRef, e
 		return nil, nil, status.Failed(CauseOAuthConfigLookupFailed, fmt.Errorf("unable to resolve OAuth configuration: %w", err))
 	}
 
-	sec, err := secrets.Get(context.Background(), rc, ghc.Spec.ClientSecretRef)
+	sec, err := secrets.GetReferenced(context.Background(), rc, "spec.clientSecretRef", ghc.Spec.ClientSecretRef)
+	if errors.Is(err, secrets.ErrNotOwnNamespace) {
+		return nil, nil, status.FailedPrivately(CauseClientSecretLookupFailed, errors.New("the OAuthConfig can't be used"),
+			fmt.Errorf("OAuthConfig %q: %w", name, err))
+	}
 	if err != nil {
 		return nil, nil, status.Failed(CauseClientSecretLookupFailed, fmt.Errorf("unable to read the client secret: %w", err))
 	}

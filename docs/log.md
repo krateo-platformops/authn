@@ -21,7 +21,30 @@ Curated history, newest first. Durable decisions live in
 - **Changed:** authn's Role gets `update` on the `/status` of the three kinds in its own namespace, and the kinds have a status subresource: the
   `authn-crds` of the same release first. With an older one the condition is missing and nothing else changes.
 
-## Unreleased — an upgrade refuses no request
+## 2026-12-26 — 0.107.0: usernames given to nobody new, and Secrets only from authn's own namespace
+- **Added:** `usernames.refusedPrefixes` and `usernames.refusedParts`, two lists of beginnings and parts of usernames that no person is given
+  ([behavior](./behavior.md#usernames-given-to-nobody-new)). Both are empty by default, and then nothing changes. The lists apply to names nobody
+  holds. Finish or withdraw open invitations with such names before you set them. Set the same lists on every component that hands out names.
+- **Added:** the reason `Reserved` of a basic `User`'s condition `NameAvailable`, for a name on one of the lists.
+- **Changed:** a Secret reference in a `User`, `LDAPConfig`, `OAuthConfig` or `OIDCConfig` must name authn's own namespace. With another one, or an
+  empty one, the sign-in is refused before the Secret is read, and the log says which field to correct
+  ([behavior](./behavior.md#secrets-the-objects-refer-to)). The chart gives authn no right to read Secrets elsewhere, so nothing changes for an
+  installation with the chart's own rights.
+
+**Upgrading.** If authn was given rights to Secrets in another namespace, move the Secrets that its sign-in objects refer to into authn's
+namespace first, and correct the references. This lists the references to change. It reads the objects, not the Secrets; `krateo-system`
+stands for authn's namespace:
+
+```sh
+kubectl get -n krateo-system -o json users.basic.authn.krateo.io,ldapconfigs.ldap.authn.krateo.io,oauthconfigs.oauth.authn.krateo.io,oidcconfigs.oidc.authn.krateo.io \
+  | jq -r '.items[] | .metadata.namespace as $own | "\(.kind) \(.metadata.name)" as $object | .spec | to_entries[]
+    | select(.key | IN("passwordRef", "bindSecret", "tlsCA", "clientSecretRef", "clientSecret"))
+    | select(.value.namespace != $own) | "\($object): spec.\(.key) names \(.value.namespace)"'
+```
+
+An empty output means nothing to change.
+
+## 2026-12-26 — 0.106.0: an upgrade refuses no request
 - **Fixed:** a pod that is told to stop serves for 5 seconds more, and only then stops accepting. Kubernetes still sends it requests for a moment
   after the signal, and those were refused ([behavior](./behavior.md#how-a-pod-stops)).
 

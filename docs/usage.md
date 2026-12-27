@@ -102,7 +102,8 @@ a namespaced Role over Secrets/ConfigMaps and the config CRDs. Details:
 
 authn resolves every config CR (`User`, `ServiceAccount` mappings, `LDAPConfig`,
 `OAuthConfig`, `OIDCConfig`) **in its own operator namespace** (from `POD_NAMESPACE`,
-set by the chart to the release namespace). A CR created elsewhere is invisible.
+set by the chart to the release namespace). A CR created elsewhere is invisible. The
+Secrets a CR refers to must be in that namespace too.
 See the [examples](./examples.md).
 
 ## Rendering the chart locally

@@ -104,6 +104,10 @@ type idToken struct {
 	avatarURL         string
 }
 
+// errConfigUnusable is what the caller is told about a config whose fault only
+// the server log names.
+var errConfigUnusable = errors.New("the OIDCConfig can't be used")
+
 func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, error) {
 	if len(rest.IsValidPathSegmentName(name)) > 0 {
 		// No OIDCConfig can have this name; looking it up would fail client-side.
@@ -115,6 +119,8 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 	case apierrors.IsNotFound(err):
 		return &oidcConfig{}, status.CauseError{Code: http.StatusNotFound, Cause: CauseOIDCConfigNotFound,
 			Err: fmt.Errorf("OIDCConfig %q not found", name)}
+	case errors.Is(err, secrets.ErrNotOwnNamespace):
+		return &oidcConfig{}, status.FailedPrivately(CauseOIDCConfigInvalid, errConfigUnusable, err)
 	case errors.Is(err, resolvers.ErrIssuerConflict):
 		return &oidcConfig{}, status.Failed(CauseIssuerConflict, err)
 	case errors.Is(err, resolvers.ErrDiscoveryFailed):
@@ -164,7 +170,10 @@ func getConfig(ctx context.Context, rc *rest.Config, name string) (*oidcConfig, 
 		res.Public = true
 		return res, nil
 	}
-	sec, err := secrets.Get(context.Background(), rc, ref)
+	sec, err := secrets.GetReferenced(context.Background(), rc, "spec.clientSecret", ref)
+	if errors.Is(err, secrets.ErrNotOwnNamespace) {
+		return res, status.FailedPrivately(CauseOIDCConfigInvalid, errConfigUnusable, fmt.Errorf("OIDCConfig %q: %w", name, err))
+	}
 	if err != nil {
 		return res, status.Failed(CauseClientSecretLookupFailed, fmt.Errorf("unable to read the client secret: %w", err))
 	}

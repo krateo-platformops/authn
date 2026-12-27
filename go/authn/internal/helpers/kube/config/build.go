@@ -282,6 +282,15 @@ func WithGroupNames(n GroupNames) GeneratorOption {
 	}
 }
 
+// WithRefusedNames sets the operator's rule about usernames nobody holds
+// (RefusedNames): Generate and GenerateStepUp refuse a person one it matches.
+// The zero rule refuses nothing.
+func WithRefusedNames(n RefusedNames) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.refusedNames = n
+	}
+}
+
 func CAData(v string) GeneratorOption {
 	return func(g *kubeconfigGenerator) {
 		g.caData = v
@@ -408,6 +417,8 @@ type kubeconfigGenerator struct {
 	reservedPrefixes []string
 	// groupNames is the operator's rule about group names (GroupNames).
 	groupNames GroupNames
+	// refusedNames is the operator's rule about usernames nobody holds.
+	refusedNames RefusedNames
 }
 
 // checkReserved refuses an identity that carries a group under one of the
@@ -482,7 +493,7 @@ func (g *kubeconfigGenerator) admit(strategy storage.Strategy, user userinfo.Inf
 	if g.lookupErr != nil {
 		return "", fmt.Errorf("building the name guard's cluster client: %w", g.lookupErr)
 	}
-	guard := nameGuard{lookup: g.lookup, log: log, naming: g.naming}
+	guard := nameGuard{lookup: g.lookup, log: log, naming: g.naming, refused: g.refusedNames}
 	return guard.admit(context.Background(), strategy, user)
 }
 
