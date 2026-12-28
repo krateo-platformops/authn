@@ -631,9 +631,22 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   this service is, signed into its tokens as the `principal` claim
   (`serviceaccount.Principal`). Omitted: `service`.
 
-  authn looks these up by **listing the operator namespace** and matching
-  `serviceAccountRef` (`resolvers.ServiceAccountForSA`), not by name — a mapping's
-  name is the issued username and need not equal the SA name.
+  authn looks these up by `serviceAccountRef` in the **operator namespace**
+  (`resolvers.ServiceAccountForSA`), not by name — a mapping's name is the issued
+  username and need not equal the SA name.
+
+  On every route that takes a ServiceAccount token (`/serviceaccount/login`, `/delegate`,
+  `/usernames/*`, `/sessions/*`) a small index in memory (`resolvers.MappingIndex`), kept up to
+  date by a watch, gives the mapping's name. The index holds only names and references, and
+  it decides nothing: authn reads that mapping by its name and checks that it still
+  references the caller. A list of the namespace decides in every other case: the index
+  isn't filled yet, its watch is broken, it knows no mapping or several for the caller, or
+  the mapping it names is gone or changed. So a mapping that is created, changed or deleted
+  counts at the next login, and a broken watch only makes logins slower. One thing follows
+  the watch: a second mapping for the same ServiceAccount makes the login ambiguous
+  (`403 AmbiguousMapping`) once the watch has delivered it, normally at once; until then the
+  login gets the first mapping. authn's start and readiness don't wait for the index. The log
+  says `ServiceAccount mapping index ready` or `not ready`.
 
 ### `LDAPConfig` (`ldap.authn.krateo.io`) — `apis/authn/ldap/v1alpha1/types.go`
 - `spec.dialURL` (required), `spec.baseDN` (required).

@@ -13,11 +13,6 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// ServiceAccountForSA returns the ServiceAccount mapping whose spec.serviceAccountRef
-// matches the given Kubernetes ServiceAccount (namespace/name). The CR's existence is the
-// exchange allowlist: not-found means that SA may not exchange its token. The CR is looked
-// up by listing the operator namespace and matching the ref (a CR's name is the issued
-// username, which need not equal the SA name, so a name Get would not suffice).
 // ErrNoMapping and ErrAmbiguousMapping are returned (wrapped) by
 // ServiceAccountForSA so callers can tell an allowlist miss from an ambiguous
 // allowlist and from a failed lookup.
@@ -26,37 +21,38 @@ var (
 	ErrAmbiguousMapping = errors.New("ambiguous ServiceAccount mapping")
 )
 
-func ServiceAccountForSA(rc *rest.Config, saNamespace, saName string) (*sav1alpha1.ServiceAccount, error) {
-	ns, err := util.GetOperatorNamespace()
-	if err != nil {
-		return nil, fmt.Errorf("unable to resolve service namespace: %w", err)
+// ServiceAccountForSA returns the ServiceAccount mapping whose spec.serviceAccountRef
+// matches the given Kubernetes ServiceAccount (namespace/name). The CR's existence is the
+// exchange allowlist: not-found means that SA may not exchange its token. A CR's name is
+// the issued username, which need not equal the SA name, so it is found by its ref.
+//
+// index (nil for none) is asked for the mapping's name. The mapping is then read by that
+// name, which is always current, and must still reference the ServiceAccount, so one that
+// was deleted or changed counts at once. In every other case a list of the operator
+// namespace decides.
+func ServiceAccountForSA(rc *rest.Config, index *MappingIndex, saNamespace, saName string) (*sav1alpha1.ServiceAccount, error) {
+	references := func(m *sav1alpha1.ServiceAccount) bool {
+		ref := m.Spec.ServiceAccountRef
+		return ref != nil && ref.Namespace == saNamespace && ref.Name == saName
+	}
+	if name, ok := index.nameFor(saNamespace, saName); ok {
+		// Why the read failed doesn't matter: the list says what is so.
+		if m, err := ServiceAccountMappingGet(rc, name); err == nil && references(m) {
+			return m, nil
+		}
 	}
 
-	cli, err := client.New(rc, schema.GroupVersion{
-		Group:   sav1alpha1.Group,
-		Version: sav1alpha1.Version,
-	})
+	items, err := ServiceAccountMappings(context.Background(), rc)
 	if err != nil {
 		return nil, err
 	}
-
-	res := &sav1alpha1.ServiceAccountList{}
-	err = cli.Get().Resource("serviceaccounts").
-		Namespace(ns).
-		Do(context.Background()).
-		Into(res)
-	if err != nil {
-		return nil, kerr.Wrap("listing the ServiceAccount mappings", err)
-	}
-
 	var match *sav1alpha1.ServiceAccount
-	for i := range res.Items {
-		ref := res.Items[i].Spec.ServiceAccountRef
-		if ref != nil && ref.Namespace == saNamespace && ref.Name == saName {
+	for i := range items {
+		if references(&items[i]) {
 			if match != nil {
 				return nil, fmt.Errorf("%w: several ServiceAccount mappings reference the caller's ServiceAccount", ErrAmbiguousMapping)
 			}
-			match = &res.Items[i]
+			match = &items[i]
 		}
 	}
 	if match == nil {
@@ -90,8 +86,9 @@ func ServiceAccountMappingGet(rc *rest.Config, name string) (*sav1alpha1.Service
 }
 
 // ServiceAccountMappings lists every ServiceAccount mapping in the operator
-// namespace as stored. authn reads them per login; this is for the one check
-// at start (a reserved prefix a mapping's group already falls under).
+// namespace as stored: for a login whose mapping the index doesn't tell
+// (ServiceAccountForSA), and for the one check at start (a reserved prefix a
+// mapping's group already falls under).
 func ServiceAccountMappings(ctx context.Context, rc *rest.Config) ([]sav1alpha1.ServiceAccount, error) {
 	ns, err := util.GetOperatorNamespace()
 	if err != nil {

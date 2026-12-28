@@ -159,7 +159,7 @@ must mount a **projected** token (`TokenRequest`) bound to authn's audience.
 A TokenReview-authenticated SA still only exchanges if a
 `serviceaccount.authn.krateo.io/ServiceAccount` CR's `spec.serviceAccountRef` matches
 it; the CR's existence **is** the allowlist, and no match → `403`
-(`resolvers.ServiceAccountForSA`, `resolvers/serviceaccount.go:19-58`). Two further
+(`resolvers.ServiceAccountForSA`, `resolvers/serviceaccount.go:24-62`). Two further
 traps: (1) the mapping is looked up **only in the operator namespace** (see above),
 so a mapping created elsewhere is invisible and the exchange is rejected; (2) if two
 mappings reference the same SA, the lookup is **ambiguous and errors out** rather

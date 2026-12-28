@@ -11,6 +11,7 @@ import (
 	"github.com/krateo-platformops/authn/apis/core"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
 	"github.com/krateo-platformops/authn/internal/helpers/restaction"
 	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/krateo-platformops/authn/internal/routes"
@@ -46,12 +47,15 @@ type routeOptions struct {
 	PreviousKeys           []jwks.Key
 	JwtDuration            time.Duration
 	ServiceAccountAudience string
-	BasicDecoySecret       *core.SecretKeySelector
-	SelfUsername           string
-	SnowplowURL            string
-	Healthy                *int32
-	Version                string
-	ServiceName            string
+	// MappingIndex finds the mapping of a caller's ServiceAccount without a list;
+	// nil lists the mappings at each call.
+	MappingIndex     *resolvers.MappingIndex
+	BasicDecoySecret *core.SecretKeySelector
+	SelfUsername     string
+	SnowplowURL      string
+	Healthy          *int32
+	Version          string
+	ServiceName      string
 	// Audit records credential issuance (AUDIT-4). Nil records nothing.
 	Audit *auditlog.Recorder
 	// Naming is how session Secrets are named (AUTHN_EXACT_USERNAMES,
@@ -145,6 +149,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
 		Audience:            o.ServiceAccountAudience,
+		MappingIndex:        o.MappingIndex,
 	}))
 
 	// Agent delegation (AUDIT-6): a service that opted in exchanges a person's
@@ -309,7 +314,7 @@ func pamRoute(o routeOptions) (routes.Route, error) {
 // sessionsOptions are the end, unblock and logout routes': the Person store is the
 // recorder's, nil when people.namespace is empty.
 func sessionsOptions(o routeOptions) sessionsroute.Options {
-	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, Naming: o.Naming, Audit: o.Audit.WithNaming(o.Naming)}
+	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex, Naming: o.Naming, Audit: o.Audit.WithNaming(o.Naming)}
 	if o.People != nil {
 		opts.People = o.People.Store
 	}
@@ -362,17 +367,17 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 	all := []routes.Route{
 		// Whether a username could be given to a new identity, for an
 		// access-request controller that opted in (spec.usernameCheck).
-		usernames.Route(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
+		usernames.Route(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
 			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames}),
 		// Which usernames belong to an identity, for a service that opted in
 		// (spec.usernameLookup), authn#279.
-		usernames.LookupRoute(o.RestConfig, usernames.LookupOptions{Audience: o.ServiceAccountAudience, Audit: o.Audit}),
+		usernames.LookupRoute(o.RestConfig, usernames.LookupOptions{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex, Audit: o.Audit}),
 		// A username reserved for an identity before its first sign-in, and
 		// the reservation released while nobody has signed in under it, for
 		// a service that opted in (spec.usernameReserve).
-		usernames.ReserveRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
+		usernames.ReserveRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
 			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, People: o.People}),
-		usernames.ReleaseRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience,
+		usernames.ReleaseRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
 			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People}),
 		// A person's sign-in ended, the person blocked, the block lifted, for a
 		// service that opted in (spec.sessionEnd), authn#260.
@@ -396,6 +401,7 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 func delegateOptions(o routeOptions) delegate.Options {
 	return delegate.Options{
 		Audience:     o.ServiceAccountAudience,
+		MappingIndex: o.MappingIndex,
 		PrivateKey:   o.PrivateKey,
 		KeyID:        o.KeyID,
 		PreviousKeys: o.PreviousKeys,

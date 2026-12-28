@@ -114,7 +114,7 @@ func (r *reservation) Handler() http.HandlerFunc {
 		if r.release() {
 			what = "username release"
 		}
-		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.Audience, func(v serviceaccount.Verified) {
+		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.MappingIndex, r.opts.Audience, func(v serviceaccount.Verified) {
 			if v.User == "" {
 				return
 			}
