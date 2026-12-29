@@ -317,7 +317,7 @@ code.
 ### How a pod stops
 When Kubernetes tells a pod to stop, authn answers requests for 5 seconds more (`stopServers`, `listeners.go`): Kubernetes takes the
 pod out of its Services at the same moment, and requests still reach it until every node knows. `/health` answers `503` from the
-signal on. Then authn stops accepting and finishes the requests it has, all within 30 seconds of the signal. The leader's
+signal on. Then authn stops accepting and finishes the requests it has, all within 30 seconds of the signal, and delivers the audit records, metrics and traces that still wait, for up to 20 seconds more. The chart gives the pod 60 seconds (`terminationGracePeriodSeconds`). The leader's
 work ends at the signal, so another replica takes over at once.
 
 ### The running line
@@ -1556,7 +1556,8 @@ its short form), which authn records only when a trusted edge proxy established 
   `krateo.audit.recorded=true`. A failed export never blocks a login: the records wait
   in memory and the delivery is repeated until the collector takes them. `krateo.audit.queue.not_sent` counts the
   records given up on, by `reason` (`queue_full`, `refused`, `too_large`, `shutdown`), and a record with the action
-  `audit.gap` says how many were missing, from when to when. A failed export of
+  `audit.gap` says how many were missing, from when to when. `krateo.audit.queue.waiting` is how many records wait now, and
+  `krateo.audit.queue.waiting.oldest_age` the age of the oldest in seconds; both are 0 when none waits. A failed export of
   audit records, metrics or traces is also a line of authn's own JSON log
   ([gotchas](./gotchas.md#how-to-tell-from-authns-log-whether-telemetry-leaves-it)).
 

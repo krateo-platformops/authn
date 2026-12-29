@@ -90,6 +90,8 @@ func newAuditProvider(res *resource.Resource, exporter sdklog.Exporter, scope st
 		audit.WithQueueRequest(audit.QueueMaxRecords, auditRequestBytes),
 		// Writing a record never holds up the sign-in it is about.
 		audit.WithQueueWait(0),
+		// The Reporter writes the lines for an outage and its end.
+		audit.WithQueueStateLog(false),
 		audit.WithQueueGapReporter(func(ctx context.Context, g audit.Gap) {
 			r.Gap(g, q.NotSentBy(g.Reason))
 			gaps.Emit(ctx, audit.GapEvent(g))

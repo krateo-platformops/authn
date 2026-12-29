@@ -10,6 +10,13 @@
       "title": "Replica count",
       "minimum": 0
     },
+    "terminationGracePeriodSeconds": {
+      "type": "integer",
+      "title": "Time to stop",
+      "default": 60,
+      "minimum": 30,
+      "description": "Seconds Kubernetes lets a pod stop before it kills it. authn needs up to 50: 30 for its requests and 20 to deliver the audit records, metrics and traces that still wait."
+    },
     "image": {
       "type": "object",
       "title": "Image",

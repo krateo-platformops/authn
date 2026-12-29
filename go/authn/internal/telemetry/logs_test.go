@@ -367,6 +367,46 @@ func TestAFullQueueHoldsNobodyUpAndSaysHowManyAreMissing(t *testing.T) {
 	require.NoError(t, lp.Shutdown(ctxFor(t, 10*time.Second)))
 }
 
+// What waits is a number while the receiver is away, and 0 when nothing does.
+func TestWaitingRecordsAreAMetric(t *testing.T) {
+	rc := newReceiver(t, status(http.StatusServiceUnavailable))
+	reader := sdkmetric.NewManualReader()
+	lp, _, _ := auditLogTo(t, rc, audit.WithQueueBackoff(5*time.Millisecond, 20*time.Millisecond),
+		audit.WithQueueMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))))
+	waiting := func() (records int64, age float64) {
+		var rm metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(context.Background(), &rm))
+		records, age = -1, -1
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				switch m.Name {
+				case audit.MetricQueueWaiting:
+					records = m.Data.(metricdata.Gauge[int64]).DataPoints[0].Value
+				case audit.MetricQueueWaitingOldestAge:
+					age = m.Data.(metricdata.Gauge[float64]).DataPoints[0].Value
+				}
+			}
+		}
+		return records, age
+	}
+	records, age := waiting()
+	assert.Zero(t, records, "from the start")
+	assert.Zero(t, age)
+
+	emit(lp, 0, 7)
+	time.Sleep(20 * time.Millisecond)
+	records, age = waiting()
+	assert.EqualValues(t, 7, records)
+	assert.Positive(t, age)
+
+	rc.set(took)
+	require.NoError(t, lp.ForceFlush(ctxFor(t, 10*time.Second)))
+	records, age = waiting()
+	assert.Zero(t, records)
+	assert.Zero(t, age)
+	require.NoError(t, lp.Shutdown(ctxFor(t, 10*time.Second)))
+}
+
 // With the receiver away, a shutdown ends within its time and says in authn's
 // own log how many records were not delivered.
 func TestShutdownWithoutAReceiverEndsInTime(t *testing.T) {

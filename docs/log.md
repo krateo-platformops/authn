@@ -14,7 +14,13 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — a limit for the sign-ins worked on at a time
+## Unreleased — how many audit records wait, and more time to stop
+- **Added:** the metrics `krateo.audit.queue.waiting` and `krateo.audit.queue.waiting.oldest_age` (audit library 0.36.0): how many audit records wait
+  for the collector, and for how long the oldest has ([behavior](./behavior.md#audit-records)).
+- **Changed:** a pod that stops tries to deliver what waits for up to 15 seconds, before 7. The chart gives it 60 seconds to stop
+  (`terminationGracePeriodSeconds`), before Kubernetes' default of 30.
+
+## 0.113.0 — a limit for the sign-ins worked on at a time
 - **Added:** `signInLimit.people` and `signInLimit.services`, how many sign-ins one pod works on at a time. One more is answered `503` with the cause
   `SignInLimitReached` and `Retry-After` at once. Both are 0, no limit, by default ([behavior](./behavior.md#too-many-sign-ins-at-a-time)).
 - **Added:** the metric `authn.signin.limit.refused`, by `kind`, and the log line `sign-ins refused: the limit at a time is reached`.

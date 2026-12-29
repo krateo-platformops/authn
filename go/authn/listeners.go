@@ -151,7 +151,9 @@ func shutdownServers(ctx context.Context, servers ...*http.Server) error {
 }
 
 // How a pod stops: it serves for stopAfter more, and all its requests are done
-// within stopWithin, both counted from the signal.
+// within stopWithin, both counted from the signal. The flush follows
+// (flushTimeout). The chart's terminationGracePeriodSeconds is longer than the
+// two together: Kubernetes kills the pod at its end.
 const (
 	stopAfter  = 5 * time.Second
 	stopWithin = 30 * time.Second
@@ -169,11 +171,11 @@ func stopServers(after, within time.Duration, servers ...*http.Server) error {
 
 // flushTimeout bounds the telemetry and audit flush at shutdown, which runs on
 // its own context after the servers have drained.
-const flushTimeout = 10 * time.Second
+const flushTimeout = 20 * time.Second
 
 // auditFlushTimeout is the audit records' part of flushTimeout. With a collector
 // that is away they take all of it, and the metrics still get the rest.
-const auditFlushTimeout = 7 * time.Second
+const auditFlushTimeout = 15 * time.Second
 
 // wrapListeners instruments all three handlers (each request is a server span
 // and counts in http.server.*, when those pipelines are opted in) and gives the
