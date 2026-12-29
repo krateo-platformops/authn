@@ -189,6 +189,8 @@ package and generated `zz_generated.deepcopy.go`:
 - `oauth.authn.krateo.io` → `OAuthConfig` (`apis/authn/oauth/v1alpha1/types.go`,
   which inlines the base `ConfigSpec` from `apis/authn/oauth/types.go` and adds
   `restActionRef` + `graphics`)
+- `person.authn.krateo.io` → `Person` (`apis/authn/person/v1alpha1/types.go`): what authn knows
+  about a name, written by authn only ([behavior](./behavior.md#the-person-object))
 
 Shared field types (`Graphics`, `ObjectRef`, `SecretKeySelector`) live in
 `apis/core/core.go`. The rendered manifests are committed under `crds/` and shipped
