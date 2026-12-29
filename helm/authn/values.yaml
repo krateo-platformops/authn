@@ -509,6 +509,33 @@ delegation:
 groups:
   reserved: []
   requireFullPath: false
+  # Who may write a basic User or a ServiceAccount mapping in authn's namespace, and which groups each may give. RBAC says who may
+  # write one; it can't say with which groups. Checked by the API server (a ValidatingAdmissionPolicy, Kubernetes 1.30 or later) at
+  # a create, and at an update that changes the groups, a User's password reference, whom a mapping is for or what it may do, or that
+  # enables a disabled User.
+  # Objects that exist stay valid, and can be labelled, disabled and deleted.
+  writers:
+    # off: no limit. report: a write that would be refused goes through, with a warning to the writer and an entry in the API server's
+    # audit log. refuse: it is refused, and the refusal says why. Use report first.
+    mode: "off"
+    # Groups (as paths, each with everything below it) that no groupPrefixes entry ever covers: a writer needs the group itself in groups.
+    # "/admins" protects "admins", "/admins" and "/admins/a"; "/org/leads" protects "leads" too.
+    protected: []
+    # Everybody who writes these objects, which ones, and the groups each may give; nobody else may write one. Name the cluster's administrators
+    # and every chart that creates a User or a mapping, whose writer is the ServiceAccount that installs it.
+    allowed: []
+    # - name: portal-chart
+    #   # who: usernames, beginnings of a username (a ServiceAccount whose name carries a version), groups of the platform
+    #   users: []
+    #   userPrefixes: ["system:serviceaccount:example-system:portals-v"]
+    #   userGroups: []
+    #   # which objects: names of a User (its username) or a mapping, or beginnings of one with "*" at the end; "*" alone: every name
+    #   names: ["admin"]
+    #   # which groups: groups exactly as they are written in spec.groups, and beginnings of one; neither: only objects without a group
+    #   groups: ["admins"]
+    #   groupPrefixes: ["example:"]
+    #   # which of these a mapping may have: clientAssertion, delegation, sessionEnd, usernameCheck, usernameLookup, usernameReserve
+    #   mappingRights: []
 
 # Usernames given to nobody new, for an installation that keeps names of a certain form for itself.
 #   refusedPrefixes: beginnings, such as "team-".

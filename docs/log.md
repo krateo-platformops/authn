@@ -14,10 +14,14 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — delegated tokens without a credential, by audience
+## 0.116.0 — delegated tokens without a credential, by audience
 - **Added:** `spec.delegation.tokenOnlyAudiences` on a `ServiceAccount` mapping: a delegated token for one of these audiences is issued without a client
   certificate and without a Secret, for a target that makes no Kubernetes call for the person. Every check of the exchange stays. Empty by default
   ([behavior](./behavior.md#serviceaccount-serviceaccountauthnkrateoio--apisauthnserviceaccountv1alpha1typesgo)). It needs the `authn-crds` of the same release.
+
+## 0.116.0 — who may write Users and ServiceAccount mappings
+- **Added:** `groups.writers` (chart, off by default): the installation lists who may write a basic User or a ServiceAccount mapping in
+  authn's namespace, which ones, and which groups each may give. It can only report at first ([rbac](./rbac.md#who-may-write-users-and-serviceaccount-mappings)).
 
 ## 0.115.0 — the sign-in page doesn't wait for a provider that is away
 - **Fixed:** while an identity provider doesn't answer, `GET /strategies` waits for it up to 10 seconds once, and then 1 second at most, while authn asks it
