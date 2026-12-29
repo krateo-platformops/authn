@@ -347,7 +347,7 @@
             }
           },
           "503": {
-            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up. SignerTimeout: no certificate was issued in time, and the code is used up. Start the sign-in again after Retry-After.",
+            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up, so send the same request again after Retry-After. SignerTimeout: no certificate was issued in time, and the code is used up, so start the sign-in again after Retry-After.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -467,7 +467,7 @@
             }
           },
           "503": {
-            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up. SignerTimeout: no certificate was issued in time, and the code is used up. Start the sign-in again after Retry-After.",
+            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up, so send the same request again after Retry-After. SignerTimeout: no certificate was issued in time, and the code is used up, so start the sign-in again after Retry-After.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -587,7 +587,7 @@
             }
           },
           "503": {
-            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up. SignerTimeout: no certificate was issued in time, and the code is used up. Start the sign-in again after Retry-After.",
+            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up, so send the same request again after Retry-After. SignerTimeout: no certificate was issued in time, and the code is used up, so start the sign-in again after Retry-After.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
