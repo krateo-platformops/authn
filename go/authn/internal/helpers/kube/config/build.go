@@ -56,6 +56,12 @@ type Generator interface {
 	// requested as at least MinCertDuration. The returned notAfter is the
 	// granted expiry, which bounds the delegated token.
 	GenerateDelegated(strategy storage.Strategy, user userinfo.Info, actor, claim string, ttl time.Duration, opts ...IssueOption) (Issued, error)
+
+	// CheckDelegated runs the checks GenerateDelegated runs before it mints
+	// anything, and mints and stores nothing: for a delegated token issued
+	// without a credential (spec.delegation.tokenOnlyAudiences). Such a token
+	// is refused exactly where one with a credential is.
+	CheckDelegated(strategy storage.Strategy, user userinfo.Info, actor string, opts ...IssueOption) error
 }
 
 // MinCertDuration is the shortest certificate the CSR API issues: it refuses
@@ -677,10 +683,21 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 	if userInfo.GetUserName() != "" && actor != "" {
 		target = storage.DelegatedSecretName(userInfo.GetUserName(), actor, userInfo.GetGroups())
 	}
+	if err := g.CheckDelegated(strategy, userInfo, actor, opts...); err != nil {
+		return Issued{Secret: g.wouldWrite(target)}, err
+	}
 	o := NewIssueOptions(opts...)
-	log := o.logger(g.log)
+	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal, Until: o.Until, Listener: o.Listener}, claim, o.logger(g.log))
+	if err != nil {
+		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
+	}
+	return Issued{NotAfter: notAfter, Secret: written}, nil
+}
+
+func (g *kubeconfigGenerator) CheckDelegated(strategy storage.Strategy, userInfo userinfo.Info, actor string, opts ...IssueOption) error {
+	o := NewIssueOptions(opts...)
 	if actor == "" {
-		return Issued{Secret: g.wouldWrite(target)}, status.Failed(status.CauseIssuanceFailed, errors.New("a delegated credential needs its actor"))
+		return status.Failed(status.CauseIssuanceFailed, errors.New("a delegated credential needs its actor"))
 	}
 	// The token's groups are the certificate's, as they are: a reserved one,
 	// which no delegated token carries, is refused rather than dropped, so the
@@ -688,14 +705,14 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 	// drops reserved groups as it builds the identity, so a dropped one is
 	// refused too: the caller's groups weren't the ones it would mint.
 	if len(userInfo.DroppedGroups()) > 0 {
-		return Issued{Secret: g.wouldWrite(target)}, status.Failed(status.CauseIssuanceFailed,
+		return status.Failed(status.CauseIssuanceFailed,
 			fmt.Errorf("a delegated credential can't carry a %s group", userinfo.ReservedGroupPrefix))
 	}
 	if err := g.checkReserved(userInfo, o.ScopedGroup); err != nil {
-		return Issued{Secret: g.wouldWrite(target)}, err
+		return err
 	}
-	if err := g.checkGroups(strategy, userInfo, groupsDelegated, log); err != nil {
-		return Issued{Secret: g.wouldWrite(target)}, err
+	if err := g.checkGroups(strategy, userInfo, groupsDelegated, o.logger(g.log)); err != nil {
+		return err
 	}
 	// The scoped delegated identity's one group is a delegation policy's, which
 	// checkReserved vetted; every other delegated credential carries a person's
@@ -703,17 +720,10 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 	// they were issued.
 	if o.ScopedGroup == "" {
 		if err := g.groupNames.check(strategy, userInfo); err != nil {
-			return Issued{Secret: g.wouldWrite(target)}, err
+			return err
 		}
 	}
-	if err := requireDelegatedMarker(userInfo); err != nil {
-		return Issued{Secret: g.wouldWrite(target)}, err
-	}
-	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal, Until: o.Until, Listener: o.Listener}, claim, log)
-	if err != nil {
-		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
-	}
-	return Issued{NotAfter: notAfter, Secret: written}, nil
+	return requireDelegatedMarker(userInfo)
 }
 
 // CheckAdmit runs o's admission checks (Admit) on user, in order, and returns

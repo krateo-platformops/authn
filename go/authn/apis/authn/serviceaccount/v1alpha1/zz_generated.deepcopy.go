@@ -60,6 +60,11 @@ func (in *Delegation) DeepCopyInto(out *Delegation) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.TokenOnlyAudiences != nil {
+		in, out := &in.TokenOnlyAudiences, &out.TokenOnlyAudiences
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.SubjectAudiences != nil {
 		in, out := &in.SubjectAudiences, &out.SubjectAudiences
 		*out = make([]string, len(*in))

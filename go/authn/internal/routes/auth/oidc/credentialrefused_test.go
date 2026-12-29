@@ -35,6 +35,10 @@ func (g refusedGenerator) GenerateDelegated(storage.Strategy, userinfo.Info, str
 	return config.Issued{}, g.err
 }
 
+func (g refusedGenerator) CheckDelegated(storage.Strategy, userinfo.Info, string, ...config.IssueOption) error {
+	return g.err
+}
+
 type refusedBody struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`

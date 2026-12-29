@@ -108,6 +108,10 @@ func (g *gen) GenerateDelegated(storage.Strategy, userinfo.Info, string, string,
 	panic("not used")
 }
 
+func (g *gen) CheckDelegated(storage.Strategy, userinfo.Info, string, ...kubeconfig.IssueOption) error {
+	panic("not used")
+}
+
 type rig struct {
 	t       *testing.T
 	api     *api

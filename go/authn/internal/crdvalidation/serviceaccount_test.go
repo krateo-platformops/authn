@@ -159,6 +159,36 @@ func TestServiceAccountDelegationValidation(t *testing.T) {
 			}
 			return ctx
 		}).
+		Assess("tokenOnlyAudiences", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
+			dyn, err := dynamic.NewForConfig(cfg.Client().RESTConfig())
+			require.NoError(t, err)
+			client := dyn.Resource(mappings).Namespace(namespace)
+			for name, tc := range map[string]struct {
+				audiences, tokenOnly []any
+				ok                   bool
+			}{
+				"to-one-of-them": {strs("a", "b"), strs("b"), true},
+				"to-all":         {strs("a", "b"), strs("b", "a"), true},
+				"to-empty":       {strs("a"), strs(), true},
+				"to-empty-alone": {nil, strs(), true},
+				"to-another":     {strs("a"), strs("b"), false},
+				"to-one-more":    {strs("a"), strs("a", "b"), false},
+				"to-alone":       {nil, strs("a"), false},
+			} {
+				d := map[string]any{"allowed": true, "tokenOnlyAudiences": tc.tokenOnly}
+				if tc.audiences != nil {
+					d["audiences"] = tc.audiences
+				}
+				_, err := client.Create(ctx, mapping(name, d), metav1.CreateOptions{})
+				if tc.ok {
+					require.NoError(t, err, name)
+					continue
+				}
+				require.Error(t, err, name)
+				require.Contains(t, err.Error(), "tokenOnlyAudiences may only list values of audiences", name)
+			}
+			return ctx
+		}).
 		Assess("subject-token sources", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
 			dyn, err := dynamic.NewForConfig(cfg.Client().RESTConfig())
 			require.NoError(t, err)

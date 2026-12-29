@@ -30,8 +30,10 @@ type delegatedCall struct {
 type fakeGenerator struct {
 	mu    sync.Mutex
 	calls []delegatedCall
-	grant time.Duration
-	err   error
+	// checks are the identities CheckDelegated was asked about.
+	checks []delegatedCall
+	grant  time.Duration
+	err    error
 }
 
 func (g *fakeGenerator) Generate(storage.Strategy, userinfo.Info, ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
@@ -59,6 +61,14 @@ func (g *fakeGenerator) GenerateDelegated(strategy storage.Strategy, u userinfo.
 	}
 	written.StatusCode, written.UID, written.ResourceVersion = 201, "uid-delegated", "1"
 	return kubeconfig.Issued{NotAfter: time.Now().Add(grant), Secret: written}, nil
+}
+
+func (g *fakeGenerator) CheckDelegated(strategy storage.Strategy, u userinfo.Info, actor string, opts ...kubeconfig.IssueOption) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.checks = append(g.checks, delegatedCall{strategy: strategy, username: u.GetUserName(),
+		groups: append([]string{}, u.GetGroups()...), actor: actor, opts: kubeconfig.NewIssueOptions(opts...)})
+	return g.err
 }
 
 func (g *fakeGenerator) only() (delegatedCall, int) {

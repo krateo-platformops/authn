@@ -444,6 +444,10 @@ func (g *stepUpGenerator) GenerateDelegated(storage.Strategy, userinfo.Info, str
 	return kubeconfig.Issued{}, errors.New("a login never issues a delegated credential")
 }
 
+func (g *stepUpGenerator) CheckDelegated(storage.Strategy, userinfo.Info, string, ...kubeconfig.IssueOption) error {
+	return errors.New("a login never issues a delegated credential")
+}
+
 // A confidential client is held to the PKCE rule on /oidc/stepup too: with no
 // X-Code-Verifier the step-up is refused 400 MissingCodeVerifier, and the
 // token endpoint is never called.

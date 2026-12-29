@@ -627,6 +627,15 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   that fails is `500 IssuanceFailed`, and no token is issued. Its write is its own audit
   record, `authn.delegate.credential`, next to the `authn.delegate` decision. The sweep
   deletes it once expired (`authn.delegate.expired`), as it does a step-up credential.
+  **`tokenOnlyAudiences[]`** lists those of `audiences[]` whose tokens are issued without a
+  delegated credential, for a target that makes no Kubernetes call for the person: such a
+  call would find no certificate. No certificate is requested, no Secret is written and no
+  `authn.delegate.credential` is recorded; the `authn.delegate` record is the same.
+  `config.CheckDelegated` runs the checks that `GenerateDelegated` runs before it mints, so
+  the exchange is refused alike, and an ended sign-in or a blocked person gets no token
+  either. The cluster's admission policies don't see the exchange, since there is no
+  certificate request and no Secret for them to refuse. The CRD's CEL rule refuses an entry
+  that isn't in `audiences[]`, and an entry never allows an audience by itself.
 - `spec.principal` (optional, `agent` | `controller` | `service`) — the kind of identity
   this service is, signed into its tokens as the `principal` claim
   (`serviceaccount.Principal`). Omitted: `service`.
