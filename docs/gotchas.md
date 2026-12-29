@@ -392,7 +392,7 @@ set, which is where the exporters then send), so a wrong endpoint is seen at onc
 **A failed delivery of audit records is repeated.** The records wait in memory, up to 16 MiB of their content or 20,000,
 and authn repeats the delivery until the collector takes them. A sign-in never waits for this. Lost are the records that
 find the queue full, those a collector refuses, and those still waiting when authn stops: at shutdown it tries for
-7 seconds. So correct a wrong endpoint before you restart authn. A restart of the collector can now show as a pair of
+15 seconds. So correct a wrong endpoint before you restart authn. A restart of the collector can now show as a pair of
 lines, failed and works again, with `recordsLost: 0`.
 
 A collector can take a batch and reject some of its records (OTLP partial success). That is an

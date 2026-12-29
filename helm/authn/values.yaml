@@ -10,6 +10,11 @@ global:
 
 replicaCount: 1
 
+# How long Kubernetes lets a pod stop before it kills it. authn finishes its requests
+# (up to 30 seconds) and then delivers the audit records, metrics and traces that still
+# wait (up to 20 seconds more). It ends as soon as it is done.
+terminationGracePeriodSeconds: 60
+
 image:
   registry: ghcr.io
   repository: krateo-platformops/authn
