@@ -1,7 +1,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "authn.fullname" . }}-{{ .Release.Namespace }}
+  name: {{ printf "%s-%s" (include "authn.fullname" .) .Release.Namespace | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 rules:
@@ -68,7 +68,7 @@ rules:
   resources:
   - namespaces
   resourceNames:
-  - {{ .Release.Namespace }}
+  - {{ .Release.Namespace | quote }}
   verbs:
   - get
 {{- if (.Values.delegation).policies }}
@@ -96,7 +96,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "authn.fullname" . }}-group-{{ .Release.Namespace }}
+  name: {{ printf "%s-group-%s" (include "authn.fullname" .) .Release.Namespace | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 rules:

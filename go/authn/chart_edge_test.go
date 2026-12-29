@@ -138,7 +138,7 @@ func TestChartEdgeSwitchOn(t *testing.T) {
 
 	var edge string
 	for _, doc := range strings.Split(out, "\n---\n") {
-		if strings.Contains(doc, "name: authn-edge\n") && strings.Contains(doc, "kind: NetworkPolicy") {
+		if strings.Contains(doc, "name: \"authn-edge\"\n") && strings.Contains(doc, "kind: NetworkPolicy") {
 			edge = doc
 		}
 	}

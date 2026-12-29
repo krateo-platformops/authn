@@ -25,11 +25,13 @@
         "registry": {
           "type": "string",
           "title": "Registry",
-          "default": "ghcr.io"
+          "default": "ghcr.io",
+          "pattern": "^([a-zA-Z0-9\\[][-._:/a-zA-Z0-9\\[\\]]*)?$"
         },
         "repository": {
           "type": "string",
-          "title": "Repository"
+          "title": "Repository",
+          "pattern": "^([a-zA-Z0-9][-._:/@a-zA-Z0-9]*)?$"
         },
         "pullPolicy": {
           "type": "string",
@@ -43,7 +45,8 @@
         "tag": {
           "type": "string",
           "title": "Tag",
-          "description": "Overrides the image tag whose default is the chart appVersion."
+          "description": "Overrides the image tag whose default is the chart appVersion.",
+          "pattern": "^([a-zA-Z0-9_][-._a-zA-Z0-9]*(@sha256:[a-f0-9]{64})?)?$"
         }
       }
     },
@@ -55,7 +58,8 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
           }
         },
         "required": [
@@ -64,10 +68,12 @@
       }
     },
     "nameOverride": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^([a-z0-9][-.a-z0-9]*)?$"
     },
     "fullnameOverride": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^([a-z0-9][-.a-z0-9]*)?$"
     },
     "serviceAccount": {
       "type": "object",
@@ -87,7 +93,8 @@
           }
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
         }
       },
       "if": {
@@ -228,7 +235,8 @@
                   ]
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
                 }
               }
             }
@@ -267,7 +275,8 @@
               ]
             },
             "name": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
             }
           }
         }
@@ -804,12 +813,14 @@
                   "name": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 253
+                    "maxLength": 253,
+                    "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
                   },
                   "key": {
                     "type": "string",
                     "default": "secretHash",
-                    "minLength": 1
+                    "minLength": 1,
+                    "pattern": "^[-._a-zA-Z0-9]+$"
                   },
                   "namespace": {
                     "type": "string",
@@ -830,7 +841,8 @@
                   "name": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 253
+                    "maxLength": 253,
+                    "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
                   },
                   "namespace": {
                     "type": "string",
@@ -1009,7 +1021,8 @@
           "type": "boolean"
         },
         "className": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
         },
         "annotations": {
           "type": "object",
@@ -1024,7 +1037,8 @@
             "additionalProperties": false,
             "properties": {
               "host": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^((\\*\\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
               },
               "paths": {
                 "type": "array",
@@ -1051,12 +1065,14 @@
             "additionalProperties": false,
             "properties": {
               "secretName": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
               },
               "hosts": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^((\\*\\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
                 }
               }
             }
@@ -1196,17 +1212,20 @@
         "signKeySecretName": {
           "type": "string",
           "title": "JWT sign key secret name",
-          "description": "Name of the Secret holding the PEM-encoded RSA private key (created by the installer umbrella before authn)."
+          "description": "Name of the Secret holding the PEM-encoded RSA private key (created by the installer umbrella before authn).",
+          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
         },
         "signKeySecretKey": {
           "type": "string",
           "title": "JWT sign key secret key",
-          "description": "Key inside that Secret whose value is the PEM private key; it is also the mounted filename."
+          "description": "Key inside that Secret whose value is the PEM private key; it is also the mounted filename.",
+          "pattern": "^[-._a-zA-Z0-9]*$"
         },
         "mountPath": {
           "type": "string",
           "title": "JWT signing key mount path",
-          "description": "Directory the Secret is mounted into. The container reads <mountPath>/<signKeySecretKey> (exposed as JWT_SIGN_KEY_FILE)."
+          "description": "Directory the Secret is mounted into. The container reads <mountPath>/<signKeySecretKey> (exposed as JWT_SIGN_KEY_FILE).",
+          "pattern": "^(/[^:\\x00-\\x1f]*)?$"
         },
         "kid": {
           "type": "string",
@@ -1237,13 +1256,15 @@
                 "type": "string",
                 "minLength": 1,
                 "title": "Secret name",
-                "description": "Secret holding the PEM key: the retired private key or its public half."
+                "description": "Secret holding the PEM key: the retired private key or its public half.",
+                "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
               },
               "secretKey": {
                 "type": "string",
                 "title": "Secret key",
                 "description": "Key inside that Secret; default private.pem.",
-                "default": "private.pem"
+                "default": "private.pem",
+                "pattern": "^[-._a-zA-Z0-9]*$"
               }
             }
           }
@@ -1258,7 +1279,8 @@
         "imageRegistry": {
           "type": "string",
           "title": "Image registry",
-          "description": "Registry-host override applied to every image (mirror / air-gapped installs). Replaces the per-image registry host; repository paths are preserved."
+          "description": "Registry-host override applied to every image (mirror / air-gapped installs). Replaces the per-image registry host; repository paths are preserved.",
+          "pattern": "^([a-zA-Z0-9\\[][-._:/a-zA-Z0-9\\[\\]]*)?$"
         }
       }
     },

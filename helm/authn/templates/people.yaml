@@ -13,7 +13,7 @@ besides the policy and its binding.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ $ns }}
+  name: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
   annotations:
@@ -23,8 +23,8 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "authn.fullname" . }}-people
-  namespace: {{ $ns }}
+  name: {{ printf "%s-people" (include "authn.fullname" .) | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 rules:
@@ -37,25 +37,25 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "authn.fullname" . }}-people
-  namespace: {{ $ns }}
+  name: {{ printf "%s-people" (include "authn.fullname" .) | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "authn.fullname" . }}-people
+  name: {{ printf "%s-people" (include "authn.fullname" .) | quote }}
 subjects:
 - kind: ServiceAccount
-  name: {{ include "authn.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "authn.serviceAccountName" . | quote }}
+  namespace: {{ .Release.Namespace | quote }}
 ---
 # What a reader of the people objects is given: bind it to who needs it. Bound to nobody here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "authn.fullname" . }}-people-reader
-  namespace: {{ $ns }}
+  name: {{ printf "%s-people-reader" (include "authn.fullname" .) | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 rules:
@@ -69,7 +69,7 @@ rules:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: {{ include "authn.fullname" . }}-people-writers
+  name: {{ printf "%s-people-writers" (include "authn.fullname" .) | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 spec:
@@ -99,11 +99,11 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: {{ include "authn.fullname" . }}-people-writers
+  name: {{ printf "%s-people-writers" (include "authn.fullname" .) | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 spec:
-  policyName: {{ include "authn.fullname" . }}-people-writers
+  policyName: {{ printf "%s-people-writers" (include "authn.fullname" .) | quote }}
   validationActions: ["Deny"]
   matchResources:
     namespaceSelector:

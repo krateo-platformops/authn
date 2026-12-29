@@ -4,7 +4,7 @@ metadata:
   # suffixed with the namespace (like the ClusterRoles) to avoid colliding with the
   # release-named Role that Krateo's composition-dynamic-controller pre-creates when
   # this chart is installed as a Composition.
-  name: {{ include "authn.fullname" . }}-{{ .Release.Namespace }}
+  name: {{ printf "%s-%s" (include "authn.fullname" .) .Release.Namespace | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 rules:

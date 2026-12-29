@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — text fields of the chart are checked and quoted
+- **Changed:** text fields of the chart are checked and quoted. A name, a host, a Secret key, an image reference or `jwt.mountPath` without the right
+  form is refused by the schema: names are lower case, and a digest in `image.tag` is `sha256`. A text that looks like a number or a boolean stays a text.
+
 ## Unreleased — who may write Users and ServiceAccount mappings
 - **Added:** `groups.writers` (chart, off by default): the installation lists who may write a basic User or a ServiceAccount mapping in
   authn's namespace, which ones, and which groups each may give. It can only report at first ([rbac](./rbac.md#who-may-write-users-and-serviceaccount-mappings)).
