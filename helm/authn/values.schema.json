@@ -437,6 +437,154 @@
           "title": "Require full-path groups",
           "default": false,
           "description": "true: every group an identity source (ldap, oauth, oidc) sends must start with \"/\", else the identity is refused 403 GroupNameNotAllowed. authn's own markers and administrator-provisioned identities are exempt. For LDAP set the LDAPConfig's spec.groupPrefix."
+        },
+        "writers": {
+          "type": "object",
+          "title": "Who may write a User or a ServiceAccount mapping, and with which groups",
+          "additionalProperties": false,
+          "description": "Who may write a basic User or a ServiceAccount mapping in authn's namespace, and which groups each may give, checked by the API server at a create and at an update that changes what the object gives or to whom (a ValidatingAdmissionPolicy, Kubernetes 1.30 or later). Objects that exist stay valid.",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "title": "Mode",
+              "default": "off",
+              "enum": [
+                "off",
+                "report",
+                "refuse"
+              ],
+              "description": "off: no limit. report: a write that would be refused goes through, with a warning to the writer and an entry in the API server's audit log. refuse: it is refused."
+            },
+            "protected": {
+              "type": "array",
+              "default": [],
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^(/[^/]+)+$"
+              },
+              "title": "Protected groups",
+              "description": "Groups as paths, each with everything below it, that no groupPrefixes entry covers: a writer needs the group itself in groups. /admins protects admins, /admins and /admins/a, /org/leads protects leads too, in any case."
+            },
+            "allowed": {
+              "type": "array",
+              "title": "Writers",
+              "default": [],
+              "maxItems": 64,
+              "description": "Everybody who writes these objects, which ones, and the groups each may give. Nobody else may write one.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "names"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "description": "A name for this entry, for people."
+                  },
+                  "users": {
+                    "type": "array",
+                    "default": [],
+                    "maxItems": 32,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "description": "Usernames."
+                  },
+                  "userPrefixes": {
+                    "type": "array",
+                    "default": [],
+                    "maxItems": 16,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "pattern": "^system:serviceaccount:[a-z0-9]([-a-z0-9]*[a-z0-9])?:[a-z0-9][-a-z0-9.]*$"
+                    },
+                    "description": "Beginnings of a ServiceAccount's username: the namespace and at least one character of the name."
+                  },
+                  "userGroups": {
+                    "type": "array",
+                    "default": [],
+                    "maxItems": 16,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "not": {
+                        "enum": [
+                          "system:authenticated",
+                          "system:unauthenticated",
+                          "system:serviceaccounts"
+                        ]
+                      }
+                    },
+                    "description": "Groups of the writer. Not one that everybody has."
+                  },
+                  "names": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 253,
+                      "pattern": "^([a-z0-9][-a-z0-9.]*)?\\*?$"
+                    },
+                    "description": "Names of the Users and mappings it may write, or beginnings of one with \"*\" at the end. \"*\" alone: every name."
+                  },
+                  "groups": {
+                    "type": "array",
+                    "default": [],
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "description": "Groups it may give, exactly as written in spec.groups."
+                  },
+                  "groupPrefixes": {
+                    "type": "array",
+                    "default": [],
+                    "maxItems": 16,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "description": "Beginnings of groups it may give. They never cover a protected group."
+                  },
+                  "mappingRights": {
+                    "type": "array",
+                    "default": [],
+                    "maxItems": 6,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "clientAssertion",
+                        "delegation",
+                        "sessionEnd",
+                        "usernameCheck",
+                        "usernameLookup",
+                        "usernameReserve"
+                      ]
+                    },
+                    "description": "Which of these fields a mapping it writes may have."
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
