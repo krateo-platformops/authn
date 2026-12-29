@@ -364,3 +364,60 @@ func TestSignInPageCacheAsksAgainSoonAfterAnOutage(t *testing.T) {
 		})
 	}
 }
+
+// The sign-in page waits only once for a provider that is away: after that it
+// gets the last outcome soon, while the provider is asked in the background. A
+// provider that is back is listed at once.
+func TestSignInPageDoesNotWaitForAProviderThatIsAway(t *testing.T) {
+	var fetches atomic.Int32
+	var hang atomic.Bool
+	release := make(chan struct{})
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := fetches.Add(1)
+		if hang.Load() {
+			<-release
+		}
+		if n == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": discoveredIssuer})
+	}))
+	t.Cleanup(idp.Close)
+	c := NewSignInPageCache(nil)
+	assert.Equal(t, SignInPageWait, c.outageWait)
+	c.outageWait = 50 * time.Millisecond
+	var ahead atomic.Int64
+	base := time.Now()
+	c.now = func() time.Time { return base.Add(time.Duration(ahead.Load())) }
+	ask := func() (DiscoveryEndpointResponse, error) { return c.discovery(context.Background(), nil, idp.URL) }
+
+	_, err := ask()
+	require.ErrorIs(t, err, ErrProviderUnavailable)
+
+	// The outcome is no longer kept, and the provider hangs.
+	hang.Store(true)
+	ahead.Store(int64(SignInPageOutageTTL + time.Second))
+	for range 3 {
+		start := time.Now()
+		_, err = ask()
+		require.ErrorIs(t, err, ErrProviderUnavailable)
+		assert.Less(t, time.Since(start), 5*time.Second)
+		at, ok := RetryAt(err)
+		require.True(t, ok)
+		assert.Equal(t, c.now().Add(SignInPageOutageTTL), at)
+	}
+	assert.EqualValues(t, 2, fetches.Load(), "one fetch in the background, shared")
+
+	// It answers after all: the fetch nobody waits for any more fills the cache.
+	close(release)
+	require.Eventually(t, func() bool { doc, err := ask(); return err == nil && doc.Issuer == discoveredIssuer }, 5*time.Second, 5*time.Millisecond)
+	assert.EqualValues(t, 2, fetches.Load())
+}
+
+// Only the sign-in page's cache gives up early: a token exchange needs the
+// answer itself.
+func TestATokenExchangeWaitsForTheProvider(t *testing.T) {
+	assert.Zero(t, NewTokenKeysResolver(nil).outageWait)
+	assert.Zero(t, NewDiscoveryCache(nil).outageWait)
+}
