@@ -112,6 +112,18 @@ data:
   {{- with (.Values.usernames).refusedParts }}
   AUTHN_USERNAMES_REFUSED_PARTS: {{ . | toJson | quote }}
   {{- end }}
+  {{- /* The sign-ins worked on at a time: see values.yaml, signInLimit. Without a limit nothing is rendered. */}}
+  {{- range $k := list "AUTHN_SIGNIN_LIMIT_PEOPLE" "AUTHN_SIGNIN_LIMIT_SERVICES" }}
+  {{- if hasKey ($.Values.env | default dict) $k }}
+  {{- fail (printf "env.%s is set: set signInLimit.people and signInLimit.services instead, which render it (a ConfigMap can't hold the key twice)" $k) }}
+  {{- end }}
+  {{- end }}
+  {{- with (.Values.signInLimit).people }}
+  AUTHN_SIGNIN_LIMIT_PEOPLE: {{ . | int64 | quote }}
+  {{- end }}
+  {{- with (.Values.signInLimit).services }}
+  AUTHN_SIGNIN_LIMIT_SERVICES: {{ . | int64 | quote }}
+  {{- end }}
   # The groups whose holders must prove a second factor: see values.yaml, secondFactor.
   {{- if hasKey ($.Values.env | default dict) "AUTHN_SECOND_FACTOR_REQUIRED_GROUPS" }}
   {{- fail "env.AUTHN_SECOND_FACTOR_REQUIRED_GROUPS is set: set secondFactor.requiredGroups instead, which renders it (a ConfigMap can't hold the key twice)" }}

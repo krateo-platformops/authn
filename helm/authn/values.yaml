@@ -555,6 +555,20 @@ usernames:
 secondFactor:
   requiredGroups: []
 
+# How many sign-ins one pod works on at a time. One more is answered at once with 503, the cause
+# SignInLimitReached and Retry-After, before anything is done for it, instead of making all of them wait.
+#   people:   the logins (basic, ldap, oauth, oidc) and the step-up, together.
+#   services: /serviceaccount/login, /delegate, /delegate/token and /token, together.
+# 0, the default, is no limit. A sign-in holds its place until it is answered, also while authn waits
+# for the identity provider or for the cluster's signer, so leave room for slow ones. The whole
+# installation takes the number times its pods. Never limited: /health, /strategies, the keys, every
+# sign-out, /exchange and /pam/exchange (but the sign-in before them counts). Unset, the chart renders
+# nothing, so upgrading does not roll the pod for it. Set these values, never the env variables
+# AUTHN_SIGNIN_LIMIT_PEOPLE and AUTHN_SIGNIN_LIMIT_SERVICES: the chart refuses both.
+signInLimit:
+  people: 0
+  services: 0
+
 ingress:
   enabled: false
   className: ""

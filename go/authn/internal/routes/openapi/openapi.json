@@ -115,7 +115,7 @@
             }
           },
           "503": {
-            "description": "SignerTimeout: no certificate was issued in time; retry (Retry-After).",
+            "description": "SignInLimitReached (too many sign-ins at the moment; nothing was done), or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -221,7 +221,7 @@
             }
           },
           "503": {
-            "description": "SignerTimeout: no certificate was issued in time; retry (Retry-After).",
+            "description": "SignInLimitReached (too many sign-ins at the moment; nothing was done), or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -347,7 +347,7 @@
             }
           },
           "503": {
-            "description": "SignerTimeout: no certificate was issued in time; start the sign-in again after Retry-After, the code is used up.",
+            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up. SignerTimeout: no certificate was issued in time, and the code is used up. Start the sign-in again after Retry-After.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -467,7 +467,7 @@
             }
           },
           "503": {
-            "description": "SignerTimeout: no certificate was issued in time; start the sign-in again after Retry-After, the code is used up.",
+            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up. SignerTimeout: no certificate was issued in time, and the code is used up. Start the sign-in again after Retry-After.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -587,7 +587,7 @@
             }
           },
           "503": {
-            "description": "SignerTimeout: no certificate was issued in time; start the sign-in again after Retry-After, the code is used up.",
+            "description": "SignInLimitReached: too many sign-ins at the moment; nothing was done and the code is not used up. SignerTimeout: no certificate was issued in time, and the code is used up. Start the sign-in again after Retry-After.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -686,7 +686,7 @@
             }
           },
           "503": {
-            "description": "SignerTimeout: no certificate was issued in time; retry (Retry-After).",
+            "description": "SignInLimitReached (too many sign-ins at the moment; nothing was done), or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -789,7 +789,7 @@
             }
           },
           "503": {
-            "description": "SubjectKeyUnavailable, or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
+            "description": "SignInLimitReached (too many requests at the moment; nothing was done), SubjectKeyUnavailable, or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",
@@ -1394,7 +1394,7 @@
             }
           },
           "503": {
-            "description": "temporarily_unavailable: no certificate was issued in time; retry (Retry-After).",
+            "description": "temporarily_unavailable: too many sign-ins at the moment, or no certificate was issued in time; retry (Retry-After).",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",

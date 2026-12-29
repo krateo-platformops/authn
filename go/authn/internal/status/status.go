@@ -142,6 +142,15 @@ const CauseSignerTimeout CauseType = "SignerTimeout"
 // waits ended together don't all return at once to a signer that is behind.
 const signerRetryAfter = 5 * time.Second
 
+// CauseSignInLimitReached is shared by every sign-in with a limit: authn already
+// works on as many as it is set to (503, with Retry-After). Nothing was looked at
+// or done for the request, so the same one may succeed.
+const CauseSignInLimitReached CauseType = "SignInLimitReached"
+
+// signInLimitRetryAfter is the Retry-After of a SignInLimitReached: a sign-in
+// takes far less, and a caller that comes back at once would be refused again.
+const signInLimitRetryAfter = 5 * time.Second
+
 // CauseCredentialRefused is shared by every login, the step-up and the
 // delegation: a cluster admission policy (a webhook, a ValidatingAdmissionPolicy)
 // refused the write of the person's credential Secret. Retrying doesn't help.
@@ -370,6 +379,12 @@ func FailedPrivately(cause CauseType, public, private error) CauseError {
 func SignerTimedOut(private error) CauseError {
 	return CauseError{Code: http.StatusServiceUnavailable, Cause: CauseSignerTimeout,
 		Err: errors.New("no certificate was issued in time, try again"), Private: private, RetryAfter: signerRetryAfter}
+}
+
+// SignInLimitReached is the refusal (503) of a sign-in beyond the limit.
+func SignInLimitReached() CauseError {
+	return CauseError{Code: http.StatusServiceUnavailable, Cause: CauseSignInLimitReached,
+		Err: errors.New("too many sign-ins at the moment, try again"), RetryAfter: signInLimitRetryAfter}
 }
 
 // AsSignerTimeout returns the SignerTimedOut that err is or wraps, for a route

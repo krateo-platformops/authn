@@ -221,6 +221,12 @@ func write(wri http.ResponseWriter, rf *refusal) {
 	_ = json.NewEncoder(wri).Encode(map[string]string{"error": rf.code, "error_description": rf.desc})
 }
 
+// Unavailable answers err, a failure that may pass, in RFC 6749's format, for
+// what refuses a request before this route sees it.
+func Unavailable(wri http.ResponseWriter, err status.CauseError) {
+	write(wri, &refusal{err.Code, errTemporarilyUnavail, err.Error(), nil, err.RetryAfter})
+}
+
 // authenticate reads the request and authenticates its client by exactly one
 // method (RFC 6749 §2.3).
 func (r *route) authenticate(req *http.Request) (*Client, *refusal) {
