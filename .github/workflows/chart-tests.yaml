@@ -11,6 +11,7 @@ on:
       - go/authn/chart_*_test.go
       - go/authn/hack/edge-proof/**
       - go/authn/hack/chart-crd/**
+      - go/authn/hack/group-writers/**
       - go/authn/go.mod
       - .github/workflows/chart-tests.yaml
   push:
@@ -20,6 +21,7 @@ on:
       - go/authn/chart_*_test.go
       - go/authn/hack/edge-proof/**
       - go/authn/hack/chart-crd/**
+      - go/authn/hack/group-writers/**
       - go/authn/go.mod
       - .github/workflows/chart-tests.yaml
 
@@ -105,9 +107,16 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
           kind version
       - name: shellcheck
-        run: shellcheck -x go/authn/hack/chart-crd/chart-crd.sh go/authn/hack/people-policy/people-policy.sh
+        run: shellcheck -x go/authn/hack/chart-crd/chart-crd.sh go/authn/hack/people-policy/people-policy.sh go/authn/hack/group-writers/group-writers.sh
       - name: the generated CRD on kind
         run: go/authn/hack/chart-crd/chart-crd.sh
       # Who may write and delete a Person object, and that nobody deletes a Blocked one.
       - name: the people namespace's admission policy on kind
         run: go/authn/hack/people-policy/people-policy.sh
+      # Who may write a User or a ServiceAccount mapping, and with which groups.
+      - name: groups.writers on kind
+        run: go/authn/hack/group-writers/group-writers.sh
+      - name: groups.writers on the oldest Kubernetes it supports
+        env:
+          KIND_NODE_IMAGE: kindest/node:v1.30.13
+        run: go/authn/hack/group-writers/group-writers.sh

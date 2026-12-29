@@ -232,6 +232,63 @@ name or, for a family, a prefix ending in `:`. Names under `system:` are refused
 `groups.requireFullPath` on, every group an identity source sends has a `/`, so none of these can
 be sent by one at all; an LDAPConfig's `spec.groupPrefix` gives LDAP groups theirs.
 
+### Who may write Users and ServiceAccount mappings
+
+A `User` or a ServiceAccount mapping carries groups, and RBAC can't say which groups somebody may write into one. `groups.writers`
+can, with two `ValidatingAdmissionPolicy` objects for the release namespace (Kubernetes 1.30 or later). It is off by default:
+
+```yaml
+groups:
+  writers:
+    mode: report          # off | report | refuse
+    protected: ["/admins"]
+    allowed:
+      - name: administrators
+        userGroups: ["kubeadm:cluster-admins"]
+        names: ["*"]
+        groups: ["admins"]
+        groupPrefixes: ["team-"]
+        mappingRights: [delegation, usernameCheck]
+      - name: portal-chart
+        userPrefixes: ["system:serviceaccount:example-system:portals-v"]
+        names: ["admin"]
+        groups: ["admins"]
+```
+
+- **Who:** `users`, `userPrefixes` and `userGroups` of an entry; one match is enough. Nobody else may write one of these objects,
+  also without a group. Cluster administrators have to be listed too, and so does the ServiceAccount that installs a chart with a
+  User or a mapping in it. A beginning in `userPrefixes` stands for every ServiceAccount of that namespace whose name starts with it.
+- **Which objects:** `names`, exact or a beginning with `*` at the end; `*` alone is every name. A User's name is its username, and a
+  binding or a delegation policy can name it directly: give `*` only to administrators. An entry doesn't limit which
+  ServiceAccount a mapping is for; a ServiceAccount in two mappings can't sign in.
+- **Which groups:** `groups` are exact, as written in `spec.groups`; `groupPrefixes` are beginnings. An entry with neither may write
+  only objects without a group. If several entries match a writer and the name, each group needs one that covers it.
+- **`protected`:** a beginning never covers one of these, only its exact name in `groups` does. `/admins` stands for `admins`,
+  `/admins` and everything below, in any case; `/org/leads` also for `leads`.
+- **`mappingRights`:** a mapping may have `clientAssertion`, `delegation`, `sessionEnd`, `usernameCheck`, `usernameLookup` or
+  `usernameReserve` only if they are listed here.
+- A group with an empty, `.` or `..` part, a `/` at the end, `%2e` or `%2f` is refused for every writer.
+- **An update is checked** when it changes the groups, a User's `passwordRef`, or any field of a mapping but its `displayName`, and
+  when it enables a disabled User. The writer then has to be allowed the groups and mapping rights the object had before, too: somebody
+  who may not give a group can't take it away either, but can disable the object, or delete it if RBAC allows. So take a group or a right
+  out of an entry only after the chart no longer uses it. Other updates and every delete go through, and objects that exist keep working.
+
+Switch it on in this order:
+
+1. Set `mode: report` and list the writers. Leave it on through at least one update of every chart that writes these objects. A writer
+   gets a warning with `GroupWriterNotAllowed` or `GroupNotPlain`; the API server's audit log has the same under
+   `validation.policy.admission.k8s.io/validation_failure`.
+2. Look once at the objects that exist: `kubectl -n <namespace> get users.basic.authn.krateo.io,serviceaccounts.serviceaccount.authn.krateo.io -o json | jq -r '.items[] | [.kind, .metadata.name, (.spec.groups // [] | join(" "))] | @tsv'`.
+   The policies don't check those.
+3. Set `mode: refuse`.
+
+To go back, set `mode: "off"`. Before going back to a chart without this setting, take `groups.writers` out of the values: the older
+chart refuses it. If the list shuts everybody out, a cluster administrator can still change the setting with Helm, or delete the two
+`ValidatingAdmissionPolicyBinding` objects whose names end in `-users-writers` and `-mappings-writers`; the next Helm upgrade creates them again.
+
+The policies don't cover who may write the Secret a User's password is in, request tokens for a mapped ServiceAccount, or write
+authn's sign-in configurations: give those rights only to administrators.
+
 ## See also
 
 - [behavior](./behavior.md) — the login/response contract and where each strategy sources

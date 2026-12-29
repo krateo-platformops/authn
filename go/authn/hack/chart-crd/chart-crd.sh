@@ -49,6 +49,8 @@ try accept edge-defaults '{"edge":{"port":8092,"clientAddress":{"enabled":false,
 try accept edge-on "{\"edge\":{\"clientAddress\":{\"enabled\":true},\"networkPolicy\":{\"from\":$PEERS}}}"
 try accept edge-managed-externally '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"managedExternally":true}}}'
 try accept groups-reserved '{"groups":{"reserved":["viewers","ops:","/team/ops:","Domain Admins"]}}'
+WRITER='"name":"a","userGroups":["platform"],"groups":["admins"],"groupPrefixes":["team-"]'
+try accept groups-writers "{\"groups\":{\"writers\":{\"mode\":\"report\",\"protected\":[\"/admins\"],\"allowed\":[{$WRITER,\"names\":[\"*\",\"team-*\"],\"mappingRights\":[\"delegation\"]}]}}}"
 try accept groups-require-full-path '{"groups":{"requireFullPath":true}}'
 try accept usernames-refused '{"usernames":{"refusedPrefixes":["team-"],"refusedParts":["-ops-"]}}'
 echo "== values that must be refused"
@@ -72,6 +74,10 @@ try accept edge-off-managed-and-peers "{\"edge\":{\"clientAddress\":{\"enabled\"
 try accept edge-on-managed-no-peers '{"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"from":[],"managedExternally":true}}}'
 try accept edge-on-peers-not-managed "{\"edge\":{\"clientAddress\":{\"enabled\":true},\"networkPolicy\":{\"from\":$PEERS,\"managedExternally\":false}}}"
 echo "== the ServiceAccount rule: create false needs a name (CEL)"
+try refuse groups-writers-no-names "{\"groups\":{\"writers\":{\"allowed\":[{$WRITER}]}}}"
+try refuse groups-writers-unknown-right "{\"groups\":{\"writers\":{\"allowed\":[{$WRITER,\"names\":[\"*\"],\"mappingRights\":[\"principal\"]}]}}}"
+try refuse groups-writers-everybody '{"groups":{"writers":{"allowed":[{"name":"a","names":["*"],"userGroups":["system:authenticated"]}]}}}'
+try refuse groups-writers-protected-no-path '{"groups":{"writers":{"protected":["admins"]}}}'
 try refuse sa-not-created-no-name '{"serviceAccount":{"create":false}}'
 try refuse sa-not-created-empty-name '{"serviceAccount":{"create":false,"name":""}}'
 try accept sa-not-created-named '{"serviceAccount":{"create":false,"name":"preexisting"}}'
