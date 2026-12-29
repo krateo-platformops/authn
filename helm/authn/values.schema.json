@@ -493,6 +493,30 @@
         }
       }
     },
+    "signInLimit": {
+      "type": "object",
+      "title": "Sign-ins at a time",
+      "additionalProperties": false,
+      "description": "How many sign-ins one pod works on at a time. One more is answered at once with 503, the cause SignInLimitReached and Retry-After. 0 is no limit.",
+      "properties": {
+        "people": {
+          "type": "integer",
+          "title": "People",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "The logins (basic, ldap, oauth, oidc) and the step-up, together. Rendered as AUTHN_SIGNIN_LIMIT_PEOPLE when it is not 0."
+        },
+        "services": {
+          "type": "integer",
+          "title": "Services",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "/serviceaccount/login, /delegate and /token, together. Rendered as AUTHN_SIGNIN_LIMIT_SERVICES when it is not 0."
+        }
+      }
+    },
     "loginTimes": {
       "type": "object",
       "title": "Sign-in times",

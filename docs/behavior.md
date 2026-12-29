@@ -845,6 +845,31 @@ authn's own certificate, which no request waits for, is in neither. The log has 
 - The line names nobody. Each request also has its own error line, with its `session.id`.
 - The message and the names of the fields don't change without a note in the [log](./log.md).
 
+### Too many sign-ins at a time
+
+`signInLimit` (off by default) bounds how many sign-ins one pod works on at a time (`internal/signinlimit`). One more is
+answered at once: `503` with the cause `SignInLimitReached` and `Retry-After: 5` (`/token`: `temporarily_unavailable`). Nothing
+is checked, asked of an identity provider, or stored for it, and the code of a redirect sign-in is not used up.
+
+- People (`/basic/login`, `/ldap/login`, `/oauth/login`, `/oidc/login`, `/oidc/stepup`) and services (`/serviceaccount/login`,
+  `/delegate`, `/delegate/token`, `/token`) have a limit each, so neither takes the other's places. All listeners of a pod share them.
+- Never limited: `/health`, `/strategies`, the keys, every sign-out and ending of a session, the `/usernames` routes,
+  `/exchange` and `/pam/exchange`. The sign-in and the step-up before a break-glass exchange do count.
+- A sign-in holds its place until it is answered, also while authn waits for the identity provider or the cluster's signer. Its
+  body is read before it takes one (up to 1 MiB).
+- The limit doesn't tell callers apart: whoever sends many requests, also with wrong passwords, takes places from others.
+  Limit requests per client in front of authn.
+
+To choose it, multiply the sign-ins a second one pod should take by the seconds a slow one lasts: 20 a second at 2 seconds are
+40 places. A limit that is reached in ordinary use turns people away for nothing.
+
+A refused sign-in has no audit record: authn doesn't know who asked. The counter `authn.signin.limit.refused` (unit `{request}`,
+attribute `kind`: `people` or `services`) counts them, and the log has one line in 10 seconds at most, with how many it stands for:
+
+```json
+{"level":"warn","service":"authn","cause":"SignInLimitReached","people":12,"services":0,"time":1798300800,"message":"sign-ins refused: the limit at a time is reached"}
+```
+
 ### Kubernetes TokenReview API (intra-service auth)
 The `/serviceaccount/login` strategy validates the caller's projected ServiceAccount
 token by creating a `TokenReview` (`authentication.k8s.io`) with the expected

@@ -31,6 +31,7 @@ import (
 	sessionsroute "github.com/krateo-platformops/authn/internal/routes/sessions"
 	"github.com/krateo-platformops/authn/internal/routes/token"
 	"github.com/krateo-platformops/authn/internal/routes/usernames"
+	"github.com/krateo-platformops/authn/internal/signinlimit"
 	xcontext "github.com/krateo-platformops/plumbing/context"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"k8s.io/client-go/kubernetes"
@@ -102,6 +103,9 @@ type routeOptions struct {
 	// AudienceExchange is the allow-list of POST /exchange. Nil or empty (the
 	// default) serves no such route.
 	AudienceExchange *exchange.Config
+	// SignInLimit bounds the sign-ins worked on at a time, on all listeners
+	// together (signInLimit); nil limits none.
+	SignInLimit *signinlimit.Limiter
 	// Now is the audience exchange's clock for tests; nil is time.Now.
 	Now func() time.Time
 }
@@ -126,23 +130,29 @@ type PAMConfig struct {
 // TestPublicSurface (routes_test.go) pins this list and checks that no request
 // without a successful login gets key material back.
 func buildRoutes(o routeOptions) ([]routes.Route, error) {
+	// The sign-ins share the places of their kind. Everything else is never
+	// limited: the health, the keys, the strategies, every sign-out, and the
+	// exchanges that need a step-up token, break-glass among them.
+	person := func(r routes.Route) routes.Route { return o.SignInLimit.Route(signinlimit.People, r, nil) }
+	service := func(r routes.Route) routes.Route { return o.SignInLimit.Route(signinlimit.Services, r, nil) }
+
 	all := []routes.Route{}
 	all = append(all, strategies.List(o.RestConfig, !o.BasicUnlisted))
 	all = append(all, health.Check(o.Healthy, o.Version, o.ServiceName))
 	all = append(all, jwks.Endpoint(&o.PrivateKey.PublicKey, o.KeyID, o.PreviousKeys...))
 
-	all = append(all, basic.Login(o.RestConfig, basic.LoginOptions{
+	all = append(all, person(basic.Login(o.RestConfig, basic.LoginOptions{
 		KubeconfigGenerator: o.Generator,
 		Audit:               o.Audit,
 		JwtDuration:         o.JwtDuration,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
 		DecoySecret:         o.BasicDecoySecret,
-	}))
+	})))
 
 	// Kubernetes intra-service auth: backend services exchange their own (audience-bound)
 	// ServiceAccount token (validated via TokenReview) for an authn JWT + clientconfig.
-	all = append(all, serviceaccount.Login(o.RestConfig, serviceaccount.LoginOptions{
+	all = append(all, service(serviceaccount.Login(o.RestConfig, serviceaccount.LoginOptions{
 		KubeconfigGenerator: o.Generator,
 		Audit:               o.Audit,
 		JwtDuration:         o.JwtDuration,
@@ -150,20 +160,20 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtKeyID:            o.KeyID,
 		Audience:            o.ServiceAccountAudience,
 		MappingIndex:        o.MappingIndex,
-	}))
+	})))
 
 	// Agent delegation (AUDIT-6): a service that opted in exchanges a person's
 	// authn JWT for a short-lived one naming the person as subject and itself
 	// as actor (RFC 8693). docs/design/agent-delegation.md.
-	all = append(all, delegate.Route(o.RestConfig, delegateOptions(o)))
+	all = append(all, service(delegate.Route(o.RestConfig, delegateOptions(o))))
 
-	all = append(all, ldap.Login(o.RestConfig, ldap.LoginOptions{
+	all = append(all, person(ldap.Login(o.RestConfig, ldap.LoginOptions{
 		KubeconfigGenerator: o.Generator,
 		Audit:               o.Audit,
 		JwtDuration:         o.JwtDuration,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
-	}))
+	})))
 
 	accessToken, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
 		Username:   o.SelfUsername,
@@ -191,30 +201,30 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		)
 	}
 
-	all = append(all, oauth.Login(restActionContext(), o.RestConfig, oauth.LoginOptions{
+	all = append(all, person(oauth.Login(restActionContext(), o.RestConfig, oauth.LoginOptions{
 		KubeconfigGenerator: o.Generator,
 		Audit:               o.Audit,
 		JwtDuration:         o.JwtDuration,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
-	}))
+	})))
 
-	all = append(all, oidc.Login(restActionContext(), o.RestConfig, oidc.LoginOptions{
+	all = append(all, person(oidc.Login(restActionContext(), o.RestConfig, oidc.LoginOptions{
 		KubeconfigGenerator: o.Generator,
 		Audit:               o.Audit,
 		JwtDuration:         o.JwtDuration,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
-	}))
+	})))
 
 	// Step-up (#49): a short-lived krateo:loa:2 credential for an OIDC login
 	// that proves a higher assurance level.
-	all = append(all, oidc.StepUp(restActionContext(), o.RestConfig, oidc.StepUpOptions{
+	all = append(all, person(oidc.StepUp(restActionContext(), o.RestConfig, oidc.StepUpOptions{
 		KubeconfigGenerator: o.Generator,
 		Audit:               o.Audit,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
-	}))
+	})))
 
 	// The break-glass exchange: a fresh step-up token for one approved Grant's
 	// credential. Served only when a credentials namespace is configured.
@@ -255,7 +265,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		Claims: sessionsroute.ClaimsReader(o.RestConfig, sessionsOptions(o)),
 	}))
 
-	all = append(all, token.Route(token.Options{
+	all = append(all, o.SignInLimit.Route(signinlimit.Services, token.Route(token.Options{
 		RestConfig:  o.RestConfig,
 		Clients:     o.OAuthClients,
 		BaseURL:     strings.TrimRight(o.PublicURL, "/"),
@@ -264,7 +274,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		Audit:       o.Audit,
 		PrivateKey:  o.PrivateKey,
 		KeyID:       o.KeyID,
-	}))
+	}), token.Unavailable))
 	all = append(all, discovery.Route(discoveryOptions(o)))
 	all = append(all, openapi.Route())
 
@@ -392,7 +402,7 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 	if o.InternalTLS {
 		d := delegateOptions(o)
 		d.ClientAssertions = true
-		all = append(all, delegate.Route(o.RestConfig, d))
+		all = append(all, o.SignInLimit.Route(signinlimit.Services, delegate.Route(o.RestConfig, d), nil))
 	}
 	return all
 }

@@ -40,6 +40,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/authn/internal/routes/pam"
 	"github.com/krateo-platformops/authn/internal/routes/token"
+	"github.com/krateo-platformops/authn/internal/signinlimit"
 	"github.com/krateo-platformops/authn/internal/stepupsweep"
 	"github.com/krateo-platformops/authn/internal/telemetry"
 	"github.com/krateo-platformops/authn/internal/uuid"
@@ -159,6 +160,10 @@ func main() {
 		"prefix of the break-glass certificate's O (the O is exactly one value: prefix, the grant's name, \":\", the grant's UID); must start with the reserved krateo:pam:")
 	pamStepUpMaxAge := flag.Duration("pam-stepup-max-age", env.Duration("AUTHN_PAM_STEPUP_MAX_AGE", pam.DefaultStepUpMaxAge),
 		"how old the step-up's auth_time may be for the break-glass exchange")
+	signInLimitPeople := flag.Int("signin-limit-people", env.Int("AUTHN_SIGNIN_LIMIT_PEOPLE", 0),
+		"how many sign-ins of people this process works on at a time; one more is answered 503 at once (0: no limit)")
+	signInLimitServices := flag.Int("signin-limit-services", env.Int("AUTHN_SIGNIN_LIMIT_SERVICES", 0),
+		"the same for services: /serviceaccount/login, /delegate and /token (0: no limit)")
 	pamTokenTTL := flag.Duration("pam-token-ttl", env.Duration("AUTHN_PAM_TOKEN_TTL", pam.DefaultTokenTTL),
 		"longest life of a break-glass token (never past its grant)")
 	requireFullPath := flag.Bool("require-full-path", env.Bool("AUTHN_REQUIRE_FULL_PATH", false),
@@ -401,6 +406,11 @@ func main() {
 	// ServiceAccount token lists the mappings.
 	mappingIndex := resolvers.NewMappingIndex(log)
 
+	signInLimit, err := signinlimit.New(signinlimit.Limits{People: *signInLimitPeople, Services: *signInLimitServices}, log)
+	if err != nil {
+		log.Fatal().Err(err).Msg("reading the limit of sign-ins at a time")
+	}
+
 	ro := routeOptions{
 		BasicUnlisted:          !*basicListed,
 		OAuthClients:           oauthClients.Clients,
@@ -416,6 +426,7 @@ func main() {
 		JwtDuration:            lifetime.JwtDuration,
 		ServiceAccountAudience: *serviceAccountAudience,
 		MappingIndex:           mappingIndex,
+		SignInLimit:            signInLimit,
 		BasicDecoySecret:       decoySecret,
 		SelfUsername:           *authnUsername,
 		SnowplowURL:            *snowplowURL,
@@ -675,6 +686,8 @@ func main() {
 	auditRec.FlushSummaries()
 	// And the certificate timeouts no line has reported yet.
 	issuance.Current().Flush()
+	// And the sign-ins refused by the limit.
+	signInLimit.Flush()
 	// After the servers, so the requests they drained have written their spans,
 	// metrics and records; and on a context of their own, since a forced
 	// shutdown means ctx has expired, and a flush on it would export nothing.

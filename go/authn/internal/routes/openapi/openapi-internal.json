@@ -880,7 +880,7 @@
             }
           },
           "503": {
-            "description": "SubjectKeyUnavailable, or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
+            "description": "SignInLimitReached (too many requests at the moment; nothing was done), SubjectKeyUnavailable, or SignerTimeout (no certificate was issued in time); retry (Retry-After).",
             "headers": {
               "Retry-After": {
                 "description": "Seconds until asking again is worthwhile.",

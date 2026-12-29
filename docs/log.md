@@ -14,7 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — a service's mapping is found without listing them all
+## Unreleased — a limit for the sign-ins worked on at a time
+- **Added:** `signInLimit.people` and `signInLimit.services`, how many sign-ins one pod works on at a time. One more is answered `503` with the cause
+  `SignInLimitReached` and `Retry-After` at once. Both are 0, no limit, by default ([behavior](./behavior.md#too-many-sign-ins-at-a-time)).
+- **Added:** the metric `authn.signin.limit.refused`, by `kind`, and the log line `sign-ins refused: the limit at a time is reached`.
+
+## 0.112.0 — a service's mapping is found without listing them all
 - **Changed:** `/serviceaccount/login`, `/delegate` and the routes under `/usernames` and `/sessions` find the caller's mapping through an index in memory, kept up to date by a watch, and reads that one mapping.
   They listed all mappings at each call. The mapping read is the current one, so a deleted or changed mapping still counts at once, and a list decides
   whenever the index can't tell ([behavior](./behavior.md#serviceaccount-serviceaccountauthnkrateoio--apisauthnserviceaccountv1alpha1typesgo)).
