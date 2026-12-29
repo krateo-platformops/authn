@@ -81,7 +81,7 @@ helm install authn oci://ghcr.io/krateo-platformops/charts/authn \
   (RS256) and publishes the matching **public** key at `/.well-known/jwks.json` — see
   [jwt-jwks](./jwt-jwks.md) for how validators (snowplow, agentgateway) consume it.
 - **CRDs before the app** — the app only *reads* the five `*.authn.krateo.io` CRDs
-  at request time, so a missing CRD does not block startup, but every login of that
+  that configure it, at request time, so a missing CRD does not block startup, but every login of that
   strategy fails until its CRD (and a config CR) exists. Install `authn-crds` first.
 - **`AUTHN_KUBECONFIG_SERVER_URL`** — the chart default (`https://kube-apiserver:6443`)
   is a placeholder; set it to the apiserver endpoint your users can actually reach,

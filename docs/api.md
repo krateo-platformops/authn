@@ -1,7 +1,7 @@
 ---
 type: API
 title: authn — API
-description: The five *.authn.krateo.io CRDs authn owns, the HTTP surface it serves publicly, and its internal listener.
+description: The six *.authn.krateo.io CRDs authn owns, the HTTP surface it serves publicly, and its internal listener.
 resource: serviceaccounts.serviceaccount.authn.krateo.io
 tags: [crd, http, login, strategies]
 timestamp: 2026-08-07T00:00:00Z
@@ -9,18 +9,18 @@ timestamp: 2026-08-07T00:00:00Z
 
 # API
 
-authn exposes two contracts: the **five CRDs** it owns (its configuration surface)
+authn exposes two contracts: the **six CRDs** it owns (five are its configuration, `Person` is what it knows)
 and the **HTTP surface** it serves. The exhaustive, code-traced version of this page
 is [behavior.md](./behavior.md); field-level pitfalls are in
 [gotchas.md](./gotchas.md).
 
 ## The CRDs
 
-Five namespaced CRD groups under `*.authn.krateo.io`, version `v1alpha1`, generated
+Six namespaced CRD groups under `*.authn.krateo.io`, version `v1alpha1`, generated
 from the Go types under [`go/authn/apis/`](../go/authn/apis/) (drift-gated in CI) and
 shipped by the [`authn-crds` chart](../helm/authn-crds/templates/). authn only
-**reads** them at request time, and only **in its operator namespace** (`POD_NAMESPACE`). It writes
-nothing of them but the conditions in the status of `User`, `LDAPConfig`, `OAuthConfig` and `OIDCConfig`.
+**reads** the five that configure it, at request time and only **in its operator namespace** (`POD_NAMESPACE`). It writes
+nothing of those but the conditions in the status of `User`, `LDAPConfig`, `OAuthConfig` and `OIDCConfig`.
 A Secret they refer to must be in that namespace too ([behavior](./behavior.md#secrets-the-objects-refer-to)).
 
 | CRD | Kind | Configures |

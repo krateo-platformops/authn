@@ -25,7 +25,7 @@ and one version line: image and charts ship together from a single plain-semver 
   `helm install oci://…`; the JWT signing-key Secret hard dependency.
 - [configuration](./configuration.md) — the whole config surface: values, the env
   ConfigMap contract, flags, OTel gates.
-- [api](./api.md) — the five `*.authn.krateo.io` CRDs and the HTTP surface.
+- [api](./api.md) — the six `*.authn.krateo.io` CRDs and the HTTP surface.
 - [jwt-jwks](./jwt-jwks.md) — RS256 signing, the JWKS endpoint, and how Snowplow /
   agentgateway consume it.
 - [certificate-renewal](./certificate-renewal.md) — authn's own certificate is renewed in
@@ -37,7 +37,7 @@ and one version line: image and charts ship together from a single plain-semver 
 - [examples](./examples.md) — the runnable examples under `examples/`.
 - [release](./release.md) — how a release ships (tag → image + charts on GHCR).
 - [log](./log.md) — curated history.
-- [llms.txt](./llms.txt) — the version-pinned agent index of this bundle.
+- [llms.txt](./llms.txt) — the index of this bundle for assistants: read the files at the tag you run.
 
 ## The internals corpus (code-traced, authoritative for internals)
 
@@ -46,8 +46,8 @@ Each claim in these cites `file:line` under `go/authn/` at this tag:
 - [architecture.md](./architecture.md) — how the service is built: `main.go` boot,
   the route table, the `Route` interface, the kubeconfig generator, the five auth
   packages. Read first for internals.
-- [behavior.md](./behavior.md) — the HTTP endpoints it serves, the five CRDs it
-  reads, the login/response contract, its integration contracts (snowplow
+- [behavior.md](./behavior.md) — the HTTP endpoints it serves, the CRDs it
+  reads and writes, the login/response contract, its integration contracts (snowplow
   RESTAction, Kubernetes CSR + TokenReview).
 - [gotchas.md](./gotchas.md) — real runtime pitfalls grounded in the code/config
   (RBAC traps, exact-match routing, OIDC token handling, the snowplow URL quirk).

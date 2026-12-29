@@ -236,7 +236,7 @@ be sent by one at all; an LDAPConfig's `spec.groupPrefix` gives LDAP groups thei
 
 - [behavior](./behavior.md) — the login/response contract and where each strategy sources
   username/groups (CN/O).
-- [api](./api.md) — the five `*.authn.krateo.io` CRDs, including `User.spec.groups`.
+- [api](./api.md) — the six `*.authn.krateo.io` CRDs, including `User.spec.groups`.
 - [gotchas](./gotchas.md#csr-rbac-is-mandatory--and-broad) — the CSR RBAC **authn itself**
   needs to mint certs (distinct from this guide).
 - [examples/basic-user](../examples/basic-user/README.md) — a `User` + password Secret.

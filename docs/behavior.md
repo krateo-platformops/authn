@@ -1,7 +1,7 @@
 ---
 type: API
 title: authn — runtime behavior (internals)
-description: The HTTP endpoints the running service exposes, the five CRDs it reads, the login/response contract and its integration contracts — traced to file:line.
+description: The HTTP endpoints the running service exposes, the CRDs it reads and writes, the login/response contract and its integration contracts — traced to file:line.
 resource: ghcr.io/krateo-platformops/authn
 tags: [internals, http, crd, code-traced]
 timestamp: 2026-08-07T00:00:00Z
@@ -506,8 +506,8 @@ branches they drive, not every line authn can log.
 
 ## CRDs it reads
 
-authn owns five namespaced CRDs (group `*.authn.krateo.io`, version `v1alpha1`),
-rendered under `crds/`. A request only **reads** them. The leader writes two conditions, for
+authn owns six namespaced CRDs (group `*.authn.krateo.io`, version `v1alpha1`),
+rendered under `crds/`. Five configure it, and a request only **reads** them; the sixth is [`Person`](#the-person-object). The leader writes two conditions, for
 people to read: `NameAvailable` on a `User` ([api](./api.md#is-a-users-name-its-own)) and
 [`ConnectionEncrypted`](#is-the-connection-encrypted). authn resolves the objects **in its operator namespace**
 (`POD_NAMESPACE`, `internal/helpers/kube/util/util.go:23-38`).

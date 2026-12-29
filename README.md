@@ -59,7 +59,7 @@ See [docs/configuration.md](docs/configuration.md). Most used:
 - [docs/overview.md](docs/overview.md) — what it does and how it works
 - [docs/usage.md](docs/usage.md) — how to install / consume it
 - [docs/configuration.md](docs/configuration.md) — the whole config surface
-- [docs/api.md](docs/api.md) — the five CRDs + the HTTP surface
+- [docs/api.md](docs/api.md) — the six CRDs + the HTTP surface
 - [docs/examples.md](docs/examples.md) — examples index
 - [docs/release.md](docs/release.md) — how a release ships
 - [docs/log.md](docs/log.md) — curated history
