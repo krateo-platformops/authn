@@ -14,11 +14,15 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — parameters for a translated sign-in button
+## 0.117.0 — parameters for a translated sign-in button
 - **Added:** `graphics.displayNameParams` on OIDCConfig, LDAPConfig and OAuthConfig: texts for the placeholders in the message of `displayNameKey`, such as
   `{name: Keycloak}`. `GET /strategies` passes them through ([behavior](./behavior.md)). It needs the `authn-crds` of the same release.
 
-## Unreleased — text fields of the chart are checked and quoted
+## 0.117.0 — a block carried over to the Secret has a valid-after
+- **Changed:** when the reconcile gives a session Secret the block its `Person` object has, it writes `authn.krateo.io/valid-after` in the same
+  update ([behavior](./behavior.md)).
+
+## 0.117.0 — text fields of the chart are checked and quoted
 - **Changed:** text fields of the chart are checked and quoted. A name, a host, a Secret key, an image reference or `jwt.mountPath` without the right
   form is refused by the schema: names are lower case, and a digest in `image.tag` is `sha256`. A text that looks like a number or a boolean stays a text.
 
