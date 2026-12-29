@@ -14,7 +14,7 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — the sign-in page doesn't wait for a provider that is away
+## 0.115.0 — the sign-in page doesn't wait for a provider that is away
 - **Fixed:** while an identity provider doesn't answer, `GET /strategies` waits for it up to 10 seconds once, and then 1 second at most, while authn asks it
   in the background. It waited up to 10 seconds again each time, also for people who sign in another way.
 

@@ -176,7 +176,7 @@ the basic route is called with `?d` (`basic/login.go:94-96`).
 
 ## API types & CRDs — `apis/`
 
-Five CRD groups under `authn.krateo.io` (`apis/authn/*`), each with a `v1alpha1`
+Six CRD groups under `authn.krateo.io` (`apis/authn/*`), each with a `v1alpha1`
 package and generated `zz_generated.deepcopy.go`:
 
 - `basic.authn.krateo.io` → `User` (`apis/authn/basic/v1alpha1/types.go`)

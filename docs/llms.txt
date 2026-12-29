@@ -1,11 +1,10 @@
-# authn — LLM doc index (pinned: 0.42.0)
-# One line per file; regenerate the pin on release. Read files at the tag that matches
-# the running build (chart version == image tag == the repo tag; no v prefix).
+# authn: LLM doc index. Read the files at the tag you run.
+# One line per file. The tag is the chart version and the image tag (no v prefix).
 docs/index.md: the map — what authn is + links to the bundle and the internals corpus
 docs/overview.md: what it does and how it works — five login strategies, CSR-minted identity, platform peers
 docs/usage.md: install via the Krateo installer pin or direct helm install oci://…; JWT-secret + RBAC dependencies
 docs/configuration.md: the whole config surface — values, env ConfigMap contract, flags, OTel gates
-docs/api.md: the five *.authn.krateo.io CRDs + the HTTP surface and login response contract
+docs/api.md: the six *.authn.krateo.io CRDs + the HTTP surface and login response contract
 docs/rbac.md: how the minted client cert (CN=username, O=groups) binds to Kubernetes RBAC — RoleBinding/ClusterRoleBinding with User/Group subjects; authn issues identity, never authors RBAC
 docs/jwt-jwks.md: RS256 signing + the JWKS endpoint (/.well-known/jwks.json) — key config, rotation, and how Snowplow/agentgateway consume it
 docs/certificate-renewal.md: requested vs granted cert lifetime; background renewal of authn-clientconfig; login JWT clamped to cert NotAfter; how long access lasts after a person is disabled in the identity provider (measured, authn#250); per-distribution verify script
@@ -19,13 +18,14 @@ examples/serviceaccount-mapping/README.md: ServiceAccount allowlist mapping for 
 examples/serviceaccount-mapping/manifest.yaml: the manifest — kubectl apply -f
 # Internals corpus (code-traced to file:line under go/authn/ at this tag; authoritative for internals):
 docs/architecture.md: how the service is built — main.go boot, route table, Route interface, kubeconfig generator, auth packages
-docs/behavior.md: the served endpoints, the five CRDs it reads, per-strategy validation, integration contracts
+docs/behavior.md: the served endpoints, the CRDs it reads and writes, per-strategy validation, integration contracts
 docs/gotchas.md: real runtime pitfalls — RBAC traps, exact-match routing, OIDC token handling, snowplow URL quirk
 docs/design/kubernetes-intra-service-auth.md: decision record (status: implemented, 0.23.0) — SA token → TokenReview → allowlist → JWT/clientconfig
 docs/design/agent-delegation.md: decision record (status: implemented, AUDIT-6) — delegated JWT naming the agent (act) and the human (sub) via RFC 8693 token exchange; §4.3 tokens for one recipient and a gateway that exchanges with a client assertion
+docs/design/namespace-scoped-delegation.md: decision record (status: implemented) — a trusted caller gets a short-lived identity for one namespace; the reserved group prefix
 # Source of truth beyond the docs:
 go/authn/main.go: server wiring — flags/env, route registration, telemetry, CORS, graceful shutdown
-go/authn/apis/: the Go types behind the five CRDs (User, ServiceAccount, LDAPConfig, OAuthConfig, OIDCConfig)
+go/authn/apis/: the Go types behind the six CRDs (User, ServiceAccount, LDAPConfig, OAuthConfig, OIDCConfig, Person)
 go/authn/crds/: the generated CRD manifests this repo owns (drift-gated in CI)
 go/authn/internal/routes/: the Route interface and every endpoint handler
 go/authn/testdata/: developer fixtures for every strategy (placeholder endpoints/credentials)

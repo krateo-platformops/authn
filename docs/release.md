@@ -101,5 +101,5 @@ change `apis/`, regenerate and update the crds chart templates in the same PR.
 
 ## Docs
 
-`docs/llms.txt` pins this bundle to the release tag — update the pin (and
-[log](./log.md), when the release is notable) as part of the release PR.
+`docs/llms.txt` lists every file under `docs/` and names no version. A PR that adds, moves or removes one updates the list, and
+[log](./log.md) when the change is notable.
