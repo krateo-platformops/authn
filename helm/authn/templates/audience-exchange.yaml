@@ -8,7 +8,7 @@ refuses to start on an invalid one (empty, duplicate or reserved audience, a ttl
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "authn.fullname" . }}-audience-exchange
+  name: {{ printf "%s-audience-exchange" (include "authn.fullname" .) | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 data:

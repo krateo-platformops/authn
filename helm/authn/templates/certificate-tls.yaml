@@ -17,17 +17,17 @@
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: {{ $name }}-tls
+  name: {{ printf "%s-tls" $name | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 spec:
-  secretName: {{ $name }}-tls
+  secretName: {{ printf "%s-tls" $name | quote }}
   dnsNames:
     {{- range $svc := list $name (printf "%s-edge" $name) }}
-    - {{ $svc }}
-    - {{ $svc }}.{{ $.Release.Namespace }}
-    - {{ $svc }}.{{ $.Release.Namespace }}.svc
-    - {{ $svc }}.{{ $.Release.Namespace }}.svc.cluster.local
+    - {{ $svc | quote }}
+    - {{ printf "%s.%s" $svc $.Release.Namespace | quote }}
+    - {{ printf "%s.%s.svc" $svc $.Release.Namespace | quote }}
+    - {{ printf "%s.%s.svc.cluster.local" $svc $.Release.Namespace | quote }}
     {{- end }}
   usages:
     - server auth
@@ -38,6 +38,6 @@ spec:
     rotationPolicy: Always
   issuerRef:
     group: cert-manager.io
-    kind: {{ $ref.kind }}
-    name: {{ $ref.name }}
+    kind: {{ $ref.kind | quote }}
+    name: {{ $ref.name | quote }}
 {{- end }}

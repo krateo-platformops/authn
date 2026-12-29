@@ -13,8 +13,8 @@ cluster-scoped and lives in clusterrole.yaml.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "authn.fullname" . }}-pam-exchange
-  namespace: {{ $ns }}
+  name: {{ printf "%s-pam-exchange" (include "authn.fullname" .) | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 rules:
@@ -25,16 +25,16 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "authn.fullname" . }}-pam-exchange
-  namespace: {{ $ns }}
+  name: {{ printf "%s-pam-exchange" (include "authn.fullname" .) | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "authn.fullname" . }}-pam-exchange
+  name: {{ printf "%s-pam-exchange" (include "authn.fullname" .) | quote }}
 subjects:
 - kind: ServiceAccount
-  name: {{ include "authn.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "authn.serviceAccountName" . | quote }}
+  namespace: {{ .Release.Namespace | quote }}
 {{- end }}

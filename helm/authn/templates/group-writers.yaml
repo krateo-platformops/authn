@@ -50,7 +50,7 @@ Every value that reaches an expression is a string of the values, limited by the
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- include "authn.labels" $release | nindent 4 }}
 spec:
@@ -127,11 +127,11 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- include "authn.labels" $release | nindent 4 }}
 spec:
-  policyName: {{ $name }}
+  policyName: {{ $name | quote }}
   # report: the writer gets a warning, the API server's audit log an entry, and the write goes through.
   validationActions: {{ ternary (list "Deny") (list "Warn" "Audit") (eq $mode "refuse") | toJson }}
   matchResources:

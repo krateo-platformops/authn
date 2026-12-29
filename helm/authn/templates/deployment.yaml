@@ -1,7 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "authn.fullname" . }}
+  name: {{ include "authn.fullname" . | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 spec:
@@ -37,15 +37,15 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "authn.serviceAccountName" . }}
+      serviceAccountName: {{ include "authn.serviceAccountName" . | quote }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 60 }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
-        - name: {{ include "authn.fullname" . }}
+        - name: {{ include "authn.fullname" . | quote }}
           envFrom:
             - configMapRef:
-                name: {{ include "authn.fullname" . }}
+                name: {{ include "authn.fullname" . | quote }}
           env:
             # OpenTelemetry signals (traces, metrics, and the audit records of
             # AUDIT-4 over logs) go to the node-local collector agent, whose
@@ -58,7 +58,7 @@ spec:
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.otel.endpoint | quote }}
             - name: JWT_SIGN_KEY_FILE
-              value: "{{ .Values.jwt.mountPath }}/{{ .Values.jwt.signKeySecretKey }}"
+              value: {{ printf "%s/%s" .Values.jwt.mountPath .Values.jwt.signKeySecretKey | quote }}
             - name: JWT_KID
               value: {{ .Values.jwt.kid | quote }}
             {{- with include "authn.jwtPreviousKeys" . }}
@@ -68,7 +68,7 @@ spec:
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: {{ include "krateo.image" (dict "img" .Values.image "global" .Values.global "defaultTag" .Chart.AppVersion) | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
@@ -95,7 +95,7 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - name: jwt-signing-key
-              mountPath: {{ .Values.jwt.mountPath }}
+              mountPath: {{ .Values.jwt.mountPath | quote }}
               readOnly: true
             {{- range $i, $k := (.Values.jwt.previousKeys | default list) }}
             - name: jwt-previous-key-{{ $i }}
@@ -133,23 +133,23 @@ spec:
       volumes:
         - name: jwt-signing-key
           secret:
-            secretName: {{ .Values.jwt.signKeySecretName }}
+            secretName: {{ .Values.jwt.signKeySecretName | quote }}
             items:
-              - key: {{ .Values.jwt.signKeySecretKey }}
-                path: {{ .Values.jwt.signKeySecretKey }}
+              - key: {{ .Values.jwt.signKeySecretKey | quote }}
+                path: {{ .Values.jwt.signKeySecretKey | quote }}
         {{- range $i, $k := (.Values.jwt.previousKeys | default list) }}
         {{- $key := $k.secretKey | default "private.pem" }}
         - name: jwt-previous-key-{{ $i }}
           secret:
-            secretName: {{ required "jwt.previousKeys[].secretName is required" $k.secretName }}
+            secretName: {{ required "jwt.previousKeys[].secretName is required" $k.secretName | quote }}
             items:
-              - key: {{ $key }}
-                path: {{ $key }}
+              - key: {{ $key | quote }}
+                path: {{ $key | quote }}
         {{- end }}
         {{- if (((.Values.internal).tls).issuerRef).name }}
         - name: internal-tls
           secret:
-            secretName: {{ include "authn.fullname" . }}-internal-tls
+            secretName: {{ printf "%s-internal-tls" (include "authn.fullname" .) | quote }}
             items:
               - key: tls.crt
                 path: tls.crt
@@ -159,7 +159,7 @@ spec:
         {{- if ((.Values.tls).issuerRef).name }}
         - name: tls
           secret:
-            secretName: {{ include "authn.fullname" . }}-tls
+            secretName: {{ printf "%s-tls" (include "authn.fullname" .) | quote }}
             items:
               - key: tls.crt
                 path: tls.crt
@@ -169,17 +169,17 @@ spec:
         {{- if (.Values.oauthClients).clients }}
         - name: oauth-clients
           configMap:
-            name: {{ include "authn.fullname" . }}-oauth-clients
+            name: {{ printf "%s-oauth-clients" (include "authn.fullname" .) | quote }}
         {{- end }}
         {{- if (.Values.audienceExchange).audiences }}
         - name: audience-exchange
           configMap:
-            name: {{ include "authn.fullname" . }}-audience-exchange
+            name: {{ printf "%s-audience-exchange" (include "authn.fullname" .) | quote }}
         {{- end }}
         {{- if or (.Values.delegation).policies (.Values.delegation).reservedPrefixes }}
         - name: delegation-policies
           configMap:
-            name: {{ include "authn.fullname" . }}-delegation-policies
+            name: {{ printf "%s-delegation-policies" (include "authn.fullname" .) | quote }}
         {{- end }}
         {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}

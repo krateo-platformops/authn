@@ -22,7 +22,7 @@ func TestChartGroupWriters(t *testing.T) {
 	for mode, actions := range map[string]string{"report": `validationActions: ["Warn","Audit"]`, "refuse": `validationActions: ["Deny"]`} {
 		out, err = render("--set", "groups.writers.mode="+mode, "--set-json", writer, "--set-json", `groups.writers.protected=["/Admins"]`)
 		require.NoError(t, err, out)
-		for _, name := range []string{"-users-writers\n", "-mappings-writers\n"} {
+		for _, name := range []string{"-users-writers\"\n", "-mappings-writers\"\n"} {
 			assert.Contains(t, out, name, mode)
 		}
 		assert.Contains(t, out, actions, mode)

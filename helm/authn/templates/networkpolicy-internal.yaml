@@ -13,7 +13,7 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "authn.fullname" . }}-internal
+  name: {{ printf "%s-internal" (include "authn.fullname" .) | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 spec:

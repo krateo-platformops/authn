@@ -11,7 +11,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "authn.fullname" . }}-edge
+  name: {{ printf "%s-edge" (include "authn.fullname" .) | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 spec:

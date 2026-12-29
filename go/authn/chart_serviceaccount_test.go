@@ -31,7 +31,7 @@ func TestChartServiceAccountIsTheBoundOne(t *testing.T) {
 
 			deploy := topLevelDoc(out, "Deployment", "authn")
 			require.NotEmpty(t, deploy, out)
-			assert.Contains(t, deploy, "serviceAccountName: "+tc.sa+"\n")
+			assert.Contains(t, deploy, "serviceAccountName: \""+tc.sa+"\"\n")
 
 			sa := topLevelDoc(out, "ServiceAccount", tc.sa)
 			if tc.created {
@@ -41,7 +41,7 @@ func TestChartServiceAccountIsTheBoundOne(t *testing.T) {
 				assert.NotContains(t, out, "\nkind: ServiceAccount\n")
 			}
 
-			subject := "- kind: ServiceAccount\n  name: " + tc.sa + "\n  namespace: default\n"
+			subject := "- kind: ServiceAccount\n  name: \"" + tc.sa + "\"\n  namespace: \"default\"\n"
 			for _, kind := range []string{"RoleBinding", "ClusterRoleBinding"} {
 				binding := topLevelDoc(out, kind, "authn-default")
 				require.NotEmpty(t, binding, "%s authn-default\n%s", kind, out)
@@ -58,14 +58,14 @@ func TestChartServiceAccountIsTheBoundOne(t *testing.T) {
 		require.Error(t, err, out)
 		assert.Contains(t, out, "values don't meet the specifications of the schema", sets)
 		assert.Contains(t, out, "serviceAccount", sets)
-		assert.NotContains(t, out, "name: default\n")
+		assert.NotContains(t, out, `name: "default"`)
 	}
 
 	// Without the schema, the template still refuses.
 	out, err := renderChartWith(t, []string{"--skip-schema-validation"}, "serviceAccount.create=false")
 	require.Error(t, err, out)
 	assert.Contains(t, out, "serviceAccount.name is required when serviceAccount.create is false")
-	assert.NotContains(t, out, "name: default\n")
+	assert.NotContains(t, out, `name: "default"`)
 }
 
 // topLevelDoc is the rendered document whose own kind and metadata.name are
@@ -74,7 +74,7 @@ func TestChartServiceAccountIsTheBoundOne(t *testing.T) {
 func topLevelDoc(rendered, kind, name string) string {
 	for _, doc := range strings.Split(rendered, "\n---\n") {
 		doc = strings.TrimRight(doc, "\n") + "\n"
-		if strings.Contains(doc, "\nkind: "+kind+"\nmetadata:\n  name: "+name+"\n") {
+		if strings.Contains(doc, "\nkind: "+kind+"\nmetadata:\n  name: \""+name+"\"\n") {
 			return doc
 		}
 	}

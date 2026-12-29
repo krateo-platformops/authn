@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "authn.fullname" . }}
+  name: {{ include "authn.fullname" . | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 data:
@@ -26,11 +26,11 @@ data:
   AUTHN_TLS_CERT_FILE: /etc/authn/tls/tls.crt
   AUTHN_TLS_KEY_FILE: /etc/authn/tls/tls.key
   {{- end }}
-  AUTHN_NAMESPACE: {{ .Release.Namespace }}
-  POD_NAMESPACE: {{ .Release.Namespace }}
+  AUTHN_NAMESPACE: {{ .Release.Namespace | quote }}
+  POD_NAMESPACE: {{ .Release.Namespace | quote }}
   # The actor of the audit records of authn's own background writes (AUDIT-4).
-  POD_SERVICE_ACCOUNT: {{ include "authn.serviceAccountName" . }}
-  AUTHN_BASIC_DECOY_SECRET: {{ include "authn.fullname" . }}-basic-decoy
+  POD_SERVICE_ACCOUNT: {{ include "authn.serviceAccountName" . | quote }}
+  AUTHN_BASIC_DECOY_SECRET: {{ printf "%s-basic-decoy" (include "authn.fullname" .) | quote }}
   # Exact session-Secret names (authn#140): see values.yaml, exactUsernames.
   {{- if hasKey (.Values.env | default dict) "AUTHN_EXACT_USERNAMES" }}
   {{- fail "env.AUTHN_EXACT_USERNAMES is set: set exactUsernames.enabled instead, which renders AUTHN_EXACT_USERNAMES (a ConfigMap can't hold the key twice)" }}
@@ -155,5 +155,5 @@ data:
   {{- end }}
   {{- end }}
   {{- range $key, $value := .Values.env }}
-  {{ $key }}: {{ $value | quote }}
+  {{ $key | quote }}: {{ $value | quote }}
   {{- end }}
