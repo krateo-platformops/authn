@@ -24,6 +24,7 @@ import (
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
 	"github.com/krateo-platformops/authn/internal/status"
@@ -110,6 +111,8 @@ type Response struct {
 type Options struct {
 	// Audience the caller's projected ServiceAccount token must carry.
 	Audience string
+	// MappingIndex finds the caller's mapping without a list; nil lists them.
+	MappingIndex *resolvers.MappingIndex
 	// Lookup answers the name guard's questions; nil uses the cluster's.
 	Lookup kubeconfig.NameLookup
 	// Naming is how session Secrets are named (storage.Naming), as the
@@ -161,7 +164,7 @@ func (r *route) Handler() http.HandlerFunc {
 			encode.Failure(wri, status.FromError(err))
 		}
 
-		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.Audience, func(v serviceaccount.Verified) {
+		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.MappingIndex, r.opts.Audience, func(v serviceaccount.Verified) {
 			serviceaccount.RecordUnmapped(r.opts.Audit, req, auditlog.ActionUsernameCheck, v)
 		}, "username check")
 		if !ok {

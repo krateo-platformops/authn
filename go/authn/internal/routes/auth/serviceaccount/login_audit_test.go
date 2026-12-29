@@ -141,7 +141,7 @@ func TestUnmappedClaimIsTheLoginsClaim(t *testing.T) {
 	require.Len(t, gen.subjects, 1)
 	login := storage.EncodeClaim(storage.StrategyServiceAccount, gen.subjects[0].Issuer, gen.subjects[0].ID)
 
-	_, v, err := Authenticate(context.Background(), &rest.Config{Host: srv.URL, Timeout: 5 * time.Second}, DefaultAudience, "projected-sa-token")
+	_, v, err := Authenticate(context.Background(), &rest.Config{Host: srv.URL, Timeout: 5 * time.Second}, nil, DefaultAudience, "projected-sa-token")
 	require.NoError(t, err)
 	assert.Equal(t, login, v.Claim)
 	assert.Equal(t, storage.EncodeClaim(storage.StrategyServiceAccount, "krateo-system", "cdc"), login,

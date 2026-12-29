@@ -20,6 +20,7 @@ import (
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/krateo-platformops/authn/internal/routes"
@@ -76,7 +77,9 @@ type UnblockResponse struct {
 type Options struct {
 	// Audience the caller's projected ServiceAccount token must carry.
 	Audience string
-	Naming   storage.Naming
+	// MappingIndex finds the caller's mapping without a list; nil lists them.
+	MappingIndex *resolvers.MappingIndex
+	Naming       storage.Naming
 	// Audit records every decision about a verified caller; nil records none.
 	Audit *auditlog.Recorder
 	// People is the Person store; nil when people.namespace is empty.
@@ -228,7 +231,7 @@ func (r *route) Handler() http.HandlerFunc {
 	}
 	return func(wri http.ResponseWriter, req *http.Request) {
 		log := zerolog.Ctx(req.Context())
-		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.Audience, func(v serviceaccount.Verified) {
+		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.MappingIndex, r.opts.Audience, func(v serviceaccount.Verified) {
 			if v.User == "" {
 				return
 			}

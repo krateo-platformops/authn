@@ -105,9 +105,11 @@ const (
 type Options struct {
 	// Audience the actor's projected ServiceAccount token must carry; defaults
 	// to serviceaccount.DefaultAudience.
-	Audience   string
-	PrivateKey *rsa.PrivateKey
-	KeyID      string
+	Audience string
+	// MappingIndex finds the caller's mapping without a list; nil lists them.
+	MappingIndex *resolvers.MappingIndex
+	PrivateKey   *rsa.PrivateKey
+	KeyID        string
 	// PreviousKeys verify subject tokens signed before a key rotation.
 	PreviousKeys []jwks.Key
 	// TTL is the longest a delegated token lives; defaults to DefaultTTL.
@@ -233,7 +235,7 @@ func (r *route) Handler() http.HandlerFunc {
 			actor, err = r.authenticateAssertion(req)
 		} else {
 			var verified serviceaccount.Verified
-			actor, verified, err = serviceaccount.Authenticate(req.Context(), r.rc, r.opts.Audience, token)
+			actor, verified, err = serviceaccount.Authenticate(req.Context(), r.rc, r.opts.MappingIndex, r.opts.Audience, token)
 			if err != nil {
 				// An actor the TokenReview verified is recorded however it was
 				// refused or failed at its mapping (authn#132).

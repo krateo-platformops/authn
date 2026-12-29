@@ -63,6 +63,8 @@ type LookupResponse struct {
 type LookupOptions struct {
 	// Audience the caller's projected ServiceAccount token must carry.
 	Audience string
+	// MappingIndex finds the caller's mapping without a list; nil lists them.
+	MappingIndex *resolvers.MappingIndex
 	// Client reads the session Secrets; nil is built from the rest config.
 	Client kubernetes.Interface
 	// Configured reports whether authn signs people in from an issuer; nil reads
@@ -95,7 +97,7 @@ func (r *lookupRoute) Method() string  { return http.MethodPost }
 func (r *lookupRoute) Handler() http.HandlerFunc {
 	return func(wri http.ResponseWriter, req *http.Request) {
 		log := zerolog.Ctx(req.Context())
-		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.Audience, func(v serviceaccount.Verified) {
+		caller, ok := authenticateCaller(wri, req, r.rc, r.opts.MappingIndex, r.opts.Audience, func(v serviceaccount.Verified) {
 			serviceaccount.RecordUnmapped(r.opts.Audit, req, auditlog.ActionUsernameLookup, v)
 		}, "username lookup")
 		if !ok {

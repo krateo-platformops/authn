@@ -14,6 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — a service's mapping is found without listing them all
+- **Changed:** `/serviceaccount/login`, `/delegate` and the routes under `/usernames` and `/sessions` find the caller's mapping through an index in memory, kept up to date by a watch, and reads that one mapping.
+  They listed all mappings at each call. The mapping read is the current one, so a deleted or changed mapping still counts at once, and a list decides
+  whenever the index can't tell ([behavior](./behavior.md#serviceaccount-serviceaccountauthnkrateoio--apisauthnserviceaccountv1alpha1typesgo)).
+
 ## Unreleased — many sign-ins of one identity at once
 - **Fixed:** sign-ins of one identity that write its Secret at the same moment are repeated for up to 5 seconds, with a random pause, instead of 4 times
   in a row (5 times for a delegated credential). When enough of them met, some were answered `500 IssuanceFailed`

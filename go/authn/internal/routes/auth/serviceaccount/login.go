@@ -51,6 +51,8 @@ type LoginOptions struct {
 	// DefaultAudience. Binding the audience prevents replay of tokens minted for the
 	// apiserver or another service.
 	Audience string
+	// MappingIndex finds the caller's mapping without a list; nil lists them.
+	MappingIndex *resolvers.MappingIndex
 }
 
 func Login(rc *rest.Config, opts LoginOptions) routes.Route {
@@ -66,6 +68,7 @@ func Login(rc *rest.Config, opts LoginOptions) routes.Route {
 		jwtPrivateKey: opts.JwtPrivateKey,
 		jwtKeyID:      opts.JwtKeyID,
 		audience:      aud,
+		mappingIndex:  opts.MappingIndex,
 	}
 }
 
@@ -79,6 +82,7 @@ type loginRoute struct {
 	jwtPrivateKey *rsa.PrivateKey
 	jwtKeyID      string
 	audience      string
+	mappingIndex  *resolvers.MappingIndex
 }
 
 func (r *loginRoute) Name() string    { return "serviceaccount" }
@@ -151,7 +155,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 // identity (username = mapping name, groups = mapping spec.groups). Verified
 // is what Authenticate established, whatever the outcome.
 func (r *loginRoute) validate(ctx context.Context, token string) (userinfo.Info, jwtutil.Principal, metav1.OwnerReference, Verified, error) {
-	mapping, v, err := Authenticate(ctx, r.rc, r.audience, token)
+	mapping, v, err := Authenticate(ctx, r.rc, r.mappingIndex, r.audience, token)
 	if err != nil {
 		return nil, "", metav1.OwnerReference{}, v, err
 	}
@@ -209,8 +213,9 @@ func subjectOf(namespace, name string) userinfo.Subject {
 // Kubernetes TokenReview API, bound to audience, and returns the one
 // ServiceAccount mapping (the allowlist) that names its ServiceAccount. Its
 // errors carry this package's causes: a refusal of the caller, or authn's own
-// failure to check. Verified is set whatever the outcome.
-func Authenticate(ctx context.Context, rc *rest.Config, audience, token string) (*sav1alpha1.ServiceAccount, Verified, error) {
+// failure to check. Verified is set whatever the outcome. index, nil for none,
+// only finds the mapping sooner (resolvers.ServiceAccountForSA).
+func Authenticate(ctx context.Context, rc *rest.Config, index *resolvers.MappingIndex, audience, token string) (*sav1alpha1.ServiceAccount, Verified, error) {
 	var v Verified
 	clientset, err := kubernetes.NewForConfig(rc)
 	if err != nil {
@@ -251,7 +256,7 @@ func Authenticate(ctx context.Context, rc *rest.Config, audience, token string) 
 	subject := subjectOf(saNamespace, saName)
 	v.Claim = storage.EncodeClaim(storage.StrategyServiceAccount, subject.Issuer, subject.ID)
 
-	mapping, err := resolvers.ServiceAccountForSA(rc, saNamespace, saName)
+	mapping, err := resolvers.ServiceAccountForSA(rc, index, saNamespace, saName)
 	switch {
 	case errors.Is(err, resolvers.ErrNoMapping):
 		v.Denial = auditlog.MappingMissing

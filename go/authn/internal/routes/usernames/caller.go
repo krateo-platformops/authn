@@ -6,6 +6,7 @@ import (
 
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
 	"github.com/krateo-platformops/authn/internal/helpers/encode"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/resolvers"
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
 	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/rs/zerolog"
@@ -19,7 +20,7 @@ import (
 // isn't one. what names the route in the log line. A caller the TokenReview
 // verified is passed to unmapped however it was refused or failed at its
 // mapping, for the route's audit record (authn#132).
-func authenticateCaller(wri http.ResponseWriter, req *http.Request, rc *rest.Config, audience string, unmapped func(serviceaccount.Verified), what string) (*sav1alpha1.ServiceAccount, bool) {
+func authenticateCaller(wri http.ResponseWriter, req *http.Request, rc *rest.Config, index *resolvers.MappingIndex, audience string, unmapped func(serviceaccount.Verified), what string) (*sav1alpha1.ServiceAccount, bool) {
 	token, ok := serviceaccount.BearerToken(req)
 	if !ok {
 		wri.Header().Set("WWW-Authenticate", `Bearer realm="krateo"`)
@@ -28,7 +29,7 @@ func authenticateCaller(wri http.ResponseWriter, req *http.Request, rc *rest.Con
 			WithCause(serviceaccount.CauseMissingBearer, err.Error()))
 		return nil, false
 	}
-	caller, verified, err := serviceaccount.Authenticate(req.Context(), rc, audience, token)
+	caller, verified, err := serviceaccount.Authenticate(req.Context(), rc, index, audience, token)
 	if err != nil {
 		unmapped(verified)
 		failRequest(wri, req, err, what+" caller not authenticated")

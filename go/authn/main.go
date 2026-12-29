@@ -397,6 +397,10 @@ func main() {
 	})
 	gen := comps.Generator
 
+	// Filled once authn runs, and never waited for: without it a call with a
+	// ServiceAccount token lists the mappings.
+	mappingIndex := resolvers.NewMappingIndex(log)
+
 	ro := routeOptions{
 		BasicUnlisted:          !*basicListed,
 		OAuthClients:           oauthClients.Clients,
@@ -411,6 +415,7 @@ func main() {
 		PreviousKeys:           previousKeys,
 		JwtDuration:            lifetime.JwtDuration,
 		ServiceAccountAudience: *serviceAccountAudience,
+		MappingIndex:           mappingIndex,
 		BasicDecoySecret:       decoySecret,
 		SelfUsername:           *authnUsername,
 		SnowplowURL:            *snowplowURL,
@@ -480,6 +485,9 @@ func main() {
 
 	// The summaries of ended flood windows of refused sign-ins (authn#254).
 	go auditRec.Run(ctx)
+
+	// Every replica serves ServiceAccount logins, so each has its own index.
+	go mappingIndex.Run(ctx, cfg)
 
 	// authn's own-identity work has a single writer: the replica holding the
 	// authn-cert-renewal Lease. That work is issuing and renewing
