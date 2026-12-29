@@ -166,16 +166,65 @@ func (g *checkingGenerator) CheckDelegated(s storage.Strategy, u userinfo.Info, 
 }
 
 func TestATokenOnlyExchangeEndedMeanwhile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meanwhile func(*aliceState)
+		code      int
+		cause     status.CauseType
+	}{
+		"ended": {func(a *aliceState) {
+			a.validAfter = time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
+		}, http.StatusUnauthorized, status.CauseSessionEnded},
+		"blocked":    {func(a *aliceState) { a.blocked = true }, http.StatusForbidden, status.CauseAccountBlocked},
+		"unreadable": {func(a *aliceState) { a.readErr = errors.New("down") }, http.StatusServiceUnavailable, status.CauseIssuanceFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newKeys(t)
+			rc, _ := apiserver(t, mapping(tokenOnly))
+			alice := &aliceState{}
+			gen := &checkingGenerator{meanwhile: func() { tc.meanwhile(alice) }}
+			h := Route(rc, Options{PrivateKey: k.current, KeyID: "current", Lookup: alice, Blocks: alice, Generator: gen,
+				Discard: func(context.Context, storage.Written) error {
+					t.Error("there is no credential to delete")
+					return nil
+				}}).Handler()
+			rec := exchange(h, "projected-sa-token", formFor(token(t, k.current, "current", time.Hour, nil), "events.krateo-system"))
+			assert.Equal(t, tc.code, rec.Code, rec.Body.String())
+			assert.Equal(t, string(tc.cause), cause(t, rec))
+			assert.NotContains(t, rec.Body.String(), "access_token")
+		})
+	}
+}
+
+// endingBlocks answers about the block, and the person signs out while it does.
+type endingBlocks struct{ alice *aliceState }
+
+func (b endingBlocks) Blocked(context.Context, string) (bool, error) {
+	b.alice.validAfter = time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
+	return false, nil
+}
+
+// The session is read after the block, right before the token is signed: a
+// sign-out during the read of the block is seen, with and without a credential.
+func TestASignOutWhileTheBlockIsReadIsSeen(t *testing.T) {
+	for _, audience := range []string{"events.krateo-system", "tools.krateo-system"} {
+		t.Run(audience, func(t *testing.T) {
+			k := newKeys(t)
+			rc, _ := apiserver(t, mapping(tokenOnly))
+			alice := &aliceState{}
+			h := Route(rc, Options{PrivateKey: k.current, KeyID: "current", Lookup: alice, Blocks: endingBlocks{alice}, Generator: &fakeGenerator{},
+				Discard: func(context.Context, storage.Written) error { return nil }}).Handler()
+			rec := exchange(h, "projected-sa-token", formFor(token(t, k.current, "current", time.Hour, nil), audience))
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+			assert.Equal(t, string(status.CauseSessionEnded), cause(t, rec))
+		})
+	}
+}
+
+// Without a credential to bound it, the token still ends with the subject's.
+func TestATokenOnlyTokenEndsWithItsSubject(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(tokenOnly))
-	alice := &aliceState{}
-	gen := &checkingGenerator{meanwhile: func() { alice.blocked = true }}
-	h := Route(rc, Options{PrivateKey: k.current, KeyID: "current", Lookup: alice, Blocks: alice, Generator: gen,
-		Discard: func(context.Context, storage.Written) error {
-			t.Error("there is no credential to delete")
-			return nil
-		}}).Handler()
-	rec := exchange(h, "projected-sa-token", formFor(token(t, k.current, "current", time.Hour, nil), "events.krateo-system"))
-	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
-	assert.Equal(t, string(status.CauseAccountBlocked), cause(t, rec))
+	h, _ := k.withGenerator(t, rc, everyoneSignedIn{}, &fakeGenerator{})
+	out, _ := issued(t, k, exchange(h, "projected-sa-token", formFor(token(t, k.current, "current", 5*time.Minute, nil), "events.krateo-system")))
+	assert.InDelta(t, (5 * time.Minute).Seconds(), out.ExpiresIn, 3)
 }

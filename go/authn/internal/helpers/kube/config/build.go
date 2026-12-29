@@ -59,8 +59,9 @@ type Generator interface {
 
 	// CheckDelegated runs the checks GenerateDelegated runs before it mints
 	// anything, and mints and stores nothing: for a delegated token issued
-	// without a credential (spec.delegation.tokenOnlyAudiences). Such a token
-	// is refused exactly where one with a credential is.
+	// without a credential (spec.delegation.tokenOnlyAudiences). What only
+	// minting can meet, such as an admission policy's refusal of the
+	// certificate request, doesn't apply to such a token.
 	CheckDelegated(strategy storage.Strategy, user userinfo.Info, actor string, opts ...IssueOption) error
 }
 

@@ -164,28 +164,33 @@ func TestGenerateDelegatedRefusesBeforeMinting(t *testing.T) {
 // and neither asks the signer nor touches the store.
 func TestCheckDelegatedMintsNothing(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	names, err := NewGroupNames([]string{"viewers"}, false)
+	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		user  userinfo.Info
 		actor string
-		ok    bool
+		cause status.CauseType // "": it goes through
 	}{
-		"a person":            {delegatedAs("alice", "kc", "a", "devs"), "dispatcher", true},
-		"no actor":            {delegatedAs("alice", "kc", "a", "devs"), "", false},
-		"no delegated marker": {userAs("alice", "kc", "a", "devs"), "dispatcher", false},
-		"a level":             {&userinfo.DefaultUser{Name: "alice", Groups: []string{"krateo:loa:2", userinfo.DelegatedGroup}}, "dispatcher", false},
-		"a person's marker":   {&userinfo.DefaultUser{Name: "alice", Groups: []string{userinfo.HumanGroup, userinfo.DelegatedGroup}}, "dispatcher", false},
-		"a reserved username": {delegatedAs("krateo:delegated:p:ns", "kc", "a", "devs"), "dispatcher", false},
+		"a person":                          {delegatedAs("alice", "kc", "a", "devs"), "dispatcher", ""},
+		"no actor":                          {delegatedAs("alice", "kc", "a", "devs"), "", status.CauseIssuanceFailed},
+		"no delegated marker":               {userAs("alice", "kc", "a", "devs"), "dispatcher", status.CauseIssuanceFailed},
+		"a level":                           {&userinfo.DefaultUser{Name: "alice", Groups: []string{"krateo:loa:2", userinfo.DelegatedGroup}}, "dispatcher", status.CauseIssuanceFailed},
+		"a person's marker":                 {&userinfo.DefaultUser{Name: "alice", Groups: []string{userinfo.HumanGroup, userinfo.DelegatedGroup}}, "dispatcher", status.CauseIssuanceFailed},
+		"a platform group":                  {delegatedAs("alice", "kc", "a", "krateo:pam:ops"), "dispatcher", status.CauseReservedGroupNotAllowed},
+		"a group the installation reserved": {delegatedAs("alice", "kc", "a", "viewers"), "dispatcher", status.CauseGroupNameNotAllowed},
+		"a reserved username":               {delegatedAs("krateo:delegated:p:ns", "kc", "a", "devs"), "dispatcher", status.CauseReservedGroupNotAllowed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, rc := newStoreAPI(t, nil)
 			gen := legacyGenerator(t, rc)
+			gen.groupNames = names
 			signer := gen.csrClient
 			gen.csrClient = nil // asking the signer would fail
 			err := gen.CheckDelegated(storage.StrategyOIDC, tc.user, tc.actor)
 			assert.Empty(t, api.written)
 			gen.csrClient = signer
 			_, minting := gen.GenerateDelegated(storage.StrategyOIDC, tc.user, tc.actor, "c", time.Minute)
-			if tc.ok {
+			if tc.cause == "" {
 				require.NoError(t, err)
 				require.NoError(t, minting)
 				return
@@ -193,7 +198,8 @@ func TestCheckDelegatedMintsNothing(t *testing.T) {
 			require.Error(t, err)
 			require.Error(t, minting)
 			assert.Equal(t, minting.Error(), err.Error())
-			assert.Equal(t, causeOf(minting), causeOf(err))
+			assert.Equal(t, tc.cause, causeOf(err))
+			assert.Equal(t, tc.cause, causeOf(minting))
 			assert.Equal(t, RefusalOf(minting), RefusalOf(err))
 		})
 	}

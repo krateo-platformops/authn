@@ -125,9 +125,9 @@ type Options struct {
 	// Naming is how session Secrets are named (authn#140): the claim-first
 	// rule reads the Secrets a sign-in reads.
 	Naming storage.Naming
-	// Generator mints the credential issued with each delegated token
-	// (authn#167). Without one, every exchange fails: a delegated token is
-	// never issued without its credential.
+	// Generator mints the credential issued with a delegated token (authn#167),
+	// or only checks the identity, for one of the mapping's tokenOnlyAudiences.
+	// Without a Generator every exchange fails.
 	Generator kubeconfig.Generator
 	// GroupNames is the installation's rule about group names, which a person's
 	// exchange of an identity provider's token is checked against.
@@ -368,6 +368,10 @@ func (r *route) Handler() http.HandlerFunc {
 				return
 			}
 			r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeFailure, auditlog.NoDelegationDenial, "")
+			if tokenOnly {
+				fail(status.IssueFailure("delegated token", err), "delegation failed checking its identity")
+				return
+			}
 			fail(status.IssueFailure("delegated credential", err), "delegation failed issuing its credential")
 			return
 		}
@@ -483,8 +487,12 @@ func (r *route) endedSince(ctx context.Context, log zerolog.Logger, strategy sto
 	lookup, err := r.nameLookup()
 	if err != nil {
 		err = status.Failed(CauseIssuanceFailed, err)
-	} else if err = kubeconfig.CheckTokenEnded(ctx, lookup, r.opts.Naming, username, arrived); err == nil {
-		err = kubeconfig.RefuseIfBlocked(ctx, r.opts.Blocks, username, log)
+	} else if err = kubeconfig.RefuseIfBlocked(ctx, r.opts.Blocks, username, log); err == nil {
+		// Last, right before the token is signed: an "end" sets valid-after a
+		// second or two ahead, so a token signed at once after this read is older
+		// than an end the read just missed. A slow answer about the block, which
+		// writes valid-after too, must not come in between.
+		err = kubeconfig.CheckTokenEnded(ctx, lookup, r.opts.Naming, username, arrived)
 	}
 	if err == nil {
 		return nil
