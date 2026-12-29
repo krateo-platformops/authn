@@ -496,14 +496,14 @@ func TestBasicListedHidesTheFormNotTheLogin(t *testing.T) {
 	assert.Equal(t, 1, gen.calls, "an unlisted basic still signs the User in")
 }
 
-// graphics.displayNameKey is passed through unchanged for oidc, ldap and
-// oauth, and is absent when unset (also when the defaults fill the graphics).
+// graphics.displayNameKey and displayNameParams are passed through unchanged for
+// oidc, ldap and oauth, and are absent when unset or empty (also when the defaults fill the graphics).
 func TestStrategiesPassDisplayNameKeyThrough(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 
 	const (
-		key  = `{"icon":"fa-key","displayName":"Sign in","displayNameKey":"login.sso","backgroundColor":"#fff","textColor":"#000"}`
-		none = `{"icon":"fa-key","displayName":"Sign in","backgroundColor":"#fff","textColor":"#000"}`
+		key  = `{"icon":"fa-key","displayName":"Sign in","displayNameKey":"login.sso","displayNameParams":{"name":"Key {cloak} <b>","other":""},"backgroundColor":"#fff","textColor":"#000"}`
+		none = `{"icon":"fa-key","displayName":"Sign in","displayNameParams":{},"backgroundColor":"#fff","textColor":"#000"}`
 	)
 	obj := func(group, kind, name, spec string) string {
 		return `{"apiVersion":"` + group + `/v1alpha1","kind":"` + kind + `","metadata":{"name":"` + name + `","namespace":"krateo-system"},"spec":` + spec + `}`
@@ -558,9 +558,11 @@ func TestStrategiesPassDisplayNameKeyThrough(t *testing.T) {
 		g := s["graphics"].(map[string]any)
 		if s["name"] == "catalog-label" {
 			assert.Equal(t, "login.sso", g["displayNameKey"], id)
+			assert.Equal(t, map[string]any{"name": "Key {cloak} <b>", "other": ""}, g["displayNameParams"], id)
 			assert.Equal(t, "Sign in", g["displayName"], id+": the literal fallback is kept")
 		} else {
 			assert.NotContains(t, g, "displayNameKey", id)
+			assert.NotContains(t, g, "displayNameParams", id)
 		}
 	}
 	for _, id := range []string{"oidc/catalog-label", "oidc/literal-only", "oidc/defaults", "ldap/catalog-label", "ldap/literal-only", "oauth/catalog-label", "oauth/literal-only"} {

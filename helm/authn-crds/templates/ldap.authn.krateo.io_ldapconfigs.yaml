@@ -100,6 +100,20 @@ spec:
                       for the button text, so the label can be localized. displayName
                       is the literal fallback. authn doesn't interpret it.
                     type: string
+                  displayNameParams:
+                    additionalProperties:
+                      description: A DisplayNameParam is the text for one placeholder.
+                      maxLength: 200
+                      type: string
+                    description: 'Texts for the placeholders in displayNameKey''s
+                      message, by the placeholder''s name, such as name: Keycloak.
+                      At most 10, a name of 1 to 63 characters and a text of at most
+                      200. authn doesn''t interpret them.'
+                    maxProperties: 10
+                    type: object
+                    x-kubernetes-validations:
+                    - message: the name of a parameter has 1 to 63 characters
+                      rule: self.all(k, size(k) > 0 && size(k) <= 63)
                   icon:
                     description: Icon of the login button
                     type: string

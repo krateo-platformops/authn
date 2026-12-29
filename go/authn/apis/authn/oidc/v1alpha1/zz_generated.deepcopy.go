@@ -123,8 +123,7 @@ func (in *OIDCConfigSpec) DeepCopyInto(out *OIDCConfigSpec) {
 	}
 	if in.Graphics != nil {
 		in, out := &in.Graphics, &out.Graphics
-		*out = new(core.Graphics)
-		**out = **in
+		*out = (*in).DeepCopy()
 	}
 	if in.Listed != nil {
 		in, out := &in.Listed, &out.Listed
