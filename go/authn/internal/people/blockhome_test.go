@@ -3,8 +3,10 @@ package people
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -61,6 +63,8 @@ func TestAnnotationAndObjectContradictEachOther(t *testing.T) {
 		s, err := kc.CoreV1().Secrets("krateo-system").Get(ctx, n, metav1.GetOptions{})
 		require.NoError(t, err)
 		assert.NotEmpty(t, s.Annotations[storage.BlockedAnnotation], n)
+		assert.Equal(t, endpoints.ValidAfterCurrent, endpoints.CheckValidAfter(s, time.Now().Add(3*time.Second)), n)
+		assert.Equal(t, endpoints.ValidAfterEnded, endpoints.CheckValidAfter(s, time.Now().Add(-time.Second)), "%s: a token issued before the block", n)
 	}
 	got, _ = st.Get(ctx, "bob")
 	assert.Equal(t, Blocked, got.State, "the object stays")
@@ -73,6 +77,7 @@ func TestAnnotationAndObjectContradictEachOther(t *testing.T) {
 	assert.Equal(t, 0, res.Annotated)
 	s, _ := kc.CoreV1().Secrets("krateo-system").Get(ctx, "carol-clientconfig", metav1.GetOptions{})
 	assert.Empty(t, s.Annotations[storage.BlockedAnnotation])
+	assert.Empty(t, s.Annotations[endpoints.ValidAfterAnnotation])
 
 	// A second pass after 2 writes nothing more.
 	res, err = Reconcile(ctx, reconcileOpts(st, kc))
@@ -106,6 +111,7 @@ func TestABlockedReservationMakesABlockedObjectAndKeepsIt(t *testing.T) {
 	assert.Equal(t, 1, res.Annotated)
 	s, _ := kc.CoreV1().Secrets("krateo-system").Get(ctx, "erin-clientconfig", metav1.GetOptions{})
 	assert.NotEmpty(t, s.Annotations[storage.BlockedAnnotation])
+	assert.Empty(t, s.Annotations[endpoints.ValidAfterAnnotation], "a reservation has no sign-in to end")
 }
 
 // An unblock that ran after the reconcile listed the objects and the Secrets:
@@ -148,4 +154,34 @@ type staleList struct {
 
 func (s staleList) List(context.Context) ([]Person, error) {
 	return []Person{{Username: s.username, State: Blocked}}, nil
+}
+
+// The valid-after that comes with the block never moves back, and one that
+// can't be read stays: it refuses every token already. The passes come to rest.
+func TestTheBlockFromTheObjectKeepsALaterValidAfter(t *testing.T) {
+	ctx := context.Background()
+	later := endpoints.FormatValidAfter(time.Now().Add(time.Hour))
+	for name, c := range map[string]struct{ have, want string }{
+		"later":      {later, later},
+		"unreadable": {"soon", "soon"},
+	} {
+		st, _ := realStore()
+		require.NoError(t, st.Upsert(ctx, "bob", func(*Person) *Person { return &Person{State: Blocked} }))
+		sec := sessionSecret("bob-clientconfig", "bob", "oidc", humanGroups, "2026-12-23T12:00:00Z")
+		sec.Annotations[endpoints.ValidAfterAnnotation] = c.have
+		kc := fake.NewSimpleClientset(sec)
+		res, err := Reconcile(ctx, reconcileOpts(st, kc))
+		require.NoError(t, err, name)
+		assert.Equal(t, 1, res.Annotated, name)
+		s, err := kc.CoreV1().Secrets("krateo-system").Get(ctx, "bob-clientconfig", metav1.GetOptions{})
+		require.NoError(t, err, name)
+		assert.Equal(t, c.want, s.Annotations[endpoints.ValidAfterAnnotation], name)
+		for i := range 3 {
+			res, err = Reconcile(ctx, reconcileOpts(st, kc))
+			require.NoError(t, err, name)
+			if i > 0 {
+				assert.Zero(t, res.Written+res.Annotated, "%s: pass %d", name, i+2)
+			}
+		}
+	}
 }

@@ -2134,7 +2134,7 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   and identity provider token exchange are refused: `403 AccountBlocked`; if the person cannot be looked up the answer
   is `503` (it fails closed, after 2 seconds and one retry). **Either home says blocked and only an unblock lifts it**:
   the reconcile makes an object `Blocked` from a blocked Secret and gives a Secret the annotation its `Blocked` object
-  lacked, never the other way round; a blocked reservation is no plain reservation any more (release leaves it). With
+  has and it lacks, for a session with a valid-after of that moment, never the other way round; a blocked reservation is no plain reservation any more (release leaves it). With
   no Secret and no `people.namespace` there is nowhere to record the block: `409 PeopleNamespaceNotSet`.
 - The answer is `200 {"ended": …, "blocked": …, "held": …}` (`held`: a reservation still holds the name). A failure
   after the first write is `503` and **repeating the call finishes the job**. Repeat until `200`, and report a person as

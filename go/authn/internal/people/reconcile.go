@@ -254,7 +254,10 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 		}
 	}
 
-	annotate := func(sec *corev1.Secret, username string) {
+	// annotate gives sec the block its person's object has. A session's Secret gets
+	// a valid-after with it, as at POST /sessions/end: a consumer that reads only
+	// that annotation stops serving the person too.
+	annotate := func(sec *corev1.Secret, username string, isSession bool) {
 		if p := objects[username]; p == nil || p.State != Blocked {
 			return
 		}
@@ -274,7 +277,14 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 		if c.Annotations == nil {
 			c.Annotations = map[string]string{}
 		}
-		c.Annotations[storage.BlockedAnnotation] = time.Now().UTC().Format(time.RFC3339)
+		now := time.Now()
+		c.Annotations[storage.BlockedAnnotation] = now.UTC().Format(time.RFC3339)
+		if isSession {
+			// A second ahead, for a token being signed right now. One that is later,
+			// or that can't be read (it refuses every token), stays.
+			c.Annotations[endpoints.ValidAfterAnnotation] = laterOf(c.Annotations[endpoints.ValidAfterAnnotation],
+				endpoints.FormatValidAfter(now.Add(time.Second)))
+		}
 		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 		defer cancel()
 		// The resourceVersion just read: a conflict means the Secret changed, and
@@ -314,7 +324,7 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 					// An object Blocked on a Secret that doesn't say so: the Secret
 					// is told, never the other way round.
 					if s.blocked == "" {
-						annotate(sec, s.username)
+						annotate(sec, s.username, true)
 					}
 				case !isPerson && storage.IsSessionSecretName(sec.Name) && sec.GetAnnotations()[storage.BlockedAnnotation] != "" &&
 					sec.GetAnnotations()[storage.UsernameAnnotation] != "":
@@ -331,7 +341,7 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 						res.Reservations++
 						held[u] = true
 						write(u, applyReservation)
-						annotate(sec, u)
+						annotate(sec, u, false)
 					}
 				}
 			}
