@@ -14,7 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — how many audit records wait, and more time to stop
+## Unreleased — the sign-in page doesn't wait for a provider that is away
+- **Fixed:** while an identity provider doesn't answer, `GET /strategies` waits for it up to 10 seconds once, and then 1 second at most, while authn asks it
+  in the background. It waited up to 10 seconds again each time, also for people who sign in another way.
+
+## 0.114.0 — how many audit records wait, and more time to stop
 - **Added:** the metrics `krateo.audit.queue.waiting` and `krateo.audit.queue.waiting.oldest_age` (audit library 0.36.0): how many audit records wait
   for the collector, and for how long the oldest has ([behavior](./behavior.md#audit-records)).
 - **Changed:** a pod that stops tries to deliver what waits for up to 15 seconds, before 7. The chart gives it 60 seconds to stop

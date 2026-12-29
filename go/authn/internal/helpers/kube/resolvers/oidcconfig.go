@@ -186,6 +186,10 @@ const (
 	// methods while the provider doesn't answer (ErrProviderUnavailable): a
 	// person is waiting for the provider's button to come back.
 	SignInPageOutageTTL = 5 * time.Second
+	// SignInPageWait is how long that list waits for a provider that didn't
+	// answer the last time. The others shouldn't wait for it, and one that is
+	// back answers well within it.
+	SignInPageWait = time.Second
 )
 
 // TokenKeysResolver resolves OIDCConfigs' OIDCTokenKeys for token exchanges
@@ -205,6 +209,10 @@ type DiscoveryCache struct {
 	now func() time.Time
 	// outageTTL is how long ErrProviderUnavailable is kept.
 	outageTTL time.Duration
+	// outageWait is how long a caller waits for a provider whose last outcome
+	// was ErrProviderUnavailable, before it gets that error again and the fetch
+	// goes on without it. 0: until the fetch ends.
+	outageWait time.Duration
 
 	mu     sync.Mutex
 	docs   map[documentKey]cachedDiscovery
@@ -233,10 +241,12 @@ func NewDiscoveryCache(rc *rest.Config) *DiscoveryCache {
 }
 
 // NewSignInPageCache is the DiscoveryCache of the list of sign-in methods: it
-// asks a provider that doesn't answer again after SignInPageOutageTTL.
+// asks a provider that doesn't answer again after SignInPageOutageTTL, and then
+// waits for it no longer than SignInPageWait.
 func NewSignInPageCache(rc *rest.Config) *DiscoveryCache {
 	c := NewDiscoveryCache(rc)
 	c.outageTTL = SignInPageOutageTTL
+	c.outageWait = SignInPageWait
 	return c
 }
 
@@ -262,11 +272,19 @@ func (r *TokenKeysResolver) TokenKeys(ctx context.Context, name string) (OIDCTok
 // while it is fresh. Otherwise one fetch serves every caller waiting on it. The
 // fetch is bounded by discoveryTimeout, not by a caller's context, so its
 // outcome, a timeout included, is always the provider's and is cached. A caller
-// that gives up stops waiting without abandoning the fetch for the others.
+// that gives up stops waiting without abandoning the fetch for the others. Nor
+// does one that has waited outageWait for a provider that was away before.
 func (r *DiscoveryCache) discovery(ctx context.Context, cli *http.Client, url string) (DiscoveryEndpointResponse, error) {
 	key := documentKey{client: cli, url: url}
-	if c, ok := r.fresh(key); ok {
-		return c.doc, c.err
+	last, ok := r.fresh(key)
+	if ok {
+		return last.doc, last.err
+	}
+	var enough <-chan time.Time
+	if r.outageWait > 0 && errors.Is(last.err, ErrProviderUnavailable) {
+		t := time.NewTimer(r.outageWait)
+		defer t.Stop()
+		enough = t.C
 	}
 	fetched := r.flight.DoChan(fmt.Sprintf("%p %s", cli, url), func() (any, error) {
 		// Another caller's fetch may have ended between the look above and here.
@@ -292,12 +310,14 @@ func (r *DiscoveryCache) discovery(ctx context.Context, cli *http.Client, url st
 	case res := <-fetched:
 		doc, _ := res.Val.(DiscoveryEndpointResponse)
 		return doc, res.Err
+	case <-enough:
+		return DiscoveryEndpointResponse{}, retryAtError{err: last.err, at: r.now().Add(r.outageTTL)}
 	case <-ctx.Done():
 		return DiscoveryEndpointResponse{}, fmt.Errorf("%w: %v", ErrDiscoveryFailed, ctx.Err())
 	}
 }
 
-// fresh is the cached outcome for key, while it lasts.
+// fresh is the last outcome for key, and whether it still counts.
 func (r *DiscoveryCache) fresh(key documentKey) (cachedDiscovery, bool) {
 	r.mu.Lock()
 	c, ok := r.docs[key]
