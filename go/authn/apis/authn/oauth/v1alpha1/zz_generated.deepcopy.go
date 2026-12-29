@@ -95,8 +95,7 @@ func (in *OAuthConfigSpec) DeepCopyInto(out *OAuthConfigSpec) {
 	}
 	if in.Graphics != nil {
 		in, out := &in.Graphics, &out.Graphics
-		*out = new(core.Graphics)
-		**out = **in
+		*out = (*in).DeepCopy()
 	}
 }
 

@@ -50,6 +50,8 @@ Returns a JSON array of `{kind, name?, graphics?, path, extensions?}`
   `graphics.displayNameKey` (optional, on all three CRDs) is passed through unchanged and only
   when set; the defaults carry none. The portal resolves it from its message catalog for the
   button text, with `displayName` as the literal fallback; authn doesn't interpret it.
+  `graphics.displayNameParams` (optional, a map of texts) goes with it in the same way: the texts for the
+  placeholders in that message. An empty map is left out.
 - `oidc` and `oauth` entries carry `extensions.authCodeURL` / `extensions.redirectURL`
   so the frontend can start the provider redirect (`strategies.go`, `forOIDC` and
   `forOAuth`).
