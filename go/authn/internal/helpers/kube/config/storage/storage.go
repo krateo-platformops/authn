@@ -49,6 +49,16 @@ var now = time.Now
 // IssuedAt is the value of IssuedAtAnnotation for a credential issued now.
 func IssuedAt() string { return now().UTC().Truncate(time.Second).Format(time.RFC3339) }
 
+// IssuedAtOf is when the credential sec holds was issued, or the zero time when
+// it doesn't say or can't be read.
+func IssuedAtOf(sec *corev1.Secret) time.Time {
+	at, err := time.Parse(time.RFC3339, sec.GetAnnotations()[IssuedAtAnnotation])
+	if err != nil {
+		return time.Time{}
+	}
+	return at
+}
+
 // CertValidityAnnotations reports the granted validity window of a base64-PEM
 // client certificate, ready to be stamped onto the Secret that stores it. An
 // unparseable certificate yields no annotations rather than an error: the
@@ -147,7 +157,24 @@ type AuthInfo struct {
 	// read the person's groups before the sign-in was ended, and what it holds
 	// is stale (authn#260).
 	Arrived time.Time `json:"-"`
+
+	// Unusable, when set, is the version of the stored delegated credential that
+	// the caller read and found no token may be served by. Put never keeps that
+	// version. Any other version is judged as always.
+	Unusable *SecretVersion `json:"-"`
 }
+
+// SecretVersion names one version of a Secret.
+type SecretVersion struct{ UID, ResourceVersion string }
+
+// is reports whether sec is that version. No version is no Secret's.
+func (v *SecretVersion) is(sec *corev1.Secret) bool {
+	return v != nil && v.UID == string(sec.UID) && v.ResourceVersion == sec.ResourceVersion
+}
+
+// VerbKept is Written.Verb of a delegated credential that was read and left as
+// it is.
+const VerbKept = "kept"
 
 // AuthInfoStorage stores issued credentials. authn never reads one back over
 // HTTP: the Secrets are read in-cluster, under RBAC.
@@ -171,8 +198,9 @@ type Written struct {
 	// Verb is "create" or "update", the request that stored the Secret or
 	// failed to. An existing Secret is first answered 409 to its create; that
 	// is a step, not the write, so the verb is update. Empty when nothing was
-	// sent. A delegated credential that outlives the new one is "kept": the
-	// Secret was read and nothing was written.
+	// sent. A delegated credential that outlives the new one, or that is used
+	// again without a new one, is "kept" (VerbKept): the Secret was read and
+	// nothing was written.
 	Verb string
 	// StatusCode is the apiserver's HTTP status for that request, 0 when no
 	// response arrived.
@@ -181,6 +209,9 @@ type Written struct {
 	// write, set by a delegated credential's (authn#181): the new one's, or
 	// the existing one's when it was kept. Zero otherwise.
 	NotAfter time.Time
+	// IssuedAt is when the credential was issued that a delegated Secret had and
+	// kept, zero when it doesn't say. Set only with VerbKept.
+	IssuedAt time.Time
 	// PreviousLogin is when the session credential this write replaced was
 	// issued: the person's sign-in before this one. Zero at a first sign-in,
 	// and when the replaced one doesn't say or came from another strategy.

@@ -18,6 +18,15 @@ Curated history, newest first. Durable decisions live in
 - **Changed:** `kind-proof.sh` is in parts (`list` prints them, one can be run by name), and CI runs them as three jobs side by
   side. `cluster-check (kind)` stays the one result: it fails unless all passed and every part ran. No check changed.
 
+## Unreleased — a certificate for a delegated token only when the stored one doesn't cover it
+- **Changed:** `POST /delegate` and `POST /delegate/token` look at the stored delegated credential first. When it is exactly this credential, was issued
+  after the person's sign-in was last ended, and lasts at least as long as the token, no certificate is requested and no Secret is written. The token
+  is the same as before ([behavior](./behavior.md#serviceaccount-serviceaccountauthnkrateoio--apisauthnserviceaccountv1alpha1typesgo)).
+- **Changed:** an admission policy on certificate requests is met only when a certificate is requested, so not by every exchange. authn's own checks are.
+- **Audit:** `authn.delegate.credential` is written per issuance, so an exchange that uses the stored credential has only its `authn.delegate` record.
+- **Changed:** a stored delegated credential issued before the person's sign-in was ended, or one that can't be used, is replaced by the new one also
+  when it would last longer.
+
 ## 0.118.0 — an identity provider's token counts from the sign-in
 - **Changed:** when a person's sign-in was ended, `POST /delegate` compares the `auth_time` of an identity provider's token with that moment, not only its `iat`
   ([behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)). The provider must include `auth_time` in its access tokens.

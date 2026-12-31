@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/answerby"
@@ -46,15 +47,18 @@ type Generator interface {
 	// step-up JWT.
 	GenerateStepUp(strategy storage.Strategy, user userinfo.Info, ttl time.Duration, opts ...IssueOption) (Issued, error)
 
-	// GenerateDelegated mints the credential issued with a delegated token
-	// (authn#167): a client certificate for exactly user's username and
+	// GenerateDelegated is the credential of a delegated token (authn#167): the
+	// stored one when it is exactly this credential and lasts at least ttl
+	// (Issued.Reused, authn#321; see storedDelegated), else it mints one, a client certificate for exactly user's username and
 	// groups, the token's, stored as the Secret storage.DelegatedSecretName
 	// names for user and actor (the token's outermost act.sub). Neither the
 	// session nor the step-up Secret is touched, and no kubeconfig is
 	// returned. The caller has vouched for the exchange; strategy and claim
 	// are the person's, recorded on the Secret. ttl is the token's lifetime,
 	// requested as at least MinCertDuration. The returned notAfter is the
-	// granted expiry, which bounds the delegated token.
+	// granted expiry, which bounds the delegated token. A credential left as it
+	// was (storage.VerbKept) carries its own issue time in Secret.IssuedAt, for
+	// the caller's check right before it signs the token.
 	GenerateDelegated(strategy storage.Strategy, user userinfo.Info, actor, claim string, ttl time.Duration, opts ...IssueOption) (Issued, error)
 
 	// CheckDelegated runs the checks GenerateDelegated runs before it mints
@@ -98,6 +102,9 @@ type Issued struct {
 	// sign-in says nothing (every method but an OIDC one with
 	// spec.secondFactor).
 	Methods []string
+	// Reused is whether a delegated credential is the stored one: no certificate
+	// was requested and nothing was written, so no issuance is recorded.
+	Reused bool
 }
 
 // verifiedClaim is user's claim under strategy, or "" when user has no
@@ -143,6 +150,9 @@ type IssueOptions struct {
 	// must not be older than the person's valid-after (see TokenIssuedAt).
 	Iat      time.Time
 	CheckIat bool
+	// unusable is the stored delegated credential the write must not keep
+	// (storage.AuthInfo.Unusable).
+	unusable *storage.SecretVersion
 }
 
 // ArrivedAt tells the generator when the sign-in's request arrived, before it
@@ -401,6 +411,9 @@ func NewGenerator(restConfig *rest.Config, opts ...GeneratorOption) Generator {
 var _ Generator = (*kubeconfigGenerator)(nil)
 
 type kubeconfigGenerator struct {
+	// clusterMu guards caData and kubernetesURL, which are filled in at the
+	// first credential.
+	clusterMu     sync.Mutex
 	caData        string
 	proxyURL      string
 	clusterName   string
@@ -688,7 +701,12 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	o := NewIssueOptions(opts...)
-	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal, Until: o.Until, Listener: o.Listener}, claim, o.logger(g.log))
+	log := o.logger(g.log)
+	stored, unusable, ok := g.storedDelegated(strategy, userInfo, target, actor, claim, ttl, o, log)
+	if ok {
+		return stored, nil
+	}
+	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal, Until: o.Until, Listener: o.Listener, unusable: unusable}, claim, log)
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
 	}
@@ -921,20 +939,12 @@ func isPersonStrategy(strategy storage.Strategy) bool {
 // issue mints a certificate for userInfo valid for duration and stores it as
 // the user's session or step-up credential.
 func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo.Info, duration time.Duration, stepUp bool, actor string, o IssueOptions, claim string, log zerolog.Logger) (CertInfo, ClusterInfo, time.Time, storage.Written, error) {
-	if len(g.caData) == 0 {
-		caCrt, err := configmaps.CACrt(context.Background(), g.restconfig)
-		if err != nil {
-			return CertInfo{}, ClusterInfo{}, time.Time{}, storage.Written{}, err
-		}
-		g.caData = caCrt
-	}
-
 	certInfo, clusterInfo, notAfter, err := g.generateCertAndClusterInfo(userInfo, duration, o, log)
 	if err != nil {
 		return certInfo, clusterInfo, notAfter, storage.Written{}, err
 	}
 
-	written, err := g.storeCertAndClusterInfo(strategy, userInfo.GetUserName(), certInfo, clusterInfo, stepUp, actor, o.Owner, o.Principal, claim, o.Arrived)
+	written, err := g.storeCertAndClusterInfo(strategy, userInfo.GetUserName(), certInfo, clusterInfo, stepUp, actor, o.Owner, o.Principal, claim, o)
 	switch {
 	case errors.Is(err, storage.ErrClaimedByAnother):
 		// Another identity claimed the name between the guard and this write.
@@ -968,9 +978,10 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 	return certInfo, clusterInfo, notAfter, written, err
 }
 
-func (g *kubeconfigGenerator) storeCertAndClusterInfo(strategy storage.Strategy, name string, certInfo CertInfo, clusterInfo ClusterInfo, stepUp bool, actor string, owner *metav1.OwnerReference, principal, claim string, arrived time.Time) (storage.Written, error) {
+func (g *kubeconfigGenerator) storeCertAndClusterInfo(strategy storage.Strategy, name string, certInfo CertInfo, clusterInfo ClusterInfo, stepUp bool, actor string, owner *metav1.OwnerReference, principal, claim string, o IssueOptions) (storage.Written, error) {
 	nfo := storage.AuthInfo{
-		Arrived:   arrived,
+		Arrived:   o.Arrived,
+		Unusable:  o.unusable,
 		Actor:     actor,
 		Claim:     claim,
 		Owner:     owner,
@@ -987,13 +998,36 @@ func (g *kubeconfigGenerator) storeCertAndClusterInfo(strategy storage.Strategy,
 	return g.store.Put(name, &nfo)
 }
 
-func (g *kubeconfigGenerator) generateCertAndClusterInfo(userInfo userinfo.Info, duration time.Duration, o IssueOptions, log zerolog.Logger) (certInfo CertInfo, clusterInfo ClusterInfo, notAfter time.Time, err error) {
-	if len(g.kubernetesURL) == 0 {
+// clusterInfo is where the cluster is, as every credential is stored with it:
+// what the generator was given, else what the pod reads of its own cluster.
+func (g *kubeconfigGenerator) clusterInfo() (ClusterInfo, error) {
+	g.clusterMu.Lock()
+	ca, server := g.caData, g.kubernetesURL
+	g.clusterMu.Unlock()
+	if len(ca) == 0 {
+		var err error
+		if ca, err = configmaps.CACrt(context.Background(), g.restconfig); err != nil {
+			return ClusterInfo{}, err
+		}
+	}
+	if len(server) == 0 {
 		host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
 		if len(host) == 0 || len(port) == 0 {
-			return certInfo, clusterInfo, notAfter, rest.ErrNotInCluster
+			return ClusterInfo{}, rest.ErrNotInCluster
 		}
-		g.kubernetesURL = "https://" + net.JoinHostPort(host, port)
+		server = "https://" + net.JoinHostPort(host, port)
+	}
+	g.clusterMu.Lock()
+	g.caData, g.kubernetesURL = ca, server
+	g.clusterMu.Unlock()
+	// ProxyURL is not set: no credential carries the generator's.
+	return ClusterInfo{CertificateAuthorityData: ca, Server: server}, nil
+}
+
+func (g *kubeconfigGenerator) generateCertAndClusterInfo(userInfo userinfo.Info, duration time.Duration, o IssueOptions, log zerolog.Logger) (certInfo CertInfo, clusterInfo ClusterInfo, notAfter time.Time, err error) {
+	cluster, err := g.clusterInfo()
+	if err != nil {
+		return certInfo, clusterInfo, notAfter, err
 	}
 
 	cli := g.csrClient
@@ -1018,9 +1052,7 @@ func (g *kubeconfigGenerator) generateCertAndClusterInfo(userInfo userinfo.Info,
 	}
 	notAfter = leaf.NotAfter
 
-	clusterInfo.CertificateAuthorityData = g.caData
-	//clusterInfo.ProxyURL = g.proxyURL
-	clusterInfo.Server = g.kubernetesURL
+	clusterInfo = cluster
 
 	certInfo.ClientCertificateData = cert
 	certInfo.ClientKeyData = key
