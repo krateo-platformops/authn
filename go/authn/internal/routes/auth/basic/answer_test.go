@@ -20,7 +20,7 @@ func TestAnswerHasTheKubeconfigOnlyWhenSwitchedOn(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	gentest.CheckAnswer(t, &fakeGenerator{}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
+	gentest.CheckAnswer(t, key, &fakeGenerator{}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
 		srv := fakeAPIServer(t, reply{code: 200, body: userAdmin}, reply{code: 200, body: secretWith("password", "s3cret")})
 		req := httptest.NewRequest(http.MethodGet, Path, nil)
 		req.SetBasicAuth("admin", "s3cret")

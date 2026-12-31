@@ -20,11 +20,12 @@ func TestAnswerHasTheKubeconfigOnlyWhenSwitchedOn(t *testing.T) {
 	orig := dial
 	dial = func(string, *tls.Config) (ldap.Client, error) { return &fakeLDAP{entries: 1}, nil }
 	t.Cleanup(func() { dial = orig })
-	gentest.CheckAnswer(t, &fakeGenerator{}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
+	key := testKey(t)
+	gentest.CheckAnswer(t, key, &fakeGenerator{}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
 		srv := fakeAPIServer(t, 200, 200, fakeDialURL, "")
 		req := httptest.NewRequest(http.MethodPost, Path+"?name=corp", strings.NewReader(`{"username":"alice","password":"pw"}`))
 		req.Header.Set("Content-Type", "application/json")
 		return Login(&rest.Config{Host: srv.URL}, LoginOptions{KubeconfigGenerator: gen, Audit: rec, JwtDuration: time.Hour,
-			JwtPrivateKey: testKey(t), JwtKeyID: "k", ReturnKubeconfig: on}).Handler(), req
+			JwtPrivateKey: key, JwtKeyID: "k", ReturnKubeconfig: on}).Handler(), req
 	})
 }

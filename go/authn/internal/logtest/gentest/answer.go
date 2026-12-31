@@ -1,6 +1,7 @@
 package gentest
 
 import (
+	"crypto/rsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -35,12 +36,12 @@ func (g answering) Generate(s storage.Strategy, u userinfo.Info, opts ...kubecon
 	return issued, err
 }
 
-// CheckAnswer signs in with ReturnKubeconfig off and on. login builds the route
-// and a request that signs in. The kubeconfig is in the answer only when it is
+// CheckAnswer signs in with ReturnKubeconfig off and on. login builds the route,
+// which signs with key, and a request that signs in. The kubeconfig is in the answer only when it is
 // on, and never in a log line or an audit record. The sign-in is recorded once
 // (kubeconfig.Issued.Record), before the answer is written, and the token is signed
 // before the audit record.
-func CheckAnswer(t *testing.T, gen kubeconfig.Generator,
+func CheckAnswer(t *testing.T, key *rsa.PrivateKey, gen kubeconfig.Generator,
 	login func(gen kubeconfig.Generator, rec *auditlog.Recorder, returnKubeconfig bool) (http.Handler, *http.Request)) {
 	t.Helper()
 	for _, on := range []bool{false, true} {
@@ -69,7 +70,7 @@ func CheckAnswer(t *testing.T, gen kubeconfig.Generator,
 		if len(out["accessToken"]) == 0 {
 			t.Errorf("on=%v: the answer has no access token", on)
 		}
-		if iat := issuedAt(t, out["accessToken"]); iat.Unix() > audited.Unix() {
+		if iat := issuedAt(t, key, out["accessToken"]); iat.Unix() > audited.Unix() {
 			t.Errorf("on=%v: the token was signed after the audit record", on)
 		}
 		if _, has := out["data"]; has != on {
@@ -98,15 +99,16 @@ func CheckAnswer(t *testing.T, gen kubeconfig.Generator,
 	}
 }
 
-// issuedAt is the iat of the answered access token.
-func issuedAt(t *testing.T, accessToken json.RawMessage) time.Time {
+// issuedAt is the iat of the answered access token, which key has signed.
+func issuedAt(t *testing.T, key *rsa.PrivateKey, accessToken json.RawMessage) time.Time {
 	t.Helper()
 	var tok string
 	if err := json.Unmarshal(accessToken, &tok); err != nil {
 		t.Fatal(err)
 	}
 	claims := jwt.MapClaims{}
-	if _, _, err := jwt.NewParser().ParseUnverified(tok, claims); err != nil {
+	signedWith := func(*jwt.Token) (any, error) { return &key.PublicKey, nil }
+	if _, err := jwt.ParseWithClaims(tok, claims, signedWith, jwt.WithValidMethods([]string{"RS256"})); err != nil {
 		t.Fatal(err)
 	}
 	iat, err := claims.GetIssuedAt()
