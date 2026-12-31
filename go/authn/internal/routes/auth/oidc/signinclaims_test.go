@@ -3,10 +3,13 @@ package oidc
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/krateo-platformops/authn/internal/auditlog"
+	"github.com/krateo-platformops/authn/internal/auditlog/auditlogtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,4 +91,23 @@ func TestStepUpTokenStatesTheMethods(t *testing.T) {
 			assert.Equal(t, tc.want, c["authentication_methods"])
 		})
 	}
+}
+
+// A step-up's token is signed before its audit record is written, however long
+// that takes.
+func TestStepUpSignsBeforeItIsAudited(t *testing.T) {
+	rc := stepUpEnv(t, stepUpGold, map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix())})
+	audit, records, audited := auditlogtest.Slow(t)
+	route := StepUp(t.Context(), rc, StepUpOptions{KubeconfigGenerator: &stepUpGenerator{notAfter: time.Now().Add(15 * time.Minute)},
+		Audit: audit, JwtPrivateKey: failureKey(t), JwtKeyID: "k"})
+	req := httptest.NewRequest(http.MethodPost, StepUpPath+"?name=kc", nil)
+	req.Header.Set("X-Auth-Code", "code")
+	req.Header.Set("X-Code-Verifier", testCodeVerifier)
+	rec := httptest.NewRecorder()
+	auditlog.Middleware(route.Handler()).ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "success", auditlogtest.String(auditlogtest.Only(t, records), "krateo.audit.outcome"))
+	iat, err := tokenClaims(t, rec.Body.Bytes()).GetIssuedAt()
+	require.NoError(t, err)
+	assert.LessOrEqual(t, iat.Unix(), audited.Unix())
 }

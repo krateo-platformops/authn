@@ -52,15 +52,17 @@ func TestEverySignInStampsTheTimes(t *testing.T) {
 			gen := withLoginTimes(t, rec)
 			user := person("alice", strategy)
 
-			_, err := gen.Generate(strategy, user)
+			issued, err := gen.Generate(strategy, user)
 			require.NoError(t, err)
+			issued.Record()
 			cm, err := k8s.CoreV1().ConfigMaps("logins").Get(context.Background(), logintimes.Name("alice"), metav1.GetOptions{})
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"previousLogin": "", "lastLogin": "2026-12-14T10:00:00Z"}, cm.Data)
 
 			now = now.Add(26 * time.Hour)
-			_, err = gen.Generate(strategy, person("alice", strategy))
+			issued, err = gen.Generate(strategy, person("alice", strategy))
 			require.NoError(t, err)
+			issued.Record()
 			cm, _ = k8s.CoreV1().ConfigMaps("logins").Get(context.Background(), logintimes.Name("alice"), metav1.GetOptions{})
 			assert.Equal(t, map[string]string{"previousLogin": "2026-12-14T10:00:00Z", "lastLogin": "2026-12-15T12:00:00Z"}, cm.Data)
 		})
@@ -80,6 +82,7 @@ func TestFailedStampDoesNotFailTheSignIn(t *testing.T) {
 	issued, err := gen.Generate(storage.StrategyOIDC, person(logtest.User, storage.StrategyOIDC), Logger(log))
 	require.NoError(t, err)
 	assert.NotEmpty(t, issued.Kubeconfig)
+	issued.Record()
 	assert.Equal(t, []string{logtest.User}, asked)
 	assert.Contains(t, buf.String(), "sign-in times not recorded")
 	logtest.NoIdentity(t, buf)
@@ -92,8 +95,9 @@ func TestOnlyPeopleAreStamped(t *testing.T) {
 	gen := withLoginTimes(t, recorderFn(func(context.Context, string, string) error { called = true; return nil }))
 	svc := userinfo.NewDefaultUser("svc", "random", []string{"devs"}, nil)
 	svc.Subject = userinfo.Subject{Issuer: "idp", ID: "svc-sub"}
-	_, err := gen.Generate(storage.StrategyServiceAccount, svc)
+	issued, err := gen.Generate(storage.StrategyServiceAccount, svc)
 	require.NoError(t, err)
+	issued.Record()
 	assert.False(t, called)
 }
 
@@ -103,11 +107,13 @@ func TestNoStampWithoutASignIn(t *testing.T) {
 	called := false
 	gen := withLoginTimes(t, recorderFn(func(context.Context, string, string) error { called = true; return nil }))
 	refuse := Admit(func(userinfo.Info) error { return errors.New("no") })
-	_, err := gen.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC), refuse)
+	issued, err := gen.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC), refuse)
 	require.Error(t, err)
+	assert.Nil(t, issued.Record)
 	assert.False(t, called)
 
 	plain := withLoginTimes(t, nil)
-	_, err = plain.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC))
+	issued, err = plain.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC))
 	require.NoError(t, err)
+	issued.Record()
 }

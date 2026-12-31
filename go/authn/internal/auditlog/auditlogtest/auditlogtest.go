@@ -31,8 +31,27 @@ func (p provider) Logger(name string, _ ...log.LoggerOption) log.Logger { return
 // recorder. Every namespace reads as not a preview sandbox.
 func New(t testing.TB) (*auditlog.Recorder, *audittest.Recorder) {
 	t.Helper()
+	return NewWith(t, func(context.Context, string) (bool, bool) { return false, true })
+}
+
+// NewWith is New with preview as what says whether a namespace is a sandbox.
+func NewWith(t testing.TB, preview auditlog.PreviewSource) (*auditlog.Recorder, *audittest.Recorder) {
+	t.Helper()
 	rec := audittest.NewRecorder(t)
-	return auditlog.New(provider{rec: rec}, func(context.Context, string) (bool, bool) { return false, true }), rec
+	return auditlog.New(provider{rec: rec}, preview), rec
+}
+
+// Slow is New with a Recorder that takes over a second, and at is when it began:
+// a token whose iat is later was signed after the record, not before.
+func Slow(t testing.TB) (rec *auditlog.Recorder, records *audittest.Recorder, at *time.Time) {
+	t.Helper()
+	at = new(time.Time)
+	rec, records = NewWith(t, func(context.Context, string) (bool, bool) {
+		*at = time.Now()
+		time.Sleep(1100 * time.Millisecond)
+		return false, true
+	})
+	return rec, records, at
 }
 
 // Only returns the single record, after checking that it conforms for the
