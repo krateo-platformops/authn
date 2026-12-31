@@ -35,6 +35,13 @@ Curated history, newest first. Durable decisions live in
 - **Changed:** the audit record of `/usernames/check` says when, who asked and the result, not which name was checked; a name is recorded when it is reserved
   ([behavior](./behavior.md#audit-records)). A server span doesn't take the caller's address from `X-Forwarded-For`.
 
+## 0.120.0 — an auditor opens a recorded session from the command line
+- **Added:** `kubectl krateo-pam replay <day>/<session id>`, and `replay --list <day>` for the names. It signs the person in with the second factor,
+  gets a token for `krateo-pam-replay` from `POST /exchange` and the recording from the gateway's replay route. Control sequences that could act
+  on the auditor's terminal are taken out unless `--raw` is given, and an incomplete or failed check has its own exit code
+  ([README](../go/kubectl-krateo-pam/README.md#replay-a-recorded-session)). authn itself does not change: the audience has to be in
+  `audienceExchange.audiences`.
+
 ## 0.119.0 — a username moves to a new account of the same person
 - **Added:** `POST /usernames/move` (authn#330): an administrator with a fresh step-up and the right to it moves a username to the person's new identity, after a
   dry run that says what comes with the name. It ends every sign-in of the old identity. Off by default (`usernames.move.enabled`), and the chart gives nobody
