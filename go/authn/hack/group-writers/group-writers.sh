@@ -30,7 +30,12 @@ for n in $NS elsewhere; do kubectl create namespace "$n" >/dev/null || die "crea
 for f in basic.authn.krateo.io_users serviceaccount.authn.krateo.io_serviceaccounts; do
   kubectl apply --server-side -f "$ROOT/helm/authn-crds/templates/$f.yaml" >/dev/null || die "the CRD $f"
 done
-kubectl wait --for=condition=Established crd/$USERS crd/$MAPPINGS --timeout=60s >/dev/null || die "the CRDs are not Established"
+# "kubectl wait" gives up at once on a CRD that has no conditions yet, so it is asked again.
+for _ in {1..30}; do
+  kubectl wait --for=condition=Established crd/$USERS crd/$MAPPINGS --timeout=60s >/dev/null 2>&1 && READY=1 && break
+  sleep 1
+done
+[[ -n ${READY:-} ]] || die "the CRDs are not Established"
 kubectl create clusterrole writer --verb=get,create,update,patch --resource=$USERS,$MAPPINGS >/dev/null || die "the ClusterRole"
 kubectl create clusterrolebinding writer --clusterrole=writer --user=$CHART --user=$NOGROUP --user=$OTHER --user="$QUOTED" >/dev/null || die "the binding"
 
