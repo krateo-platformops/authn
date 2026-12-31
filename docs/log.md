@@ -14,14 +14,14 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.118.0 — an identity provider's token counts from the sign-in
+- **Changed:** when a person's sign-in was ended, `POST /delegate` compares the `auth_time` of an identity provider's token with that moment, not only its `iat`
+  ([behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)). The provider must include `auth_time` in its access tokens.
+
 ## 0.118.0 — delegated tokens without a credential, by audience
 - **Added:** `spec.delegation.tokenOnlyAudiences` on a `ServiceAccount` mapping: a delegated token for one of these audiences is issued without a client
   certificate and without a Secret, for a target that makes no Kubernetes call for the person. Every check of the exchange stays. Empty by default
   ([behavior](./behavior.md#serviceaccount-serviceaccountauthnkrateoio--apisauthnserviceaccountv1alpha1typesgo)). It needs the `authn-crds` of the same release.
-
-## Unreleased — an identity provider's token counts from the sign-in
-- **Changed:** when a person's sign-in was ended, `POST /delegate` compares the `auth_time` of an identity provider's token with that moment, not only its `iat`
-  ([behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)). The provider must include `auth_time` in its access tokens.
 
 ## 0.118.0 — no warning about a step-up that was ended
 - **Fixed:** the step-up sweep logged `certificate unreadable, left in place` every 5 minutes for a step-up Secret whose credential `POST /logout` or
