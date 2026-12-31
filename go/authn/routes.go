@@ -100,6 +100,10 @@ type routeOptions struct {
 	// /delegate answers. None (the default): it answers only a person's
 	// exchange.
 	DelegationPolicies *delegate.PolicyConfig
+	// ReuseMinRemaining lets a delegated token end with the stored
+	// credential when that has at least this long left
+	// (delegation.reuseMinRemaining); zero never does.
+	ReuseMinRemaining time.Duration
 	// PublicURL is where authn is served: the base of the discovery
 	// document's endpoints. Required with OAuthClients.
 	PublicURL string
@@ -497,5 +501,7 @@ func delegateOptions(o routeOptions) delegate.Options {
 		Generator: o.Generator,
 		// Namespace-scoped delegation (delegation.policies).
 		Policies: o.DelegationPolicies,
+		// Tokens that end with the stored credential (delegation.reuseMinRemaining).
+		ReuseMinRemaining: o.ReuseMinRemaining,
 	}
 }

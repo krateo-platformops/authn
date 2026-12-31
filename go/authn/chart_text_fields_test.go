@@ -114,6 +114,7 @@ var textFields = map[string]textField{
 	"pam.stepUpMaxAge":         {values: `{"pam":{"credentialsNamespace":"c","stepUpMaxAge":$T}}`},
 	"pam.tokenTTL":             {values: `{"pam":{"credentialsNamespace":"c","tokenTTL":$T}}`},
 
+	"delegation.reuseMinRemaining":              {values: `{"delegation":{"reuseMinRemaining":$T}}`},
 	"delegation.reservedPrefixes[]":             {values: `{"delegation":{"reservedPrefixes":[$T]}}`},
 	"delegation.policies[].name":                {values: `{` + textFieldsPolicy + `"name":$T,"callers":{"usernames":["u"]},"audience":"a","groupPrefix":"krateo:x:","namespaces":["n"]}]}}`, name: true},
 	"delegation.policies[].callers.usernames[]": {values: `{` + textFieldsPolicy + `"name":"p","callers":{"usernames":[$T]},"audience":"a","groupPrefix":"krateo:x:","namespaces":["n"]}]}}`},

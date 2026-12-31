@@ -47,7 +47,8 @@ type Generator interface {
 	GenerateStepUp(strategy storage.Strategy, user userinfo.Info, ttl time.Duration, opts ...IssueOption) (Issued, error)
 
 	// GenerateDelegated is the credential of a delegated token (authn#167): the
-	// stored one when it is exactly this credential and lasts at least ttl
+	// stored one when it is exactly this credential and lasts at least ttl, or,
+	// with EndWithStored, at least the time given there
 	// (Issued.Reused, authn#321; see storedDelegated), else it mints one, a client certificate for exactly user's username and
 	// groups, the token's, stored as the Secret storage.DelegatedSecretName
 	// names for user and actor (the token's outermost act.sub). Neither the
@@ -154,6 +155,10 @@ type IssueOptions struct {
 	// must not be older than the person's valid-after (see TokenIssuedAt).
 	Iat      time.Time
 	CheckIat bool
+	// MinRemaining is the least time a stored delegated credential must have
+	// left for a token that ends with it (see EndWithStored); zero: the stored
+	// credential must last as long as the token.
+	MinRemaining time.Duration
 	// unusable is the stored delegated credential the write must not keep
 	// (storage.AuthInfo.Unusable).
 	unusable *storage.SecretVersion
@@ -174,6 +179,15 @@ func ArrivedAt(t time.Time) IssueOption { return func(o *IssueOptions) { o.Arriv
 // certificate is counted (internal/issuance).
 func AnswerTo(ctx context.Context) IssueOption {
 	return func(o *IssueOptions) { o.Until, o.Listener = answerby.WaitUntil(ctx), answerby.ListenerOf(ctx) }
+}
+
+// EndWithStored lets GenerateDelegated answer with the stored credential when
+// it ends before the token would, but has at least minRemaining left
+// (delegation.reuseMinRemaining): the caller then issues a token that ends with
+// it. A certificate that is requested lasts as long as without it. Zero, the
+// default, asks for a credential that lasts as long as the token.
+func EndWithStored(minRemaining time.Duration) IssueOption {
+	return func(o *IssueOptions) { o.MinRemaining = minRemaining }
 }
 
 // Logger makes the issuance log with l, the request's logger, instead of the

@@ -54,6 +54,7 @@ func (g *interrupted) GenerateDelegated(s storage.Strategy, u userinfo.Info, act
 type reuseRoute struct {
 	k         keys
 	h         http.Handler
+	route     *route
 	api       *secretsAPI
 	alice     *aliceState
 	gen       *interrupted
@@ -64,8 +65,15 @@ type reuseRoute struct {
 
 func newReuseRoute(t *testing.T) *reuseRoute {
 	t.Helper()
+	return newReuseRouteWith(t, `{"allowed":true}`, 0)
+}
+
+// newReuseRouteWith is newReuseRoute with the actor's delegation and
+// Options.ReuseMinRemaining.
+func newReuseRouteWith(t *testing.T, delegation string, minRemaining time.Duration) *reuseRoute {
+	t.Helper()
 	k := newKeys(t)
-	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
+	rc, _ := apiserver(t, mapping(delegation))
 	api, storeRC := newSecretsAPI(t)
 	signer, csrs := configtest.FakeSigner(t)
 	alice := &aliceState{}
@@ -76,8 +84,10 @@ func newReuseRoute(t *testing.T) *reuseRoute {
 		kubeconfig.Storage(storage.Default(storeRC)), kubeconfig.CSRClient(signer))}
 	rec, records := auditlogtest.New(t)
 	x.records = records
-	x.h = auditlog.Middleware(Route(rc, Options{PrivateKey: k.current, KeyID: "current", Audit: rec, Lookup: lookup, Blocks: alice, Generator: x.gen,
-		Discard: func(context.Context, storage.Written) error { x.discarded++; return nil }}).Handler())
+	x.route = Route(rc, Options{PrivateKey: k.current, KeyID: "current", Audit: rec, Lookup: lookup, Blocks: alice, Generator: x.gen,
+		ReuseMinRemaining: minRemaining,
+		Discard:           func(context.Context, storage.Written) error { x.discarded++; return nil }}).(*route)
+	x.h = auditlog.Middleware(x.route.Handler())
 	return x
 }
 

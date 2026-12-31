@@ -29,7 +29,9 @@ import (
 //   - the strategy, claim, CA, server and proxy are the ones a new one would
 //     be stored with;
 //   - its certificate lasts at least as long as the token. Not as long as a new
-//     certificate would: one is asked for at least MinCertDuration.
+//     certificate would: one is asked for at least MinCertDuration. With
+//     EndWithStored it may end before the token would, with at least the time
+//     given there left: NotAfter then bounds the token.
 //
 // The groups' order says nothing: a certificate's Organizations are a DER SET,
 // which the encoding sorts.
@@ -83,8 +85,14 @@ func (g *kubeconfigGenerator) storedDelegated(strategy storage.Strategy, user us
 		return Issued{}, version, false
 	}
 
+	// How long it must still last: the token's life, or less when the token may
+	// end with it. Never more than the token's life.
+	atLeast := ttl
+	if o.MinRemaining > 0 {
+		atLeast = min(ttl, o.MinRemaining)
+	}
 	crt, err := kube.ParseCertificateBase64(string(sec.Data[storage.ClientCertLabel]))
-	if err != nil || issuedAt.After(now) || crt.NotAfter.Before(now.Add(ttl)) || !g.sameStored(sec, strategy, claim) {
+	if err != nil || issuedAt.After(now) || crt.NotAfter.Before(now.Add(atLeast)) || !g.sameStored(sec, strategy, claim) {
 		return Issued{}, nil, false
 	}
 	return Issued{NotAfter: crt.NotAfter, Reused: true, Secret: storage.Written{
