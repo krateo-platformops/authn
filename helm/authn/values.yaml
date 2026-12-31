@@ -608,6 +608,16 @@ signInLimit:
   people: 0
   services: 0
 
+# One authn per cluster: a second installation reports it and doesn't issue. An installation is a namespace; the
+# first is the one whose ClusterRoleBinding is the oldest. authn needs no more rights for it (docs/behavior.md).
+#   mode:         off (nothing is checked), report (the second one says so in its log and its metric, and issues) or
+#                 refuse (it doesn't start; one that already runs is never stopped). Use report first.
+#   takeOverFrom: the namespace of the installation this one takes over from, for a handover. Empty otherwise.
+# Set mode here, never env.AUTHN_ONE_INSTALLATION_MODE: the chart refuses it.
+oneInstallation:
+  mode: "off"
+  takeOverFrom: ""
+
 ingress:
   enabled: false
   className: ""
