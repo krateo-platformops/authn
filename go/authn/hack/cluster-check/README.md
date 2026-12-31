@@ -89,3 +89,17 @@ does it. A missing right shows up as the `FAIL` of the check that needed it.
 
 A PASS says the cluster behaves as authn needs at the moment of the run, with the options given. It
 does not check authn's own RBAC, its images, or the identity provider.
+
+## The proof in CI
+
+`kind-proof.sh` runs the script on kind clusters and asserts on its lines (needs docker, kind, kubectl, openssl; the `cilium`
+part also helm). It is in parts, each with its own cluster:
+
+```sh
+go/authn/hack/cluster-check/kind-proof.sh list     # ok, nodes, shortttl, nonp, cilium
+go/authn/hack/cluster-check/kind-proof.sh nonp     # one part
+go/authn/hack/cluster-check/kind-proof.sh          # all of them, one after another
+```
+
+CI runs the parts side by side, in the groups the job `cluster-check plan` sets in both workflows. The job `cluster-check (kind)`
+fails unless every group passed and the groups hold exactly the parts `list` prints: add a new part to a group in both files.
