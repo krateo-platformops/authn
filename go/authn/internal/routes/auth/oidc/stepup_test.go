@@ -152,6 +152,7 @@ type stepUpGenerator struct {
 	stepUps  []userinfo.Info
 	ttls     []time.Duration
 	notAfter time.Time
+	recorded int // how often a step-up was recorded (Issued.Record)
 	// records holds what the route's audit Recorder wrote (AUDIT-4).
 	records *audittest.Recorder
 }
@@ -176,7 +177,7 @@ func (g *stepUpGenerator) GenerateStepUp(strategy storage.Strategy, u userinfo.I
 	g.stepUps = append(g.stepUps, u)
 	g.ttls = append(g.ttls, ttl)
 	stepUpSecret.UID, stepUpSecret.ResourceVersion, stepUpSecret.StatusCode = "uid-up", "1", 201
-	return kubeconfig.Issued{NotAfter: g.notAfter, Secret: stepUpSecret}, nil
+	return kubeconfig.Issued{NotAfter: g.notAfter, Secret: stepUpSecret, Record: func() { g.recorded++ }}, nil
 }
 
 // stepUpEnv serves an OIDCConfig named "kc" from a fake apiserver, and an
@@ -264,6 +265,7 @@ func TestStepUpGrantsAShortLivedCredential(t *testing.T) {
 	assert.Equal(t, "alice", gen.stepUps[0].GetUserName())
 	assert.Equal(t, []string{"devs", userinfo.HumanGroup, "krateo:loa:2"}, gen.stepUps[0].GetGroups(), "the IdP's copy is dropped, authn's grant added")
 	assert.Equal(t, []time.Duration{20 * time.Minute}, gen.ttls)
+	assert.Equal(t, 1, gen.recorded, "the step-up is recorded once")
 
 	var out map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))

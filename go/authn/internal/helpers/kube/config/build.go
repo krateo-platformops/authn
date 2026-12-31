@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -102,6 +101,11 @@ type Issued struct {
 	// sign-in says nothing (every method but an OIDC one with
 	// spec.secondFactor).
 	Methods []string
+	// Record records a person's sign-in or step-up (LoginTimes, People). Set on
+	// success only. The caller runs it once the token is signed and before it
+	// answers: it takes seconds at worst, and the check of an ended sign-in
+	// (checkAfterWrite) must be the last thing before the token.
+	Record func()
 	// Reused is whether a delegated credential is the stored one: no certificate
 	// was requested and nothing was written, so no issuance is recorded.
 	Reused bool
@@ -157,9 +161,10 @@ type IssueOptions struct {
 
 // ArrivedAt tells the generator when the sign-in's request arrived, before it
 // read the person's groups from the identity source. If the person's sign-in
-// was ended (valid-after) after that, nothing is stored and the sign-in is
-// refused SessionEnded: what it holds is stale (authn#260). Without it the
-// moment is when the issuance began.
+// was ended (valid-after) after that, the sign-in is refused SessionEnded: what
+// it holds is stale (authn#260). Nothing is stored, or, when it was ended after
+// the write, the credential is taken back. Without it the moment is when the
+// issuance began.
 func ArrivedAt(t time.Time) IssueOption { return func(o *IssueOptions) { o.Arrived = t } }
 
 // AnswerTo ends the issuance's wait for the certificate while ctx's request can
@@ -238,7 +243,7 @@ type LoginRecorder interface {
 	Record(ctx context.Context, username, claim string) error
 }
 
-// LoginTimes makes Generate record each person's successful sign-in with r:
+// LoginTimes makes Issued.Record record each person's successful sign-in with r:
 // the time and the one before it, on an object the person can read and not
 // write. Without it nothing is recorded.
 func LoginTimes(r LoginRecorder) GeneratorOption {
@@ -255,8 +260,8 @@ type PersonRecorder interface {
 	SteppedUp(ctx context.Context, username, strategy, principal string, stepUpUntil time.Time)
 }
 
-// People makes Generate and GenerateStepUp record each person's sign-in and
-// step-up with r. Without it nothing is recorded.
+// People makes Issued.Record record each person's sign-in and step-up with r.
+// Without it nothing is recorded.
 func People(r PersonRecorder) GeneratorOption {
 	return func(g *kubeconfigGenerator) {
 		g.people = r
@@ -525,8 +530,10 @@ func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo useri
 	issued.Claim = verifiedClaim(strategy, userInfo)
 	issued.Methods = NewIssueOptions(opts...).Proof.Methods()
 	if err == nil {
-		g.recordLogin(userInfo, issued.Claim, NewIssueOptions(opts...))
-		g.recordPerson(strategy, userInfo, issued.NotAfter, false)
+		issued.Record = func() {
+			g.recordLogin(userInfo, issued.Claim, NewIssueOptions(opts...))
+			g.recordPerson(strategy, userInfo, issued.NotAfter, false)
+		}
 	}
 	return issued, err
 }
@@ -596,7 +603,7 @@ func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo useri
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
 	}
-	if err := g.checkBlockedAfter(strategy, userInfo, written, log); err != nil {
+	if err := g.checkAfterWrite(strategy, userInfo, o.Arrived, written, log); err != nil {
 		return Issued{NotAfter: notAfter, Secret: written}, err
 	}
 
@@ -641,7 +648,7 @@ func (g *kubeconfigGenerator) GenerateStepUp(strategy storage.Strategy, userInfo
 	issued.Claim = verifiedClaim(strategy, userInfo)
 	issued.Methods = NewIssueOptions(opts...).Proof.Methods()
 	if err == nil {
-		g.recordPerson(strategy, userInfo, issued.NotAfter, true)
+		issued.Record = func() { g.recordPerson(strategy, userInfo, issued.NotAfter, true) }
 	}
 	return issued, err
 }
@@ -673,12 +680,13 @@ func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo
 	if err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
+	o.Arrived = arrivedOr(o.Arrived, began)
 	// A step-up credential has no owner: it expires, and the sweep deletes it.
-	_, _, notAfter, written, err := g.issue(strategy, userInfo, ttl, true, "", IssueOptions{Principal: o.Principal, Arrived: arrivedOr(o.Arrived, began), Until: o.Until, Listener: o.Listener}, claim, log)
+	_, _, notAfter, written, err := g.issue(strategy, userInfo, ttl, true, "", IssueOptions{Principal: o.Principal, Arrived: o.Arrived, Until: o.Until, Listener: o.Listener}, claim, log)
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
 	}
-	if err := g.checkBlockedAfter(strategy, userInfo, written, log); err != nil {
+	if err := g.checkAfterWrite(strategy, userInfo, o.Arrived, written, log); err != nil {
 		return Issued{NotAfter: notAfter, Secret: written}, err
 	}
 	return Issued{NotAfter: notAfter, Secret: written}, nil
@@ -955,11 +963,7 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 	case errors.Is(err, storage.ErrSessionEnded):
 		// The person's sign-in was ended after this request arrived: what it
 		// read (their groups) is stale, and nothing was stored.
-		log.Warn().Str("strategy", string(strategy)).Str("refusal", string(RefusalSessionEnded)).Msg("sign-in ended while under way")
-		// Somebody who signed out and straight back in can still be ahead of the
-		// limit: Retry-After says when a new sign-in is accepted.
-		err = refused(RefusalSessionEnded, status.CauseError{Code: http.StatusUnauthorized, Cause: status.CauseSessionEnded,
-			Err: errSessionEnded, RetryAfter: max(0, time.Until(storage.SessionEndedUntil(err)))})
+		err = endedWhileUnderWay(strategy, storage.SessionEndedUntil(err), log)
 	case errors.Is(err, storage.ErrHeldByAnother):
 		// The unclaimed Secret under this name holds another name's
 		// certificate: never replaced.

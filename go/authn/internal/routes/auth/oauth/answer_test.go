@@ -46,7 +46,7 @@ func TestAnswerHasTheKubeconfigOnlyWhenSwitchedOn(t *testing.T) {
 	base = context.WithValue(base, restaction.RestActionContextKey("snowplowURL"), srv.URL)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	gentest.CheckAnswer(t, &fakeGenerator{}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
+	gentest.CheckAnswer(t, key, &fakeGenerator{}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
 		req := httptest.NewRequest(http.MethodGet, Path+"?name=gh", nil)
 		req.Header.Set("X-Auth-Code", "code")
 		return Login(base, &rest.Config{Host: srv.URL}, LoginOptions{KubeconfigGenerator: gen, Audit: rec, JwtDuration: time.Hour,

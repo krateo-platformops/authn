@@ -119,6 +119,7 @@ func TestPersonFollowsTheNameFromReserveToSignIn(t *testing.T) {
 	u.Subject = userinfo.Subject{Issuer: issuer, ID: "9f1"}
 	issued, err := gen.Generate(storage.StrategyOIDC, userinfo.NewHumanUser(u))
 	require.NoError(t, err)
+	issued.Record()
 
 	got, err = store.Get(context.Background(), "alice")
 	require.NoError(t, err)

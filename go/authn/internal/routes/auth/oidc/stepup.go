@@ -305,7 +305,7 @@ func (r *stepUpRoute) Method() string  { return http.MethodPost }
 func (r *stepUpRoute) Handler() http.HandlerFunc {
 	return func(wri http.ResponseWriter, req *http.Request) {
 		// When the request arrived, before the person's groups are read: a sign-in
-		// that is ended after it stores nothing (authn#260).
+		// that is ended after it gets no token (authn#260).
 		arrived := time.Now()
 		log := zerolog.Ctx(req.Context()).With().
 			Str("namespace", os.Getenv(util.NamespaceEnvVar)).
@@ -329,9 +329,13 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 		up := userinfo.NewStepUpUser(nfo, StepUpLevel)
 		issued, err := r.gen.GenerateStepUp(storage.StrategyOIDC, up, ttl, kubeconfig.ArrivedAt(arrived), kubeconfig.AnswerTo(req.Context()),
 			admitGroups(cfg, nfo), admitStepUp(cfg.StepUp, tok, time.Now()), kubeconfig.WithSecondFactorProof(tok.proof), kubeconfig.Logger(log))
-		r.audit.Issuance(req, auditlog.ActionStepUp, up, jwtutil.PrincipalHuman, issued, err, signInAt(cfg, tok))
+		// After the token is signed (encode.Extras.Audit): it can take a while.
+		record := func(err error) {
+			r.audit.Issuance(req, auditlog.ActionStepUp, up, jwtutil.PrincipalHuman, issued, err, signInAt(cfg, tok))
+		}
 		notAfter := issued.NotAfter
 		if err != nil {
+			record(err)
 			err = status.IssueFailure("step-up credential", err)
 			msg := "step-up credential creation failure"
 			if isStepUpCheck(err) {
@@ -353,6 +357,8 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 			JwtKeyID:      r.jwtKeyID,
 			CertNotAfter:  notAfter,
 			Principal:     jwtutil.PrincipalHuman,
+			Audit:         func() { record(nil) },
+			Record:        issued.Record,
 			// The verified ID token's auth_time (checkStepUp refused a step-up
 			// without one), never the request time or iat.
 			AuthTime: tok.authTime,
