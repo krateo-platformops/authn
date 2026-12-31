@@ -14,15 +14,6 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — a username moves to a new account of the same person
-- **Added:** `POST /usernames/move` (authn#330): an administrator with a fresh step-up and the right to it moves a username to the person's new identity, after a
-  dry run that says what comes with the name. It ends every sign-in of the old identity. Off by default (`usernames.move.enabled`), and the chart gives nobody
-  the right ([behavior](./behavior.md#moving-a-name-to-a-new-identity), [RBAC](./rbac.md#who-may-move-a-username)).
-- This version can't record a move yet, so authn refuses to start with the setting on.
-- **Fixed:** the first sign-in that writes a person's Secret under the exact name, and a step-up, store nothing when the person's other session Secret belongs to
-  another identity by then.
-- **Fixed:** a stored sign-in without a strategy whose credential was taken out counts as a sign-in, not as a reservation, when a sign-in is ended or a block lifted.
-
 ## Unreleased — a certificate for a delegated token only when the stored one doesn't cover it
 - **Changed:** `POST /delegate` and `POST /delegate/token` look at the stored delegated credential first. When it is exactly this credential, was issued
   after the person's sign-in was last ended, and lasts at least as long as the token, no certificate is requested and no Secret is written. The token
