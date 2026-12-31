@@ -14,11 +14,6 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 0.119.0 — a sign-in that was ended while it was running gets no token
-- **Fixed:** a sign-in or step-up that was ended while it was running gets no token, also when its credential was stored already. It is answered
-  `401 SessionEnded`, or `403 AccountBlocked` for a block, as one ended earlier is ([behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)).
-- **Changed:** the audit record of a sign-in, the sign-in times and the `Person` object are written once the token is signed, before the answer.
-
 ## Unreleased — a certificate for a delegated token only when the stored one doesn't cover it
 - **Changed:** `POST /delegate` and `POST /delegate/token` look at the stored delegated credential first. When it is exactly this credential, was issued
   after the person's sign-in was last ended, and lasts at least as long as the token, no certificate is requested and no Secret is written. The token
