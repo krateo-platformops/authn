@@ -14,6 +14,8 @@
 //     considered; session credentials are never touched, expired or not;
 //   - expiry is read from the stored certificate itself, and a Secret whose
 //     certificate can't be read is left alone and logged;
+//   - a Secret whose credential authn took out (POST /sessions/end, POST
+//     /logout) is left alone and not logged;
 //   - a Secret is deleted only once its certificate has been expired for
 //     Grace, and only if it is still the object that was read (UID and
 //     resourceVersion preconditions), so a step-up that rewrote it in the
@@ -122,6 +124,12 @@ func Sweep(ctx context.Context, o Options) (Result, error) {
 			// A step-up Secret is named after its user, and a delegated one
 			// after a hash of its user's name: the line names either by uid.
 			log := o.Log.With().Str("namespace", ns).Str("secret.uid", string(sec.UID)).Str("credential", kind).Logger()
+
+			// An ended step-up has no credential left to expire. Its Secret stays, with
+			// valid-after and perhaps a block, until the next step-up writes it.
+			if _, ended := sec.GetAnnotations()[storage.CredentialStrippedAtAnnotation]; ended && !storage.HasCredential(&sec) {
+				continue
+			}
 
 			crt, err := kube.ParseCertificateBase64(string(sec.Data[storage.ClientCertLabel]))
 			if err != nil {

@@ -21,7 +21,7 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "authn.fullname" . }}-edge
+  name: {{ printf "%s-edge" (include "authn.fullname" .) | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 spec:

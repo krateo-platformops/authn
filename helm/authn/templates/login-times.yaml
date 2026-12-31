@@ -10,15 +10,15 @@ nothing here is cluster-scoped.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ $ns }}
+  name: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "authn.fullname" . }}-login-times
-  namespace: {{ $ns }}
+  name: {{ printf "%s-login-times" (include "authn.fullname" .) | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 rules:
@@ -42,16 +42,16 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "authn.fullname" . }}-login-times
-  namespace: {{ $ns }}
+  name: {{ printf "%s-login-times" (include "authn.fullname" .) | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "authn.fullname" . }}-login-times
+  name: {{ printf "%s-login-times" (include "authn.fullname" .) | quote }}
 subjects:
 - kind: ServiceAccount
-  name: {{ include "authn.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "authn.serviceAccountName" . | quote }}
+  namespace: {{ .Release.Namespace | quote }}
 {{- end }}

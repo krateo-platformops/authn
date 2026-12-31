@@ -12,7 +12,7 @@ import (
 // there is none.
 func docOfKind(rendered, kind, name string) string {
 	for _, doc := range strings.Split(rendered, "\n---\n") {
-		if strings.Contains(doc, "kind: "+kind+"\n") && strings.Contains(doc, "name: "+name+"\n") {
+		if strings.Contains(doc, "kind: "+kind+"\n") && strings.Contains(doc, "name: \""+name+"\"\n") {
 			return doc
 		}
 	}
@@ -36,15 +36,15 @@ func TestChartInternalTLS(t *testing.T) {
 	cert := docOfKind(out, "Certificate", "authn-internal")
 	require.NotEmpty(t, cert, out)
 	for _, want := range []string{
-		"secretName: authn-internal-tls",
-		"- authn-internal\n",
-		"- authn-internal.default\n",
-		"- authn-internal.default.svc\n",
-		"- authn-internal.default.svc.cluster.local\n",
+		`secretName: "authn-internal-tls"`,
+		"- \"authn-internal\"\n",
+		"- \"authn-internal.default\"\n",
+		"- \"authn-internal.default.svc\"\n",
+		"- \"authn-internal.default.svc.cluster.local\"\n",
 		"- server auth",
 		"rotationPolicy: Always",
-		"kind: ClusterIssuer",
-		"name: krateo-platform-ca",
+		`kind: "ClusterIssuer"`,
+		`name: "krateo-platform-ca"`,
 		"group: cert-manager.io",
 	} {
 		assert.Contains(t, cert, want)
@@ -58,7 +58,7 @@ func TestChartInternalTLS(t *testing.T) {
 	dep := docOfKind(out, "Deployment", "authn")
 	require.NotEmpty(t, dep, out)
 	assert.Contains(t, dep, "mountPath: /etc/authn/internal-tls")
-	assert.Contains(t, dep, "secretName: authn-internal-tls")
+	assert.Contains(t, dep, `secretName: "authn-internal-tls"`)
 
 	_, err = renderChart(t, "internal.tls.issuerRef.kind=Certificate", "internal.tls.issuerRef.name=x")
 	assert.Error(t, err, "a kind that isn't an issuer")

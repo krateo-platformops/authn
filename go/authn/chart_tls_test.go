@@ -31,9 +31,9 @@ func TestChartPublicTLS(t *testing.T) {
 	cert := topLevelDoc(on, "Certificate", "authn-tls")
 	require.NotEmpty(t, cert)
 	for _, svc := range []string{"authn", "authn-edge"} {
-		assert.Contains(t, cert, "    - "+svc+"\n")
-		assert.Regexp(t, `(?m)^    - `+svc+`\.[a-z0-9-]+\.svc$`, cert)
-		assert.Regexp(t, `(?m)^    - `+svc+`\.[a-z0-9-]+\.svc\.cluster\.local$`, cert)
+		assert.Contains(t, cert, "    - \""+svc+"\"\n")
+		assert.Regexp(t, `(?m)^    - "`+svc+`\.[a-z0-9-]+\.svc"$`, cert)
+		assert.Regexp(t, `(?m)^    - "`+svc+`\.[a-z0-9-]+\.svc\.cluster\.local"$`, cert)
 	}
 	assert.NotContains(t, cert, "internal", "the internal listener has a certificate of its own")
 
@@ -41,7 +41,7 @@ func TestChartPublicTLS(t *testing.T) {
 	assert.Contains(t, dep, "- name: https\n              containerPort: 8443")
 	assert.Contains(t, dep, "- name: edge-https\n              containerPort: 8444")
 	assert.Contains(t, dep, "mountPath: /etc/authn/tls\n")
-	assert.Contains(t, dep, "secretName: authn-tls\n")
+	assert.Contains(t, dep, "secretName: \"authn-tls\"\n")
 	cm := topLevelDoc(on, "ConfigMap", "authn")
 	assert.Contains(t, cm, `AUTHN_TLS_PORT: "8443"`)
 	assert.Contains(t, cm, `AUTHN_EDGE_TLS_PORT: "8444"`)

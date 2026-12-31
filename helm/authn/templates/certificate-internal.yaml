@@ -10,16 +10,16 @@
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: {{ $svc }}
+  name: {{ $svc | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 spec:
-  secretName: {{ $svc }}-tls
+  secretName: {{ printf "%s-tls" $svc | quote }}
   dnsNames:
-    - {{ $svc }}
-    - {{ $svc }}.{{ .Release.Namespace }}
-    - {{ $svc }}.{{ .Release.Namespace }}.svc
-    - {{ $svc }}.{{ .Release.Namespace }}.svc.cluster.local
+    - {{ $svc | quote }}
+    - {{ printf "%s.%s" $svc .Release.Namespace | quote }}
+    - {{ printf "%s.%s.svc" $svc .Release.Namespace | quote }}
+    - {{ printf "%s.%s.svc.cluster.local" $svc .Release.Namespace | quote }}
   usages:
     - server auth
     - digital signature
@@ -29,6 +29,6 @@ spec:
     rotationPolicy: Always
   issuerRef:
     group: cert-manager.io
-    kind: {{ $ref.kind }}
-    name: {{ $ref.name }}
+    kind: {{ $ref.kind | quote }}
+    name: {{ $ref.name | quote }}
 {{- end }}

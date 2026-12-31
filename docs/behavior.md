@@ -50,6 +50,8 @@ Returns a JSON array of `{kind, name?, graphics?, path, extensions?}`
   `graphics.displayNameKey` (optional, on all three CRDs) is passed through unchanged and only
   when set; the defaults carry none. The portal resolves it from its message catalog for the
   button text, with `displayName` as the literal fallback; authn doesn't interpret it.
+  `graphics.displayNameParams` (optional, a map of texts) goes with it in the same way: the texts for the
+  placeholders in that message. An empty map is left out.
 - `oidc` and `oauth` entries carry `extensions.authCodeURL` / `extensions.redirectURL`
   so the frontend can start the provider redirect (`strategies.go`, `forOIDC` and
   `forOAuth`).
@@ -2148,7 +2150,7 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   and identity provider token exchange are refused: `403 AccountBlocked`; if the person cannot be looked up the answer
   is `503` (it fails closed, after 2 seconds and one retry). **Either home says blocked and only an unblock lifts it**:
   the reconcile makes an object `Blocked` from a blocked Secret and gives a Secret the annotation its `Blocked` object
-  lacked, never the other way round; a blocked reservation is no plain reservation any more (release leaves it). With
+  has and it lacks, for a session with a valid-after of that moment, never the other way round; a blocked reservation is no plain reservation any more (release leaves it). With
   no Secret and no `people.namespace` there is nowhere to record the block: `409 PeopleNamespaceNotSet`.
 - The answer is `200 {"ended": …, "blocked": …, "held": …}` (`held`: a reservation still holds the name). A failure
   after the first write is `503` and **repeating the call finishes the job**. Repeat until `200`, and report a person as

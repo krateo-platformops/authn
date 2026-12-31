@@ -1,6 +1,7 @@
 package stepupsweep
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -95,6 +96,37 @@ func TestSweepDeletesOnlyExpiredStepUpSecrets(t *testing.T) {
 	assert.Empty(t, names(t, c, "authn-store"))
 	assert.Equal(t, []string{"erin-clientconfig-stepup"}, names(t, c, "other"))
 	assert.Equal(t, Result{Scanned: 5, Deleted: 2, Skipped: 1}, res)
+}
+
+// A step-up whose credential authn took out stays as it is, pass after pass and
+// without a line in the log. One that only lost its certificate is still told.
+func TestSweepLeavesAnEndedStepUpAloneAndQuiet(t *testing.T) {
+	ended := storage.StripCredential(secret("alice-clientconfig-stepup", "krateo-system", certData(t, now.Add(-time.Hour))), now.Add(-time.Hour))
+	odd := secret("bob-clientconfig-stepup", "krateo-system", []byte("not a certificate"))
+	odd.Annotations = map[string]string{storage.CredentialStrippedAtAnnotation: now.Format(time.RFC3339)}
+	for name, c := range map[string]struct {
+		sec     *corev1.Secret
+		skipped int
+		lines   bool
+	}{
+		"ended":                        {ended, 0, false},
+		"marked, with data that isn't": {odd, 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var log bytes.Buffer
+			cli := fake.NewSimpleClientset(c.sec)
+			for range 2 {
+				res, err := Sweep(context.Background(), Options{Client: cli, Namespaces: []string{"krateo-system"},
+					Now: func() time.Time { return now }, Log: zerolog.New(&log)})
+				require.NoError(t, err)
+				assert.Equal(t, Result{Scanned: 1, Skipped: c.skipped}, res)
+			}
+			got, err := cli.CoreV1().Secrets("krateo-system").Get(context.Background(), c.sec.Name, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, c.sec, got)
+			assert.Equal(t, c.lines, log.Len() > 0, log.String())
+		})
+	}
 }
 
 // A step-up that rewrote the Secret between the list and the delete keeps its

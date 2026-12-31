@@ -14,10 +14,26 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 0.116.0 — delegated tokens without a credential, by audience
+## 0.118.0 — delegated tokens without a credential, by audience
 - **Added:** `spec.delegation.tokenOnlyAudiences` on a `ServiceAccount` mapping: a delegated token for one of these audiences is issued without a client
   certificate and without a Secret, for a target that makes no Kubernetes call for the person. Every check of the exchange stays. Empty by default
   ([behavior](./behavior.md#serviceaccount-serviceaccountauthnkrateoio--apisauthnserviceaccountv1alpha1typesgo)). It needs the `authn-crds` of the same release.
+
+## 0.118.0 — no warning about a step-up that was ended
+- **Fixed:** the step-up sweep logged `certificate unreadable, left in place` every 5 minutes for a step-up Secret whose credential `POST /logout` or
+  `POST /sessions/end` had taken out. It leaves such a Secret alone and says nothing.
+
+## 0.117.0 — parameters for a translated sign-in button
+- **Added:** `graphics.displayNameParams` on OIDCConfig, LDAPConfig and OAuthConfig: texts for the placeholders in the message of `displayNameKey`, such as
+  `{name: Keycloak}`. `GET /strategies` passes them through ([behavior](./behavior.md)). It needs the `authn-crds` of the same release.
+
+## 0.117.0 — a block carried over to the Secret has a valid-after
+- **Changed:** when the reconcile gives a session Secret the block its `Person` object has, it writes `authn.krateo.io/valid-after` in the same
+  update ([behavior](./behavior.md)).
+
+## 0.117.0 — text fields of the chart are checked and quoted
+- **Changed:** text fields of the chart are checked and quoted. A name, a host, a Secret key, an image reference or `jwt.mountPath` without the right
+  form is refused by the schema: names are lower case, and a digest in `image.tag` is `sha256`. A text that looks like a number or a boolean stays a text.
 
 ## 0.116.0 — who may write Users and ServiceAccount mappings
 - **Added:** `groups.writers` (chart, off by default): the installation lists who may write a basic User or a ServiceAccount mapping in

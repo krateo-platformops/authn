@@ -31,7 +31,7 @@ and no others, in the namespaces they are in.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "authn.fullname" . }}-oauth-clients
+  name: {{ printf "%s-oauth-clients" (include "authn.fullname" .) | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 data:
@@ -42,8 +42,8 @@ data:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "authn.fullname" $ }}-oauth-clients
-  namespace: {{ $ns2 }}
+  name: {{ printf "%s-oauth-clients" (include "authn.fullname" $) | quote }}
+  namespace: {{ $ns2 | quote }}
   labels:
     {{- include "authn.labels" $ | nindent 4 }}
 rules:
@@ -56,17 +56,17 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "authn.fullname" $ }}-oauth-clients
-  namespace: {{ $ns2 }}
+  name: {{ printf "%s-oauth-clients" (include "authn.fullname" $) | quote }}
+  namespace: {{ $ns2 | quote }}
   labels:
     {{- include "authn.labels" $ | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "authn.fullname" $ }}-oauth-clients
+  name: {{ printf "%s-oauth-clients" (include "authn.fullname" $) | quote }}
 subjects:
 - kind: ServiceAccount
-  name: {{ include "authn.serviceAccountName" $ }}
-  namespace: {{ $.Release.Namespace }}
+  name: {{ include "authn.serviceAccountName" $ | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
 {{- end }}
 {{- end }}

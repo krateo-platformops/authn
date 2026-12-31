@@ -9,7 +9,7 @@ and the group prefixes in it are reserved: no other path may issue a group under
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "authn.fullname" . }}-delegation-policies
+  name: {{ printf "%s-delegation-policies" (include "authn.fullname" .) | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
 data:
