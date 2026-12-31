@@ -254,3 +254,38 @@ func TestPutDelegatedRetriesAConflict(t *testing.T) {
 		require.ErrorIs(t, err, ErrHeldByAnother)
 	})
 }
+
+// authn#321: the version of the stored credential the caller found unusable is
+// replaced however long it lasts. Any other version, written since by another
+// exchange, is judged as always.
+func TestPutDelegatedReplacesAnUnusableVersion(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	long := certValid(t, "alice", []string{"devs"}, time.Now().Add(-time.Minute), time.Now().Add(time.Hour))
+	at := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	for name, tc := range map[string]struct {
+		unusable *SecretVersion
+		verb     string
+	}{
+		"that version":    {&SecretVersion{UID: "uid-seed", ResourceVersion: "1"}, "update"},
+		"an earlier one":  {&SecretVersion{UID: "uid-seed", ResourceVersion: "0"}, VerbKept},
+		"another Secret":  {&SecretVersion{UID: "uid-other", ResourceVersion: "1"}, VerbKept},
+		"none was judged": {nil, VerbKept},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sec := seeded(long)
+			sec.Annotations[IssuedAtAnnotation] = at.Format(time.RFC3339)
+			api, rc := newSecretsAPI(t, sec)
+			nfo := delegatedFor(t, 10*time.Minute)
+			nfo.Unusable = tc.unusable
+			w, err := Default(rc).Put("alice", nfo)
+			require.NoError(t, err)
+			assert.Equal(t, tc.verb, w.Verb)
+			assert.Equal(t, w.NotAfter, notAfterOf(t, api.stored[aliceDelegated]))
+			if tc.verb == VerbKept {
+				assert.True(t, at.Equal(w.IssuedAt), "the kept credential's own issue time")
+			} else {
+				assert.True(t, w.IssuedAt.IsZero())
+			}
+		})
+	}
+}

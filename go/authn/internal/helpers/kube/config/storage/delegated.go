@@ -46,8 +46,9 @@ var errDelegatedOptions = errors.New("a delegated credential is neither a step-u
 // UsernameLabelLabel). The tenant policy selects sign-ins by them, and an
 // actor's exchange isn't a sign-in.
 //
-// The Secret is replaced on every exchange through the same actor for the same
-// person with the same groups, as the step-up Secret is on every step-up. The
+// The Secret is replaced whenever a certificate is issued through the same actor
+// for the same person with the same groups, as the step-up Secret is on every
+// step-up; an exchange the stored one covers doesn't get here (authn#321). The
 // exchange was vouched for before it got here. Other groups are another
 // Secret: a client may hold the token of one sign-in while another of the
 // person's, with other groups, is exchanged (Diego, 2026-11-24). A Secret
@@ -57,7 +58,9 @@ var errDelegatedOptions = errors.New("a delegated credential is neither a step-u
 // An exchange never shortens the credential: when the stored certificate is
 // still valid and outlives the new one, nothing is written (verb "kept") and
 // Written.NotAfter is the stored certificate's. A conflicting update is read
-// and judged again, up to maxDelegatedAttempts times (authn#181).
+// and judged again, for a bounded time (authn#181). The one exception is
+// nfo.Unusable: the version the caller read and found no token may be served by
+// is replaced, however long its certificate lasts (authn#321).
 //
 // The groups are the certificate's, which the reader's check compares with the
 // token's.
@@ -133,9 +136,9 @@ func (st *secretStore) putDelegated(ns, username string, nfo *AuthInfo) (Written
 		// token carries no binding to one. A certificate still valid that
 		// outlives the new one is kept, and its NotAfter is what the caller
 		// caps its token by.
-		if kept, ok := validNotAfter(have, time.Now()); ok && kept.After(notAfter) {
-			w.NotAfter = kept
-			return written(w, "kept", 0, have), nil
+		if kept, ok := validNotAfter(have, time.Now()); ok && kept.After(notAfter) && !nfo.Unusable.is(have) {
+			w.NotAfter, w.IssuedAt = kept, IssuedAtOf(have)
+			return written(w, VerbKept, 0, have), nil
 		}
 		// Replace exactly the Secret just proven this person's and actor's:
 		// one deleted and re-created in between is a conflict, never
