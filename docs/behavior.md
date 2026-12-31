@@ -642,7 +642,8 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   replaced however long it lasts. A namespace-scoped identity gets a new certificate at each
   grant. What the caller gets is the same either way: the same groups, and a token that never
   outlives its credential. The saving depends on the subject token's life: tokens of 15 minutes
-  or more each end later than the certificate before, so each gets its own.
+  or more each end later than the certificate before, so each gets its own, unless
+  `delegation.reuseMinRemaining` is set.
   authn's own checks run on every exchange. **A cluster's admission policy on certificate
   requests is met only when a certificate is requested**, and one on Secrets only when the
   Secret is written: a policy that starts to refuse a person doesn't stop exchanges the stored
@@ -652,6 +653,21 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   again, with its own issue time. If only the credential was ended meanwhile (an "end" with a
   `before` between the two), the exchange asks for another, up to 3 times in all, then answers
   `503 IssuanceFailed`.
+  **A token that ends with the stored credential** (`delegation.reuseMinRemaining`, a duration
+  such as `5m`; off by default): a stored credential that would do in every other respect, but
+  ends before the token would, is used when it has at least this long left. No certificate is
+  requested, and the token's `exp` is the certificate's end. With less left, a new certificate is
+  requested, for as long as without the setting. Every other condition above is the same, the
+  check right before the signing included, and nothing lives longer than without the setting.
+  **Tokens can then be shorter than 15 minutes**, down to about this value, also when the subject
+  token lasts much longer: a caller goes by `expires_in` (or `exp`) and exchanges again before
+  the end, and never assumes a fixed life. The answer doesn't say which case it was. A token
+  exchanged on ends no later than the token it was exchanged for, as always. Tokens for
+  `tokenOnlyAudiences` have no credential, and namespace-scoped ones never use the stored one:
+  neither changes, and nor does `/pam/exchange`. Exchanges at the same moment that find too little
+  left each request a certificate, and the write keeps the one that lasts longest. If the
+  signing of a token takes so long that it could end after its credential, the token isn't
+  answered: `503 IssuanceFailed` with `Retry-After`.
   **Audit:** a stored credential used again writes no `authn.delegate.credential` record, since
   nothing was issued. The exchange has its `authn.delegate` record as always. The person's
   groups are in the record of the credential's issuance.

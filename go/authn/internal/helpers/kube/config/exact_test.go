@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,9 @@ type storeAPI struct {
 	mu      sync.Mutex
 	stored  map[string]*corev1.Secret
 	written []string // "METHOD name"
+	// versioned gives every write a new resourceVersion and refuses an update
+	// of another version than the stored one, as the apiserver does.
+	versioned bool
 }
 
 func newStoreAPI(t *testing.T, secrets map[string]*corev1.Secret) (*storeAPI, *rest.Config) {
@@ -50,6 +54,9 @@ func newStoreAPI(t *testing.T, secrets map[string]*corev1.Secret) (*storeAPI, *r
 		}
 		have, exists := a.stored[name]
 		switch {
+		case r.Method == http.MethodPut && exists && a.versioned && sec.ResourceVersion != have.ResourceVersion:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, statusBody(409, "Conflict", "another version"))
 		case r.Method == http.MethodGet && exists:
 			_ = json.NewEncoder(w).Encode(have)
 		case r.Method == http.MethodPost && exists:
@@ -58,6 +65,9 @@ func newStoreAPI(t *testing.T, secrets map[string]*corev1.Secret) (*storeAPI, *r
 		case r.Method == http.MethodPost, r.Method == http.MethodPut && exists:
 			// As the apiserver stores it: what was sent as StringData is Data.
 			sec = readBack(sec)
+			if a.versioned {
+				sec.ResourceVersion = strconv.Itoa(len(a.written))
+			}
 			a.stored[name] = sec
 			_ = json.NewEncoder(w).Encode(sec)
 		default:

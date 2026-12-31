@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/helpers/kube"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
@@ -57,6 +58,8 @@ type reuseFixture struct {
 	gen    *kubeconfigGenerator
 	csrs   *[]string
 	name   string
+	// opts go with every ask.
+	opts []IssueOption
 }
 
 func newReuseFixture(t *testing.T) *reuseFixture {
@@ -76,7 +79,7 @@ func newReuseFixture(t *testing.T) *reuseFixture {
 // ask is the credential of alice's token through dispatcher that lives ttl.
 func (f *reuseFixture) ask(t *testing.T, ttl time.Duration) Issued {
 	t.Helper()
-	issued, err := f.gen.GenerateDelegated(storage.StrategyOIDC, delegatedAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", ttl)
+	issued, err := f.gen.GenerateDelegated(storage.StrategyOIDC, delegatedAs("alice", "kc", "a", "devs"), "dispatcher", "claim-a", ttl, f.opts...)
 	require.NoError(t, err)
 	return issued
 }
@@ -267,6 +270,18 @@ func TestANewDelegatedCertificateIsIssuedWhen(t *testing.T) {
 				assert.WithinDuration(t, time.Now().Add(MinCertDuration), issued.NotAfter, 10*time.Second, "the new one's expiry")
 			}
 		})
+		// A token that may end with the stored credential skips none of it.
+		t.Run(name+", for a token that may end with it", func(t *testing.T) {
+			f := newReuseFixture(t)
+			f.opts = []IssueOption{EndWithStored(5 * time.Minute)}
+			f.ask(t, 30*time.Minute)
+			require.True(t, f.ask(t, 45*time.Minute).Reused, "control: nothing changed yet")
+			require.Len(t, *f.csrs, 1)
+
+			tc.change(t, f)
+			assert.False(t, f.ask(t, 45*time.Minute).Reused)
+			assert.Len(t, *f.csrs, 2, "a certificate was requested")
+		})
 	}
 }
 
@@ -279,6 +294,90 @@ func TestAStoredCertificateThatEndsBeforeTheTokenIsNotUsed(t *testing.T) {
 	assert.False(t, issued.Reused)
 	assert.Equal(t, "update", issued.Secret.Verb)
 	assert.Len(t, *f.csrs, 2)
+}
+
+// With EndWithStored, a stored certificate that ends before the token would is
+// used when the time given there is left on it, or the whole token's life when
+// that is less. A new one lasts as long as without it.
+func TestAStoredCertificateTheTokenMayEndWith(t *testing.T) {
+	const ttl = 15 * time.Minute
+	for name, tc := range map[string]struct {
+		least, left, ttl time.Duration
+		reused           bool
+	}{
+		"just above":                             {5 * time.Minute, 5*time.Minute + 20*time.Second, ttl, true},
+		"just below":                             {5 * time.Minute, 5*time.Minute - 2*time.Second, ttl, false},
+		"it lasts as long as the token":          {5 * time.Minute, 20 * time.Minute, ttl, true},
+		"a token shorter than that, covered":     {5 * time.Minute, 3 * time.Minute, 2 * time.Minute, true},
+		"a token shorter than that, not covered": {5 * time.Minute, 3 * time.Minute, 4 * time.Minute, false},
+		"off":                                    {0, 14 * time.Minute, ttl, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReuseFixture(t)
+			f.opts = []IssueOption{EndWithStored(tc.least)}
+			f.ask(t, tc.ttl)
+			now := time.Now()
+			end := now.Add(tc.left).Truncate(time.Second)
+			f.hold(t, "alice", delegatedGroups, now.Add(-time.Minute), end)
+			written := len(f.api.written)
+
+			issued := f.ask(t, tc.ttl)
+			assert.Equal(t, tc.reused, issued.Reused)
+			if tc.reused {
+				assert.True(t, issued.NotAfter.Equal(end), "the token's bound is the stored certificate's end: %s, not %s", end, issued.NotAfter)
+				assert.Len(t, *f.csrs, 1)
+				assert.Len(t, f.api.written, written, "nothing was written")
+				return
+			}
+			assert.Len(t, *f.csrs, 2)
+			assert.Equal(t, "update", issued.Secret.Verb)
+			assert.WithinDuration(t, now.Add(max(tc.ttl, MinCertDuration)), issued.NotAfter, 10*time.Second, "as long as without it")
+		})
+	}
+}
+
+// Exchanges at the same moment, with too little left on the stored credential:
+// each that finds it so asks for a certificate, and none of them shortens what
+// another one stored, so every token is held to its end.
+func TestExchangesAtTheSameTimeNeverShortenTheCredential(t *testing.T) {
+	const ttl = 15 * time.Minute
+	f := newReuseFixture(t)
+	f.api.versioned = true
+	f.opts = []IssueOption{EndWithStored(5 * time.Minute)}
+	f.ask(t, ttl)
+	now := time.Now()
+	f.hold(t, "alice", delegatedGroups, now.Add(-time.Minute), now.Add(4*time.Minute))
+
+	// Different lives, so that the order of the writes matters.
+	const n = 6
+	var issued [n]Issued
+	var errs [n]error
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			issued[i], errs[i] = f.gen.GenerateDelegated(storage.StrategyOIDC, delegatedAs("alice", "kc", "a", "devs"),
+				"dispatcher", "claim-a", ttl-time.Duration(i)*30*time.Second, f.opts...)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	last, minted := f.stored(), 0
+	crt, err := kube.ParseCertificateBase64(string(last.Data[storage.ClientCertLabel]))
+	require.NoError(t, err)
+	for i := range n {
+		require.NoError(t, errs[i])
+		assert.False(t, issued[i].NotAfter.After(crt.NotAfter), "exchange %d: its token could end after the credential", i)
+		assert.True(t, issued[i].NotAfter.After(now.Add(5*time.Minute)), "exchange %d: more than the least is left", i)
+		if !issued[i].Reused {
+			minted++
+		}
+	}
+	assert.GreaterOrEqual(t, minted, 1)
+	assert.Len(t, *f.csrs, 1+minted, "one certificate for each that didn't use the stored one")
+	assert.Equal(t, endpoints.DelegatedCredentialHeld, endpoints.CheckDelegatedCredential(last, "alice", "dispatcher", delegatedGroups, time.Now()))
 }
 
 // Another person, actor or set of groups is another credential.
@@ -344,7 +443,9 @@ func TestTheStoredCredentialIsNeverUsedFor(t *testing.T) {
 		opts     []IssueOption
 	}{
 		"a namespace-scoped identity": {storage.StrategyServiceAccount, scoped, []string{"ns:team", userinfo.DelegatedGroup}, []IssueOption{ScopedDelegation("ns:team")}},
-		"an unknown strategy":         {storage.StrategyUnknown, "alice", delegatedGroups, nil},
+		"a namespace-scoped identity whose token may end with it": {storage.StrategyServiceAccount, scoped, []string{"ns:team", userinfo.DelegatedGroup},
+			[]IssueOption{ScopedDelegation("ns:team"), EndWithStored(time.Minute)}},
+		"an unknown strategy": {storage.StrategyUnknown, "alice", delegatedGroups, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newReuseFixture(t)

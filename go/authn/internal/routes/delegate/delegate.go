@@ -64,6 +64,10 @@ const (
 // before the person's sign-in was ended, and the exchange wasn't.
 var errStoredCredentialEnded = errors.New("the request can't be completed now: try again")
 
+// errTokenOutlives: signing took so long that the token would end after its
+// credential.
+var errTokenOutlives = errors.New("the delegated token would end after its credential: try again")
+
 // Causes of a failed delegation besides the actor's, which are
 // /serviceaccount/login's (serviceaccount.Cause*): the values of
 // details.causes[0].reason (docs/api.md). They are added, never renamed.
@@ -123,6 +127,12 @@ type Options struct {
 	PreviousKeys []jwks.Key
 	// TTL is the longest a delegated token lives; defaults to DefaultTTL.
 	TTL time.Duration
+	// ReuseMinRemaining lets a token end with the stored credential instead of
+	// asking for a new certificate, when that credential has at least this long
+	// left (ParseReuseMinRemaining). Zero, the default: a stored credential is
+	// used only when it lasts as long as the token. It is for a person's
+	// exchange, never for a namespace-scoped one.
+	ReuseMinRemaining time.Duration
 	// Audit records each decision about an authenticated actor (AUDIT-4).
 	// Nil records nothing.
 	Audit *auditlog.Recorder
@@ -173,7 +183,7 @@ func Route(rc *rest.Config, opts Options) routes.Route {
 	for _, k := range opts.PreviousKeys {
 		keys[k.KID] = k.Pub
 	}
-	return &route{rc: rc, opts: opts, keys: keys, tokenKeys: resolvers.NewTokenKeysResolver(rc),
+	return &route{rc: rc, opts: opts, keys: keys, createToken: jwtutil.CreateToken, tokenKeys: resolvers.NewTokenKeysResolver(rc),
 		idpKeys: map[idpKeysID]*jwtutil.JWKSKeySource{}}
 }
 
@@ -183,6 +193,8 @@ type route struct {
 	rc   *rest.Config
 	opts Options
 	keys keySet
+	// createToken signs a person's delegated token: jwtutil.CreateToken.
+	createToken func(jwtutil.CreateTokenOptions) (string, error)
 
 	// tokenKeys resolves the actor's subject-token sources (authn#155).
 	tokenKeys *resolvers.TokenKeysResolver
@@ -423,7 +435,8 @@ func (r *route) Handler() http.HandlerFunc {
 			return
 		}
 		// The token never outlives its credential, when it has one: the signer
-		// may grant less than was asked.
+		// may grant less than was asked, and with ReuseMinRemaining a stored one
+		// may end before the token would.
 		if !tokenOnly {
 			ttl = min(ttl, time.Until(credential.NotAfter))
 		}
@@ -436,7 +449,7 @@ func (r *route) Handler() http.HandlerFunc {
 			return
 		}
 
-		issued, err := jwtutil.CreateToken(jwtutil.CreateTokenOptions{
+		issued, err := r.createToken(jwtutil.CreateTokenOptions{
 			Username:   subject.Username,
 			Groups:     groups,
 			Duration:   ttl,
@@ -451,6 +464,15 @@ func (r *route) Handler() http.HandlerFunc {
 			fail(status.Failed(CauseIssuanceFailed, fmt.Errorf("signing the delegated token: %w", err)), "delegation failed")
 			return
 		}
+		// The token's end was counted from the moment it was signed, not from
+		// the one its life was derived at. Signed again it would be too far from
+		// the last read of the person's valid-after, so the caller asks again.
+		if r.opts.ReuseMinRemaining > 0 && !tokenOnly && outlives(time.Now(), ttl, credential.NotAfter) {
+			r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeFailure, auditlog.NoDelegationDenial, "")
+			fail(status.CauseError{Code: http.StatusServiceUnavailable, Cause: CauseIssuanceFailed,
+				Err: errTokenOutlives, RetryAfter: 2 * time.Second}, "delegation failed")
+			return
+		}
 		r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeSuccess, auditlog.NoDelegationDenial, audience)
 
 		// Neither the actor nor the subject is logged: the delegation's audit
@@ -459,6 +481,13 @@ func (r *route) Handler() http.HandlerFunc {
 			Msg("delegated token issued")
 		writeIssued(wri, issued, ttl)
 	}
+}
+
+// outlives reports whether a token signed at signed, or before, to live ttl may
+// end after notAfter. A token's exp is in whole seconds, rounded down, as a
+// certificate's end is.
+func outlives(signed time.Time, ttl time.Duration, notAfter time.Time) bool {
+	return signed.Add(ttl).Truncate(time.Second).After(notAfter)
 }
 
 // writeIssued answers with RFC 8693's token exchange response.
@@ -476,7 +505,8 @@ func writeIssued(wri http.ResponseWriter, token string, ttl time.Duration) {
 
 // issueCredential is the credential of a delegated token for subject through
 // actor (authn#167): a certificate for exactly the token's username and groups,
-// valid for ttl, the stored one when it covers the token (authn#321). The
+// valid for ttl, the stored one when it covers the token (authn#321), or, with
+// ReuseMinRemaining, when it has that long left. The
 // person's session Secret is not touched. An issuance is recorded (AUDIT-4)
 // whatever its outcome. A stored credential used again is none: nothing was
 // issued or written, and the exchange's own record (authn.delegate) says that a
@@ -488,7 +518,8 @@ func (r *route) issueCredential(req *http.Request, log zerolog.Logger, strategy 
 	// groups were stripped of every reserved group and carry the marker once
 	// (the token's own): the identity is built from them as they are.
 	person := &userinfo.DefaultUser{Name: subject.Username, Groups: groups}
-	issued, err := r.opts.Generator.GenerateDelegated(strategy, person, actor, claim, ttl, kubeconfig.Logger(log), kubeconfig.AnswerTo(req.Context()))
+	issued, err := r.opts.Generator.GenerateDelegated(strategy, person, actor, claim, ttl, kubeconfig.Logger(log), kubeconfig.AnswerTo(req.Context()),
+		kubeconfig.EndWithStored(r.opts.ReuseMinRemaining))
 	if !issued.Reused {
 		r.opts.Audit.Issuance(req, auditlog.ActionDelegateCredential, person, subject.Principal, issued, err)
 	}

@@ -187,7 +187,8 @@ SessionCredentialMissing`.
    lifetime (at least the CSR API's 10 minutes). The token is clamped to the certificate's
    granted expiry. Since authn#321 it looks at the stored credential first, and requests no
    certificate when that is exactly this credential, wasn't ended, and lasts at least as long
-   as the token ([behavior](../behavior.md)). An admission policy on certificate requests is
+   as the token, or, with `delegation.reuseMinRemaining`, has that long left: the token then
+   ends with it ([behavior](../behavior.md)). An admission policy on certificate requests is
    therefore not met by every exchange; authn's own checks are.
 2. **One Secret per person and actor** (changed by §4.3: and set of groups). It is named
    by plumbing's `endpoints.DelegatedSecretName`, replaced by each new certificate for that
