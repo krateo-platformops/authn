@@ -54,6 +54,8 @@ type componentConfig struct {
 	PeopleNamespace string
 	// PeopleIncludeGroups writes status.issuedGroups on the Person object.
 	PeopleIncludeGroups bool
+	// BlockedList is what is done with the list of blocked people, in PeopleNamespace.
+	BlockedList people.ListMode
 
 	// authn's own identity's, for the renewer and the backfill.
 	SelfUsername        string
@@ -80,6 +82,10 @@ type components struct {
 	// PeopleReconcileStore is the leader's reconcile's own Store, on its own
 	// client; nil when people.namespace is empty.
 	PeopleReconcileStore people.Store
+	// BlockedList is written by the end and unblock routes, ReconcileBlockedList
+	// by the leader, on its own client; nil when the list is off.
+	BlockedList          *people.BlockedList
+	ReconcileBlockedList *people.BlockedList
 	Renewer              certrenewal.Options
 	Backfill             identitybackfill.Options
 }
@@ -120,6 +126,7 @@ func newComponents(c componentConfig) components {
 	var recorder *people.Recorder
 	var blocks kubeconfig.BlockReader
 	var reconcileStore people.Store
+	var blockedList, reconcileBlockedList *people.BlockedList
 	if c.PeopleNamespace != "" {
 		if cli, err := dynamic.NewForConfig(forRequests); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
@@ -127,6 +134,7 @@ func newComponents(c componentConfig) components {
 			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups}
 			blocker := &people.Blocker{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log}
 			blocks = blocker
+			blockedList = people.NewBlockedList(c.BlockedList, cli, c.PeopleNamespace, recorder.Store, c.Log)
 			genOpts = append(genOpts, kubeconfig.People(recorder), kubeconfig.Blocks(blocker))
 		}
 		// The leader's reconcile has a client of its own: a pass over many
@@ -135,12 +143,15 @@ func newComponents(c componentConfig) components {
 			c.Log.Warn().Err(kerr.Wrap("building the Person reconcile client", err)).Msg("people are not reconciled")
 		} else {
 			reconcileStore = people.NewStore(cli, c.PeopleNamespace)
+			reconcileBlockedList = people.NewBlockedList(c.BlockedList, cli, c.PeopleNamespace, reconcileStore, c.Log)
 		}
 	}
 	return components{
 		People:               recorder,
 		Blocks:               blocks,
 		PeopleReconcileStore: reconcileStore,
+		BlockedList:          blockedList,
+		ReconcileBlockedList: reconcileBlockedList,
 		Generator:            kubeconfig.NewGenerator(forRequests, genOpts...),
 		RequestConfig:        forRequests,
 		Renewer: certrenewal.Options{

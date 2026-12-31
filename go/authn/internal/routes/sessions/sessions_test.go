@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/people"
+	"github.com/krateo-platformops/authn/internal/people/peopletest"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -73,7 +76,12 @@ func (m *memStore) List(context.Context) ([]people.Person, error)        { retur
 
 func call(t *testing.T, spec string, c *fake.Clientset, st people.Store, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	opts := Options{Audience: "authn", Naming: storage.Naming{Exact: true}, Client: c, Namespace: "krateo-system", Now: func() time.Time { return t0 }}
+	return callWith(t, spec, c, st, nil, path, body)
+}
+
+func callWith(t *testing.T, spec string, c *fake.Clientset, st people.Store, list *people.BlockedList, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	opts := Options{Audience: "authn", Naming: storage.Naming{Exact: true}, Client: c, Namespace: "krateo-system", Now: func() time.Time { return t0 }, BlockedList: list}
 	if st != nil {
 		opts.People = st
 	}
@@ -128,6 +136,38 @@ func TestEndAnswersEndedBlockedHeld(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"changed":true}`, rec.Body.String())
 	assert.Equal(t, people.Active, st.objs["alice"].State)
+}
+
+// With "refuse", a list that can't be written is 503 (repeat), and a full one
+// is 507 (a repeat doesn't help). Either way the person is blocked.
+func TestAFailedListIsAnswered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		api   *peopletest.ListAPI
+		code  int
+		cause string
+	}{
+		"not written": {&peopletest.ListAPI{Fail: map[string]error{"create": errors.New("boom")}}, http.StatusServiceUnavailable, string(CauseSessionEndFailed)},
+		"full":        {fullList(), http.StatusInsufficientStorage, string(CauseBlockedListFull)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := fake.NewSimpleClientset(secret("alice-clientconfig", "alice"))
+			st := &memStore{objs: map[string]*people.Person{}}
+			list := people.NewBlockedList(people.ListRefuse, tc.api.Client(), "people", st, zerolog.Nop())
+			rec := callWith(t, optedIn, c, st, list, EndPath, `{"username":"alice","block":true}`)
+			assert.Equal(t, tc.code, rec.Code, rec.Body.String())
+			assert.Equal(t, tc.cause, reason(t, rec))
+			assert.NotContains(t, rec.Body.String(), "alice")
+			assert.Equal(t, people.Blocked, st.objs["alice"].State)
+			got, _ := c.CoreV1().Secrets("krateo-system").Get(context.Background(), "alice-clientconfig", metav1.GetOptions{})
+			assert.False(t, storage.HasCredential(got), "the sign-in is ended all the same")
+		})
+	}
+}
+
+func fullList() *peopletest.ListAPI {
+	api := &peopletest.ListAPI{}
+	api.Set(map[string]string{strings.Repeat("x", 1<<20): "2026-12-23T10:00:00Z"})
+	return api
 }
 
 func TestRequestRefusals(t *testing.T) {
