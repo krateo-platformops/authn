@@ -14,6 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.118.0 — a sign-in that was ended while it was running gets no token
+- **Fixed:** a sign-in or step-up that was ended while it was running gets no token, also when its credential was stored already. It is answered
+  `401 SessionEnded`, or `403 AccountBlocked` for a block, as one ended earlier is ([behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)).
+- **Changed:** the audit record of a sign-in, the sign-in times and the `Person` object are written once the token is signed, before the answer.
+
 ## 0.118.0 — delegated tokens without a credential, by audience
 - **Added:** `spec.delegation.tokenOnlyAudiences` on a `ServiceAccount` mapping: a delegated token for one of these audiences is issued without a client
   certificate and without a Secret, for a target that makes no Kubernetes call for the person. Every check of the exchange stays. Empty by default

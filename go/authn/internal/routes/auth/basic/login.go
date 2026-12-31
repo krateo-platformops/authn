@@ -137,7 +137,7 @@ func (r *loginRoute) Method() string {
 func (r *loginRoute) Handler() http.HandlerFunc {
 	return func(wri http.ResponseWriter, req *http.Request) {
 		// When the request arrived, before the person's groups are read: a sign-in
-		// that is ended after it stores nothing (authn#260).
+		// that is ended after it gets no token (authn#260).
 		arrived := time.Now()
 		username, password, ok := req.BasicAuth()
 		if !ok {
@@ -165,8 +165,12 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		user = userinfo.NewHumanUser(user)
 
 		issued, err := r.gen.Generate(storage.StrategyBasic, user, kubeconfig.Logger(log), kubeconfig.ArrivedAt(arrived), kubeconfig.AnswerTo(req.Context()))
-		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyBasic), user, jwtutil.PrincipalHuman, issued, err)
+		// After the token is signed (encode.Extras.Audit): it can take a while.
+		record := func() {
+			r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyBasic), user, jwtutil.PrincipalHuman, issued, err)
+		}
 		if err != nil {
+			record()
 			err = status.IssueFailure("clientconfig", err)
 			status.LogFailure(log, err).Msg("kubeconfig creation failure")
 			encode.Refusal(wri, err)
@@ -174,6 +178,10 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		}
 
 		if req.URL.Query().Has("d") {
+			record()
+			if issued.Record != nil {
+				issued.Record()
+			}
 			encode.Attach(wri, username, issued.Kubeconfig)
 			return
 		}
@@ -188,6 +196,8 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			CertNotAfter:     issued.NotAfter,
 			PreviousLogin:    issued.Secret.PreviousLogin,
 			Principal:        jwtutil.PrincipalHuman,
+			Audit:            record,
+			Record:           issued.Record,
 		}); err != nil {
 			// Success has already answered with IssuanceFailed.
 			log.Err(err).Msg("access token creation failure")

@@ -1992,7 +1992,7 @@ the SHA-256 of the username:
 - `data.previousLogin`: the `lastLogin` before it; `""` at a person's first sign-in.
 
 Only a person's sign-in counts (the credential carries the human marker): a service identity's, a step-up and a
-delegated credential don't. A sign-in that is refused or fails records nothing.
+delegated credential don't. A sign-in that is refused or fails records nothing: the times are written once the token is signed, before the answer.
 
 authn writes the ConfigMap as itself and, at the same sign-in, makes sure the person holds a Role and a RoleBinding of
 the same name in that namespace: `get` on that one ConfigMap (`resourceNames`), nothing else. They can read their own
@@ -2138,6 +2138,9 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   person's Secrets a second time at the end, for one a sign-in created meanwhile. A person's very first sign-in that
   is under way and writes after that has no Secret with a limit to read: with `block: false` it completes, and
   `block: true` refuses it.
+- A sign-in or step-up that was ended while it was running gets no token, also when its credential was stored already: the
+  person's block and Secrets are read again after the write, right before the token is signed. The answer is the same `401 SessionEnded`
+  (`403 AccountBlocked` for a block), and no credential stays. If they can't be read it is `503`, and the credential is taken out.
 - An exchange that was under way is checked again once its credential is issued, before a token is answered: at
   `/delegate` the delegated Secret just written is deleted (`401 SessionEnded`, or `403 AccountBlocked`), at
   `/pam/exchange` no token is answered (the Secret is the Grant's and ends with it).

@@ -61,6 +61,12 @@ type Extras struct {
 	// spec.secondFactor that the verified ID token proved, the same the audit
 	// record holds. Empty leaves the claim out: the token doesn't say.
 	AuthenticationMethods []string
+	// Audit and Record, when set, run once the token is signed and before the
+	// answer is written, in this order: the audit record of the credential, and
+	// kubeconfig.Issued.Record. Both can take seconds, so neither runs before the
+	// signature. When the signature fails only Audit runs: the credential was
+	// written, but nobody signed in.
+	Audit, Record func()
 }
 
 // tokenDuration resolves the lifetime of the issued token: the requested
@@ -107,9 +113,15 @@ func TokenDuration(requested time.Duration, notAfter time.Time) time.Duration {
 // so it is not returned.
 func Success(w http.ResponseWriter, dat []byte, extras *Extras) error {
 	body, err := successBody(dat, extras)
+	if extras != nil && extras.Audit != nil {
+		extras.Audit()
+	}
 	if err != nil {
 		Failure(w, status.FromError(status.Failed(status.CauseIssuanceFailed, fmt.Errorf("issuing access token: %w", err))))
 		return err
+	}
+	if extras != nil && extras.Record != nil {
+		extras.Record()
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -34,6 +34,8 @@ type fakeGenerator struct {
 	// for a refusal, the Secret it would have written.
 	written storage.Written
 	info    userinfo.Info // the identity of the last Generate
+	// recorded is how often a sign-in was recorded (Issued.Record).
+	recorded int
 }
 
 func (g *fakeGenerator) Generate(strategy storage.Strategy, nfo userinfo.Info, opts ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
@@ -50,7 +52,8 @@ func (g *fakeGenerator) Generate(strategy storage.Strategy, nfo userinfo.Info, o
 		return kubeconfig.Issued{Secret: storage.Written{Namespace: "krateo-system",
 			Name: storage.ClientConfigSecretName(nfo.GetUserName()), Verb: "update"}}, g.err
 	}
-	return kubeconfig.Issued{Kubeconfig: []byte(`{}`), NotAfter: time.Now().Add(time.Hour), Secret: auditlogtest.Created(nfo.GetUserName())}, nil
+	return kubeconfig.Issued{Kubeconfig: []byte(`{}`), NotAfter: time.Now().Add(time.Hour), Secret: auditlogtest.Created(nfo.GetUserName()),
+		Record: func() { g.recorded++ }}, nil
 }
 
 func (g *fakeGenerator) GenerateStepUp(storage.Strategy, userinfo.Info, time.Duration, ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {

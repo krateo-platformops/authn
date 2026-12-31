@@ -100,7 +100,7 @@ func (r *loginRoute) Method() string {
 func (r *loginRoute) Handler() http.HandlerFunc {
 	return func(wri http.ResponseWriter, req *http.Request) {
 		// When the request arrived, before the person's groups are read: a sign-in
-		// that is ended after it stores nothing (authn#260).
+		// that is ended after it gets no token (authn#260).
 		arrived := time.Now()
 		log := zerolog.Ctx(req.Context()).With().
 			Str("namespace", os.Getenv(util.NamespaceEnvVar)).
@@ -144,8 +144,12 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		// A person's sign-in: authn marks it (userinfo.HumanGroup).
 		nfo = userinfo.NewHumanUser(nfo)
 		issued, err := r.gen.Generate(storage.StrategyLDAP, nfo, kubeconfig.Logger(log), kubeconfig.ArrivedAt(arrived), kubeconfig.AnswerTo(req.Context()))
-		r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyLDAP), nfo, jwtutil.PrincipalHuman, issued, err)
+		// After the token is signed (encode.Extras.Audit): it can take a while.
+		record := func() {
+			r.audit.Issuance(req, auditlog.LoginAction(storage.StrategyLDAP), nfo, jwtutil.PrincipalHuman, issued, err)
+		}
 		if err != nil {
+			record()
 			err = status.IssueFailure("clientconfig", err)
 			status.LogFailure(log, err).Msg("kubeconfig creation failure")
 			encode.Refusal(wri, err)
@@ -162,6 +166,8 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			CertNotAfter:     issued.NotAfter,
 			PreviousLogin:    issued.Secret.PreviousLogin,
 			Principal:        jwtutil.PrincipalHuman,
+			Audit:            record,
+			Record:           issued.Record,
 		}); err != nil {
 			// Success has already answered with IssuanceFailed.
 			log.Err(err).Msg("access token creation failure")

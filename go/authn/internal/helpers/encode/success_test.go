@@ -11,9 +11,12 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
+	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestTokenDuration(t *testing.T) {
@@ -290,4 +293,51 @@ func TestSuccessBodyPreviousLogin(t *testing.T) {
 	body, err = successBody(nil, &Extras{})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{}`, string(body))
+}
+
+// The token is signed before the sign-in is recorded, however long that takes:
+// a sign-in ended while it is recorded has a token older than its valid-after.
+func TestSuccessSignsBeforeItRecords(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	session := &corev1.Secret{}
+	recorded, audited := 0, 0
+	extras := &Extras{
+		UserInfo:      userinfo.NewDefaultUser("alice", "1", []string{"devs"}, userinfo.Extensions{}),
+		JwtDuration:   time.Hour,
+		JwtPrivateKey: key,
+		JwtKeyID:      "k",
+		Principal:     jwtutil.PrincipalHuman,
+	}
+	rec := httptest.NewRecorder()
+	extras.Audit = func() { audited++ }
+	extras.Record = func() {
+		recorded++
+		assert.Equal(t, 1, audited, "the audit record goes first")
+		assert.Zero(t, rec.Body.Len(), "nothing is answered yet")
+		raw := endpoints.FormatValidAfter(time.Now().Add(time.Second))
+		session.ObjectMeta = metav1.ObjectMeta{Annotations: map[string]string{endpoints.ValidAfterAnnotation: raw}}
+		limit, err := time.Parse(time.RFC3339, raw)
+		require.NoError(t, err)
+		time.Sleep(time.Until(limit) + 50*time.Millisecond)
+	}
+	require.NoError(t, Success(rec, nil, extras))
+	assert.Equal(t, 1, recorded)
+
+	var out struct {
+		AccessToken string `json:"accessToken"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	claims := jwt.MapClaims{}
+	_, _, err = jwt.NewParser().ParseUnverified(out.AccessToken, claims)
+	require.NoError(t, err)
+	iat, err := claims.GetIssuedAt()
+	require.NoError(t, err)
+	assert.Equal(t, endpoints.ValidAfterEnded, endpoints.CheckValidAfter(session, iat.Time))
+
+	// No token, no sign-in to record; the credential's audit record is owed.
+	extras.JwtKeyID = ""
+	require.Error(t, Success(httptest.NewRecorder(), nil, extras))
+	assert.Equal(t, 1, recorded)
+	assert.Equal(t, 2, audited)
 }
