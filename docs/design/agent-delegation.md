@@ -166,7 +166,8 @@ The access token is verified against the provider's JWKS (RS256 with a `kid`, `i
 Keycloak's `typ: Bearer` claim), so an ID token the same realm signed can't be
 exchanged. It must also carry its user session (`sid`): a service account's
 client-credentials token has none, names no person, and is refused as `403
-SubjectNotAPerson` (authn#165). An OIDCConfig with `restActionRef` is refused: the exchange would map the
+SubjectNotAPerson` (authn#165). Its `auth_time`, when the person signed in at the provider, must not be before the person's valid-after
+([behavior](../behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)). An OIDCConfig with `restActionRef` is refused: the exchange would map the
 person differently from the sign-in that ran the RESTAction (Diego, 2026-11-13). `/oidc/login`'s ID token, by contrast,
 comes back-channel from the token endpoint and needs no signature check. The issued token never outlives the access token,
 so with Keycloak's short access tokens the bridge re-exchanges every few minutes.
