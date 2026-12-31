@@ -624,6 +624,27 @@
             "pattern": "^[a-z0-9-]+$"
           },
           "description": "Parts of usernames that no person is given, such as -ops-, wherever they are in the name. Empty by default."
+        },
+        "move": {
+          "type": "object",
+          "title": "Moving a username",
+          "additionalProperties": false,
+          "description": "POST /usernames/move: an administrator moves a username to a new account of the same person. Off by default. On, authn may also create SubjectAccessReviews, to ask whether the caller has the verb move on people.person.authn.krateo.io. The chart gives that right to nobody.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Enabled",
+              "default": false,
+              "description": "Serve POST /usernames/move. Rendered as AUTHN_USERNAMES_MOVE_ENABLED, only when true."
+            },
+            "stepUpMaxAge": {
+              "type": "string",
+              "title": "Step-up max age",
+              "default": "5m",
+              "pattern": "^([1-9][0-9]{0,2}s|[1-9]m|[1-5][0-9]m|60m|1h)$",
+              "description": "How old the administrator's step-up sign-in may be, in seconds (up to 999s) or minutes, such as 90s or 5m; at most 1h. Rendered as AUTHN_USERNAMES_MOVE_STEPUP_MAX_AGE, only when enabled."
+            }
+          }
         }
       }
     },

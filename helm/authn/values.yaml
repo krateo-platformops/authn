@@ -564,6 +564,15 @@ groups:
 usernames:
   refusedPrefixes: []
   refusedParts: []
+  # POST /usernames/move, on the public surface: an administrator moves a username to a new account of the
+  # same person, for example after the account was created again at the identity provider. Off by default.
+  # On, authn may also create SubjectAccessReviews: it asks the cluster whether the caller has the verb
+  # "move" on people.person.authn.krateo.io. The chart gives that right to nobody; docs/rbac.md has an
+  # example. The caller needs a step-up sign-in no older than stepUpMaxAge (at most 1h). Set these values,
+  # never the env variables AUTHN_USERNAMES_MOVE_ENABLED and AUTHN_USERNAMES_MOVE_STEPUP_MAX_AGE.
+  move:
+    enabled: false
+    stepUpMaxAge: 5m
 
 # The second factor (authn#255). A person with a group listed here gets a credential only when
 # their sign-in PROVED a second factor: the claim of the identity provider's validated token (the

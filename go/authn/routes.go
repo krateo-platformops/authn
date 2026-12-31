@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"github.com/krateo-platformops/authn/internal/auditlog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -106,6 +107,9 @@ type routeOptions struct {
 	// AudienceExchange is the allow-list of POST /exchange. Nil or empty (the
 	// default) serves no such route.
 	AudienceExchange *exchange.Config
+	// UsernameMove configures POST /usernames/move. Nil (the default) serves no
+	// such route.
+	UsernameMove *UsernameMoveConfig
 	// SignInLimit bounds the sign-ins worked on at a time, on all listeners
 	// together (signInLimit); nil limits none.
 	SignInLimit *signinlimit.Limiter
@@ -127,6 +131,20 @@ type PAMConfig struct {
 	Store  pam.Store
 	Issuer pam.Issuer
 	Now    func() time.Time
+}
+
+// UsernameMoveConfig is what POST /usernames/move needs from main. Client,
+// Configured, Record and Now are for tests; nil builds them from RestConfig, and
+// writes the audit record.
+type UsernameMoveConfig struct {
+	StepUpMaxAge time.Duration
+	// PeopleNamespace is where the Person objects are, "" for none.
+	PeopleNamespace string
+
+	Client     kubernetes.Interface
+	Configured func(ctx context.Context, strategy storage.Strategy, issuer string) (bool, error)
+	Record     func(*http.Request, auditlog.MoveRecord)
+	Now        func() time.Time
 }
 
 // buildRoutes returns every route authn serves. It is the whole HTTP surface:
@@ -261,6 +279,16 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		all = append(all, r)
 	}
 
+	// An administrator moves a username to a new identity of the same person
+	// (authn#330), with their own fresh step-up token. Served only when on.
+	if o.UsernameMove != nil {
+		r, err := usernameMoveRoute(o)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+
 	// A person ends all of their own sign-ins with their own token (authn#192).
 	all = append(all, sessionsroute.LogoutRoute(sessionsroute.LogoutOptions{
 		Options: sessionsOptions(o), RestConfig: o.RestConfig,
@@ -326,6 +354,40 @@ func pamRoute(o routeOptions) (routes.Route, error) {
 		opts.Issuer = pam.CSRIssuer{Client: cs}
 	}
 	return pam.Route(opts)
+}
+
+// usernameMoveRoute builds POST /usernames/move. Without an audit record for it,
+// it isn't served at all: authn doesn't start.
+func usernameMoveRoute(o routeOptions) (routes.Route, error) {
+	c := o.UsernameMove
+	opts := usernames.MoveOptions{
+		StepUpMaxAge: c.StepUpMaxAge,
+		PublicKey:    &o.PrivateKey.PublicKey, KeyID: o.KeyID, PreviousKeys: o.PreviousKeys,
+		Client: c.Client, Naming: o.Naming, Blocks: o.Blocks, PeopleNamespace: c.PeopleNamespace,
+		Configured: c.Configured, Record: c.Record, Now: c.Now,
+	}
+	if o.People != nil {
+		opts.People = o.People.Store
+	}
+	if opts.Record == nil {
+		if err := auditlog.UsernameMoveReady(); err != nil {
+			return nil, err
+		}
+		opts.Record = o.Audit.UsernameMove
+	}
+	var err error
+	if opts.Lookup, err = o.sessionLookup(); err != nil {
+		return nil, err
+	}
+	if opts.Client == nil {
+		if opts.Client, err = kubernetes.NewForConfig(o.RestConfig); err != nil {
+			return nil, fmt.Errorf("building the client for moving a username: %w", err)
+		}
+	}
+	if opts.Configured == nil {
+		opts.Configured = resolvers.NewIssuerResolver(o.RestConfig).Configured
+	}
+	return usernames.MoveRoute(opts)
 }
 
 // sessionsOptions are the end, unblock and logout routes': the Person store is the

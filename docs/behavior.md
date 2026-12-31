@@ -102,7 +102,7 @@ sign-in never has one: authn makes no address up, and the portal draws the perso
 - `previousLogin` is the `authn.krateo.io/issued-at` of the session credential that this sign-in replaced, read
   when the Secret is written, so it needs no object and no right of the person's. A replaced credential of another strategy
   is left out: the name moved to a new identity. A name that
-  [moved within one strategy](#moving-a-name-to-a-new-identity) answers the former identity's time once. The first sign-in after `exactUsernames` gives the Secret a new name has none.
+  [moved by hand within one strategy](#moving-a-name-to-a-new-identity) answers the former identity's time once. The first sign-in after `exactUsernames` gives the Secret a new name has none.
 - `data`, the per-user kubeconfig minted by the generator, is only there with the chart value `signIn.returnKubeconfig: true`
   (`AUTHN_RETURN_KUBECONFIG`, `encode.Extras.ReturnKubeconfig`; default `false`).
   Its `client-key-data` is a private key ([gotchas](./gotchas.md)).
@@ -2020,8 +2020,63 @@ username is `system:anonymous` (snowplow#1342). `TestNoStrategyIsIssuedASystemId
 ### Moving a name to a new identity
 An existing username can move to a new identity, for example a person's sign-in
 moving from a retired GitHub OAuthConfig to a Keycloak OIDC login with the same
-username. The supported way is an **administrator-written claim on the existing
-Secret**:
+username, or an account that was created again at the identity provider.
+
+**Only for the same person.** Whoever signs in with the new identity gets everything the username has. authn can't check
+that it is the same person: the administrator does.
+
+**The new account has to sign in with the same username** (OIDC: its `preferred_username`). Moving a name says which account may use it;
+it doesn't map an account to a name.
+
+There are two ways: `POST /usernames/move`, and by hand. The first needs `usernames.move.enabled` and a Secret that has a claim.
+
+#### With `POST /usernames/move` (authn#330)
+
+Off by default (`usernames.move.enabled`), on the public listener. An administrator calls it with their own step-up token:
+
+```sh
+curl -X POST https://<authn>/usernames/move -H "Authorization: Bearer <step-up token>" -H 'Content-Type: application/json' -d '{
+  "username": "jane.doe",
+  "from": {"strategy": "oidc", "issuer": "https://keycloak.example/realms/krateo", "subject": "<old sub>"},
+  "to":   {"strategy": "oidc", "issuer": "https://keycloak.example/realms/krateo", "subject": "<new sub>"},
+  "reason": "account_recreated",
+  "reference": "OPS-1234",
+  "dryRun": true
+}'
+```
+
+- `from` is the identity that holds the name today, `to` the person's new one (oidc, ldap or oauth). `reason` is `account_recreated`,
+  `provider_changed` or `other`. `reference` is optional: your own ticket number, 1 to 64 of `A-Z a-z 0-9 . _ / # -`. There is no field for a text.
+  Control and format characters (zero width, writing direction) are refused, and so are blanks at either end. `dryRun` is `true` or `false`, never `null`.
+- **Start with `dryRun: true`.** It makes every check, writes nothing and says what comes with the name: the RoleBindings and
+  ClusterRoleBindings that name it (how many, and the first 100), and whether a sign-in is open. Rights given to a group don't come along: the
+  new account has the groups its identity provider gives it. What the platform ties to the name, such as a workspace, stays with it; authn can't list that.
+- **Who may:** a person with a step-up no older than `usernames.move.stepUpMaxAge`, whom Kubernetes gives the verb `move` on this person's
+  `people.person.authn.krateo.io` ([RBAC](./rbac.md#who-may-move-a-username)). authn asks with a SubjectAccessReview before it looks anything
+  up about the name, so nobody without the right learns whether it exists. No answer refuses. Nobody moves their own name, or a name to their own identity.
+- **Refused, with nothing written:** `from` isn't the identity on the name's Secrets; a Secret has no claim; nobody holds the name or it is only reserved;
+  `to` has another name, or authn can't tell; authn has no configuration with `to`'s issuer; the person is blocked (a move never lifts a block); the name is a
+  service identity's, a reserved or a `system:` one ([causes](./api.md#usernamesmove-failures)).
+- **What it does:** each session Secret of the name (exact and legacy) gets the new claim and a new `authn.krateo.io/valid-after` in the same update that takes the
+  credential out, with the resourceVersion that was read; then the step-up Secret the same way; then the delegated Secrets are deleted. Tokens of
+  the old identity count for nothing from the first update on. The new account signs in from one to two seconds later.
+  **A client certificate the old account already has works until it expires**, as after a sign-out: the Kubernetes API server can't take one back.
+- **`200 {"moved": true}`** is a finished move. **`503` means that it may have stopped part of the way: repeat the same call.** Between two session Secrets the name
+  guard lets neither identity in. The repeat finishes what is left and never ends a sign-in the new identity has made since; `{"moved": false}` says that the name
+  was the new identity's already.
+- **`"otherName": true` in the answer:** the move is done, and the new account has another username too, because something else gave it one at the same time (a
+  second move, a first sign-in). `note` says so. Decide which one it keeps; a repeat is refused with `MoveToHasName` until then.
+- **Back again:** the same call with `from` and `to` exchanged. A name that came from a local account (`basic`) can't go back this way, because `to` can't be a
+  local account: do it [by hand](#by-hand).
+- It happens only with this call, never as part of another one. Every call is recorded: who, for whom, the result, the reason and the reference.
+  A log line names nobody. A pod that is killed between the writes and the record leaves no record, only the log line `username move starts` with no line about the
+  result after it: repeat the call, which finishes the move and records that.
+
+**This version of authn can't record a move yet, so it refuses to start with `usernames.move.enabled: true`.**
+
+#### By hand
+
+For a Secret without a claim, or with the call off, an administrator writes the **claim on the existing Secret**:
 
 1. Create the new identity first, so its stable id is known: for OIDC, the `sub`
    (Keycloak: the user's id) and the issuer (`iss`, the realm URL exactly as the ID
