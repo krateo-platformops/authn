@@ -2,7 +2,8 @@
 // break-glass exchange (POST /pam/exchange). `session` signs the person in
 // with a step-up, exchanges for a grant-bound token and starts a shell whose
 // kubeconfig gets that token from the session through a Unix socket;
-// `credential` is the exec plugin kubectl runs.
+// `credential` is the exec plugin kubectl runs. `replay` opens a recorded
+// session for an auditor, with a token of its own from POST /exchange.
 package main
 
 import (
@@ -13,6 +14,9 @@ import (
 
 const usage = `usage:
   kubectl krateo-pam session --grant <name> --authn <url> --issuer <url> --server <url> --oidc-config <name>
+  kubectl krateo-pam replay <day>/<session id> --gateway <url> --authn <url> --issuer <url> --oidc-config <name>
+                            [--output <file> [--overwrite]] [--raw] [--expect-pieces <n> --expect-head-sha256 <hash>]
+  kubectl krateo-pam replay --list <day> --gateway <url> --authn <url> --issuer <url> --oidc-config <name>
   kubectl krateo-pam credential     (run by kubectl inside a session; not for direct use)
   kubectl krateo-pam version
 `
@@ -30,6 +34,8 @@ func run(args []string) int {
 	switch args[0] {
 	case "session":
 		return runSession(args[1:])
+	case "replay":
+		return runReplay(args[1:])
 	case "credential":
 		return runCredential(os.Stdout, os.Stderr, os.Getenv, func(p string) (string, time.Time, error) { return fetchToken(p) })
 	case "version", "--version":

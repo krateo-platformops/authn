@@ -4,6 +4,8 @@ A `kubectl` exec credential plugin for authn's break-glass exchange (`POST /pam/
 for privileged access through the PAM gateway: one **session** per grant, in a shell whose `kubectl` uses an
 access-only kubeconfig. It changes nothing on the authn server or the gateway.
 
+For auditors it has [`replay`](#replay-a-recorded-session), which opens a recorded session.
+
 ## Install
 
 Each authn release carries, as assets of its GitHub Release (`<tag>` is the release tag):
@@ -105,6 +107,74 @@ krateo-pam: session ended; the tokens were held in memory only and are gone
 A refusal by authn is shown with its cause (`details.causes[0].reason`) and what the caller should do, and
 `credential` exits non-zero so `kubectl` prints it. The gateway's own answers to `kubectl` are unchanged.
 
+## Replay a recorded session
+
+An auditor opens the recording of a session. The command signs the person in with the second factor, exchanges that sign-in at authn
+(`POST /exchange`) for a token addressed to `krateo-pam-replay`, and gets the recording from the gateway.
+
+```console
+$ export KRATEO_PAM_GATEWAY=https://<gateway host> KRATEO_PAM_AUTHN=https://<authn host>
+$ export KRATEO_PAM_ISSUER=https://<keycloak host>/realms/<realm> KRATEO_PAM_OIDC_CONFIG=<OIDCConfig name of the CLI client>
+$ kubectl krateo-pam replay --list 2026-01-15
+RECORDING                                        START                 USER   NAMESPACE/POD  DURATION  STATE     NOTE
+2026-01-15/0b9f4c1e-1111-4222-8333-444455556666  2026-01-15T09:00:00Z  alice  shop/api-0     1m30s     complete
+$ kubectl krateo-pam replay 2026-01-15/0b9f4c1e-1111-4222-8333-444455556666                          # the text, on the terminal
+$ kubectl krateo-pam replay 2026-01-15/0b9f4c1e-1111-4222-8333-444455556666 | asciinema play -s 2 -  # as it looked
+$ kubectl krateo-pam replay 2026-01-15/0b9f4c1e-1111-4222-8333-444455556666 --output session.cast    # into a file
+```
+
+**The name** of a recording is `<day>/<session id>`: the UTC day the session **started**, and the session's id. Both are in the session's
+audit records, and `--list <day>` prints the names of a day. Every run signs the person in, and the gateway keeps an audit record of every
+list and every opening. A list checks no recording; opening one does.
+
+**What is written.** A recording holds whatever a terminal showed, also control sequences that could act on the terminal of the person who
+plays it (write the clipboard, make the terminal type, print, clear the scrollback). So:
+
+- On a terminal: the text only, with no control sequence at all. A full-screen program is hard to read this way.
+- To a pipe or with `--output`: an asciicast v2 recording that keeps the text, the colours, the cursor movements and the alternate screen,
+  and leaves out every other sequence. A message says how many were taken out.
+- With `--raw`: the recording byte for byte. Playing it can act on your terminal. It is refused when standard output is a terminal.
+
+The recording is received whole, in memory, before anything is written: one that breaks off is never written, and all messages (on stderr)
+come before a player starts to draw. `--output` makes a new file with mode `0600`, and refuses a file that exists unless `--overwrite` is given.
+A recording can hold secrets that were on the screen: prefer the pipe to a file, and never upload it.
+
+**Was it checked?** The gateway checks that a recording is intact, and shows none that is not. That alone does not prove that it is the one
+the gateway recorded: for this, give the two numbers of the session's closing audit record with `--expect-pieces` and
+`--expect-head-sha256`. Without them the command says that the recording was not compared.
+
+| Exit code | Meaning | Written |
+|---|---|---|
+| `0` | The recording is whole. stderr says whether it was compared with the closing audit record | yes |
+| `1` | Another failure: the sign-in, the network, TLS, a wrong `--gateway`, the output file | no |
+| `2` | A wrong command line, or the `--output` file exists. Nobody was asked to sign in | no |
+| `3` | The recording is **incomplete**: it has no end, because the session still runs or its recording was cut short | yes |
+| `4` | authn or the gateway refused: no second factor, a sign-in that is too old, the audience, not in the auditors' group, one's own session | no |
+| `5` | No such recording | no |
+| `6` | The recording is **not intact**, does not match the `--expect-*` values, or the answer does not say how the check went | no |
+| `7` | Try again later: the service is busy or unavailable, or could not write its audit record | no |
+| `8` | The answer broke off, or passed `--max-bytes` or `--timeout` | no |
+
+With a pipe the shell shows the player's exit code; `set -o pipefail` shows a failure of this command. A list that breaks off after its
+first page prints what it has, says that it is not whole, and exits with the code of the failure.
+
+| Flag (env) | Default | Meaning |
+|---|---|---|
+| `--gateway` (`KRATEO_PAM_GATEWAY`) | required | The gateway's base URL, without a path |
+| `--list` | | List the recordings of this UTC day instead of opening one |
+| `--output`, `--overwrite` | standard output | Write to this new file; replace it if it exists |
+| `--raw` | off | Byte for byte, see above |
+| `--expect-pieces`, `--expect-head-sha256` | | The numbers of the closing audit record; only together |
+| `--timeout` | `21m` | The longest one request may take. The default covers the replay service's own limits at their defaults |
+| `--max-bytes` | `536870912` | The largest recording accepted. It is held in memory |
+
+The sign-in flags of `session` (`--authn`, `--issuer`, `--oidc-config`, `--client-id`, `--acr`, `--max-age`, `--step-up-max-age`,
+`--certificate-authority`, `--scope`, `--callback-port`, `--browser-command`) are the same here.
+
+It needs, on the servers: `krateo-pam-replay` in authn's `audienceExchange.audiences` (`ttl: 5m`, `stepUpMaxAge: 5m`), the gateway's replay
+service (`sessionReplay` of agentgateway-policies) with its auditors' group, and an auditor whose groups are let in by the CLI client's
+OIDCConfig (`allowedGroups`).
+
 ## Security properties
 
 - No token on disk, in argv, in the environment or in logs. Tokens live in the `session` process's memory.
@@ -113,6 +183,8 @@ A refusal by authn is shown with its cause (`details.causes[0].reason`) and what
   `LOCAL_PEERCRED` on darwin) against its own. It serves only the `krateo-pam` token, never the step-up token.
 - The callback listener binds `127.0.0.1` only, checks `state`, accepts one callback, and ends after 5 minutes.
 - `credential` writes only the `ExecCredential` to stdout; every message goes to stderr.
+- `replay` holds its two tokens in memory for one run. They go to authn and to `--gateway` in a header, never into a URL, an argument, a file or
+  a message, also when a server's answer repeats one. A redirect is not followed.
 - The plugin cannot widen a grant: authn and the gateway re-read the Grant on every exchange and request.
 - Go cannot guarantee that every copy of a token leaves memory (strings are immutable and the runtime may copy
   them); the plugin overwrites the buffers it holds and relies on the process ending.

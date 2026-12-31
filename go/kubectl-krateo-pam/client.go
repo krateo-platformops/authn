@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 const maxBody = 1 << 20
 
 // hints is the "caller should" column of docs/api.md for the causes of
-// /pam/exchange and /oidc/stepup. A cause not listed is shown without a hint.
+// /pam/exchange, /exchange and /oidc/stepup. A cause not listed is shown without a hint.
 var hints = map[string]string{
 	"token_invalid":             "sign in again",
 	"stepup_missing":            "do the step-up again",
@@ -35,6 +36,9 @@ var hints = map[string]string{
 	"InsufficientAssurance":     "the identity provider did not grant the required level (acr)",
 	"StepUpNotEnabled":          "the OIDCConfig has no spec.stepUp",
 	"GroupNotAllowed":           "the person is not in an allowed group",
+	"SecondFactorRequired":      "sign in again and give the second factor",
+	"SessionEnded":              "sign in again: the sign-in was ended",
+	"audience_not_allowed":      "tell an administrator: authn's audienceExchange.audiences does not name this audience",
 }
 
 // grantEnded are the causes after which renewing can never succeed.
@@ -173,6 +177,37 @@ func (c *Client) Exchange(ctx context.Context, stepUpToken, grant string, now ti
 	}
 	life := time.Duration(out.ExpiresIn) * time.Second
 	return &PAMToken{AccessToken: out.AccessToken, Expiry: now.Add(life), Lifetime: life}, nil
+}
+
+// ExchangeAudience trades a step-up token for a token addressed to one
+// audience (POST /exchange).
+func (c *Client) ExchangeAudience(ctx context.Context, stepUpToken, audience string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"audience": audience})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+"/exchange", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+stepUpToken)
+	st, b, err := c.do(req)
+	if err != nil {
+		return "", err
+	}
+	if st != http.StatusOK {
+		err := parseFailure(st, b)
+		var ae *AuthnError
+		if st == http.StatusNotFound && !errors.As(err, &ae) {
+			return "", errors.New("authn has no audience exchange (HTTP 404): an administrator turns it on with audienceExchange.audiences")
+		}
+		return "", err
+	}
+	var out struct {
+		AccessToken string `json:"access_token"`
+	}
+	if json.Unmarshal(b, &out) != nil || out.AccessToken == "" {
+		return "", errors.New("authn's exchange answer has no access_token")
+	}
+	return out.AccessToken, nil
 }
 
 // discoverAuthorizationEndpoint reads the issuer's OIDC discovery document.

@@ -240,7 +240,8 @@ exchange is answered `500` `exchange_failed`. To switch an installation over: fi
 Served only when `--audience-exchange-file` (`AUTHN_AUDIENCE_EXCHANGE_FILE`, rendered by the chart from
 `audienceExchange.audiences`) names at least one audience, on the public listener, for the person's own step-up
 token (`internal/routes/exchange`). It reads and writes nothing in the cluster. It exists so a hop that must know
-"this person authenticated again a moment ago" can be handed a token addressed to it alone.
+"this person authenticated again a moment ago" can be handed a token addressed to it alone. `kubectl krateo-pam replay`
+(`go/kubectl-krateo-pam`) is a client of it, for the audience `krateo-pam-replay`.
 
 Order of checks (each refusal is the cause of that name in [api](./api.md#exchange-failures)):
 

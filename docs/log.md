@@ -14,6 +14,13 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — an auditor opens a recorded session from the command line
+- **Added:** `kubectl krateo-pam replay <day>/<session id>`, and `replay --list <day>` for the names. It signs the person in with the second factor,
+  gets a token for `krateo-pam-replay` from `POST /exchange` and the recording from the gateway's replay route. Control sequences that could act
+  on the auditor's terminal are taken out unless `--raw` is given, and an incomplete or failed check has its own exit code
+  ([README](../go/kubectl-krateo-pam/README.md#replay-a-recorded-session)). authn itself does not change: the audience has to be in
+  `audienceExchange.audiences`.
+
 ## 0.118.0 — delegated tokens without a credential, by audience
 - **Added:** `spec.delegation.tokenOnlyAudiences` on a `ServiceAccount` mapping: a delegated token for one of these audiences is issued without a client
   certificate and without a Secret, for a target that makes no Kubernetes call for the person. Every check of the exchange stays. Empty by default
