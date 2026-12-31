@@ -478,7 +478,16 @@ audienceExchange:
 #         groupPrefix: "krateo:incident-analysis:"
 #         namespaces: ["tenant-.*"]
 #         ttl: 30m
+#
+# reuseMinRemaining is about a person's exchange, not about policies. POST /delegate issues each token with a
+# client certificate, and uses the stored one again when it lasts as long as the token. With a duration here
+# ("5m"), it also uses a stored one that ends earlier but has at least this long left: no new certificate is
+# requested, and the token ends with the stored one. Tokens can then be shorter than 15 minutes, down to about
+# this value: callers must go by expires_in (or the token's exp). Nothing lives longer than without it. At
+# least 1m and less than 15m, in seconds (90s) or minutes; authn doesn't start with another value. "" is off.
+# Set this value, never env.AUTHN_DELEGATION_REUSE_MIN_REMAINING: the chart refuses that key.
 delegation:
+  reuseMinRemaining: ""
   reservedPrefixes: []
   rateLimit:
     perMinute: 30

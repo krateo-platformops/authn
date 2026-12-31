@@ -155,6 +155,8 @@ func main() {
 		"file declaring the OAuth 2.0 clients that may use POST /token (client credentials); empty declares none")
 	delegationPoliciesFile := flag.String("delegation-policies-file", env.String("AUTHN_DELEGATION_POLICIES_FILE", ""),
 		"file declaring the namespace-scoped delegation policies POST /delegate answers (policy and namespace); empty declares none")
+	delegationReuseMinRemaining := flag.String("delegation-reuse-min-remaining", env.String("AUTHN_DELEGATION_REUSE_MIN_REMAINING", ""),
+		"let a delegated token end with the stored credential, without a new certificate, when that has at least this long left (at least 1m and less than 15m); empty never does")
 	audienceExchangeFile := flag.String("audience-exchange-file", env.String("AUTHN_AUDIENCE_EXCHANGE_FILE", ""),
 		"file declaring the audiences POST /exchange may issue a token for (audience, ttl, stepUpMaxAge); empty serves no such route")
 	pamNamespace := flag.String("pam-credentials-namespace", env.String("AUTHN_PAM_CREDENTIALS_NAMESPACE", ""),
@@ -346,6 +348,13 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("loading the delegation policies")
 	}
+	reuseMinRemaining, err := delegate.ParseReuseMinRemaining(*delegationReuseMinRemaining)
+	if err != nil {
+		log.Fatal().Err(err).Msg("reading the least time left of a stored delegated credential")
+	}
+	if reuseMinRemaining > 0 {
+		log.Info().Str("minRemaining", reuseMinRemaining.String()).Msg("delegated tokens may end with the stored credential")
+	}
 	if err := checkClientsAgainstPolicies(oauthClients.Clients, delegationPolicies.Prefixes()); err != nil {
 		log.Fatal().Err(err).Msg("OAuth clients and delegation policies")
 	}
@@ -434,6 +443,7 @@ func main() {
 		ReturnKubeconfig:       *returnKubeconfig,
 		OAuthClients:           oauthClients.Clients,
 		DelegationPolicies:     delegationPolicies,
+		ReuseMinRemaining:      reuseMinRemaining,
 		GroupNames:             groupNames,
 		RefusedNames:           refusedNames,
 		PublicURL:              *publicURL,

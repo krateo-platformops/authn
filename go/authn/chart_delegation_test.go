@@ -185,3 +185,39 @@ func TestChartDelegationRefusesLoosePrefixAndZeroTTL(t *testing.T) {
 		assert.NoError(t, err, "ttl %q renders", ttl)
 	}
 }
+
+// delegation.reuseMinRemaining reaches authn only when it is set: without it the
+// ConfigMap, and so its checksum, is what it was.
+func TestChartDelegationReuseMinRemaining(t *testing.T) {
+	const key = "AUTHN_DELEGATION_REUSE_MIN_REMAINING"
+	plain, err := renderChart(t)
+	require.NoError(t, err, plain)
+	assert.NotContains(t, plain, key)
+	for _, off := range []string{"delegation=null", "delegation.reuseMinRemaining=null", "delegation.reuseMinRemaining="} {
+		out, err := renderChart(t, off)
+		require.NoError(t, err, out)
+		assert.Equal(t, plain, out, off)
+	}
+	// The schema lets through only what authn starts with.
+	for _, good := range []string{"60s", "90s", "899s", "1m", "5m", "14m"} {
+		out, err := renderChart(t, "delegation.reuseMinRemaining="+good)
+		require.NoError(t, err, out)
+		assert.Contains(t, out, key+`: "`+good+`"`)
+		assert.NotContains(t, out, "delegation-policies", "it is no policy")
+		_, err = delegate.ParseReuseMinRemaining(good)
+		assert.NoError(t, err, good)
+	}
+	for _, bad := range []string{"0s", "0m", "59s", "900s", "15m", "1h", "5", "-5m", "5m30"} {
+		_, err := renderChart(t, "delegation.reuseMinRemaining="+bad)
+		assert.Error(t, err, bad)
+	}
+	out, err := renderChart(t, "env."+key+"=5m")
+	require.Error(t, err)
+	assert.Contains(t, out, "set delegation.reuseMinRemaining instead")
+}
+
+// The setting reaches the exchange, on both listeners (delegateOptions).
+func TestDelegationReuseMinRemainingReachesTheRoute(t *testing.T) {
+	assert.Equal(t, 5*time.Minute, delegateOptions(routeOptions{ReuseMinRemaining: 5 * time.Minute}).ReuseMinRemaining)
+	assert.Zero(t, delegateOptions(routeOptions{}).ReuseMinRemaining)
+}

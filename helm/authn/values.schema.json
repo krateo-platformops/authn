@@ -969,6 +969,13 @@
       "additionalProperties": false,
       "description": "Policies that let a trusted caller ask POST /delegate for the identity of one namespace: a delegated user whose only group is <groupPrefix><namespace>. Off by default: no policy, POST /delegate answers only a person's exchange. Each groupPrefix is RESERVED: authn refuses to issue a credential to any identity with a group under it, on every other path. Rendered as a ConfigMap read at start.",
       "properties": {
+        "reuseMinRemaining": {
+          "type": "string",
+          "title": "Shortest rest of a stored credential",
+          "default": "",
+          "pattern": "^$|^([6-9][0-9]s|[1-8][0-9]{2}s|[1-9]m|1[0-4]m)$",
+          "description": "For a person's exchange at POST /delegate: a stored credential that ends before the token would is used again when it has at least this long left, and the token ends with it, so tokens can be shorter and callers must go by expires_in. At least 1m and less than 15m, in seconds (90s) or minutes (5m). Empty: off, a stored credential is used only when it lasts as long as the token. Rendered as AUTHN_DELEGATION_REUSE_MIN_REMAINING when it is not empty."
+        },
         "reservedPrefixes": {
           "type": "array",
           "title": "Reserved group prefixes",

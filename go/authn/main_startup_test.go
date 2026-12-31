@@ -165,12 +165,21 @@ func TestStartRefusesBadDelegationConfiguration(t *testing.T) {
 		"an unknown key":                           {args("--delegation-policies-file", write("p3.json", `{"policies":[],"typo":1}`)), "loading the delegation policies"},
 		"an OAuth client under krateo:pam:":        {args("--oauth-clients-file", write("c1.json", pamClient)), "OAuth clients and delegation policies"},
 		"an OAuth client in system:masters":        {args("--oauth-clients-file", write("c2.json", systemClient)), "loading the OAuth clients"},
+		"a least time left that is too long":       {args("--delegation-reuse-min-remaining", "15m"), "delegation.reuseMinRemaining is 15m0s: it must be at least 1m0s"},
+		"a least time left that is no duration":    {args("--delegation-reuse-min-remaining", "5"), "reading the least time left of a stored delegated credential"},
 		"an http public URL":                       {args("--public-url", "http://authn.example"), "the public URL"},
 	} {
 		out, exited := startAuthn(t, bin, 60*time.Second, tc.extra...)
 		assert.True(t, exited, "%s: authn exits at start\n%s", name, out)
 		assert.Contains(t, out, tc.want, name)
 	}
+
+	t.Run("from the environment", func(t *testing.T) {
+		t.Setenv("AUTHN_DELEGATION_REUSE_MIN_REMAINING", "30s")
+		out, exited := startAuthn(t, bin, 60*time.Second, args()...)
+		assert.True(t, exited, out)
+		assert.Contains(t, out, "delegation.reuseMinRemaining is 30s")
+	})
 
 	// ServiceAccount mappings are listed from the apiserver at start. A fake
 	// one answers the list; the real binary must refuse a mapping under a
