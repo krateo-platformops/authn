@@ -28,13 +28,10 @@ const (
 	replayRoute    = "/replay/v1/sessions"
 	castType       = "application/x-asciicast"
 
-	// defaultReplayTimeout covers the replay service's own limits at their
-	// defaults: 5 min to open, 5 s for its audit record, 15 min to send.
 	defaultReplayTimeout = 21 * time.Minute
-	// defaultReplayMax is the hop's default limit on one stored recording.
-	defaultReplayMax = 512 << 20
-	// maxListBody and maxListPages bound a listing.
-	maxListBody  = 8 << 20
+	defaultReplayMax     = 512 << 20
+	// maxListBody and maxListPages bound a whole listing.
+	maxListBody  = 16 << 20
 	maxListPages = 200
 )
 
@@ -102,7 +99,7 @@ func parseReplayFlags(args []string, stderr io.Writer) (*replayConfig, error) {
 	fs.BoolVar(&c.Raw, "raw", false, "write the recording byte for byte, with the control sequences that can act on the terminal of whoever plays it")
 	fs.IntVar(&c.ExpectPieces, "expect-pieces", 0, "the number of pieces in the session's closing audit record (with --expect-head-sha256)")
 	fs.StringVar(&c.ExpectHead, "expect-head-sha256", "", "the SHA-256 of the last piece in the session's closing audit record (with --expect-pieces)")
-	fs.DurationVar(&c.Timeout, "timeout", defaultReplayTimeout, "the longest one request to the gateway may take, answer included")
+	fs.DurationVar(&c.Timeout, "timeout", defaultReplayTimeout, "the longest the gateway may take for its whole answer: a recording, or all pages of a list")
 	fs.Int64Var(&c.MaxBytes, "max-bytes", defaultReplayMax, "the largest recording accepted; it is held in memory")
 	c.signInFlags(fs)
 	var names []string
@@ -206,7 +203,7 @@ func replay(args []string, stdout, stderr io.Writer, tty bool) int {
 	if err == nil {
 		return exitOK
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil && exitCodeOf(err) != exitIncomplete { // that one is written
 		err = errors.New("interrupted")
 	}
 	r.logf("%v", err)
@@ -276,6 +273,12 @@ func (r *replayer) get(ctx context.Context, hc *http.Client, token, pathAndQuery
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept-Encoding", "identity") // --max-bytes counts what is received
 	resp, err := hc.Do(req)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if err == nil {
+			resp.Body.Close()
+		}
+		return nil, failWith(exitCut, "no whole answer from the gateway within --timeout %s", r.cfg.Timeout)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the gateway did not answer: %w", err)
 	}
@@ -287,6 +290,10 @@ func (r *replayer) get(ctx context.Context, hc *http.Client, token, pathAndQuery
 	if got, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";"); !strings.EqualFold(strings.TrimSpace(got), mediaType) {
 		resp.Body.Close()
 		return nil, failWith(exitFailed, "the answer is not from the replay service (its type is %q): is --gateway right, and is sessionReplay on there?", r.header(got))
+	}
+	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
+		resp.Body.Close()
+		return nil, failWith(exitFailed, "the answer is encoded (Content-Encoding: %s), which was not asked for", r.header(enc))
 	}
 	return resp, nil
 }
@@ -309,7 +316,7 @@ func gatewayFailure(resp *http.Response, text string) error {
 		case "the recording does not match the values given and is not shown":
 			return failWith(exitCheck, "THE RECORDING DOES NOT MATCH the --expect-* values of the closing audit record, and the gateway does not show it; nothing was written")
 		case "the recording is larger than this service is set to open and is not shown":
-			return failWith(exitFailed, "the recording is larger than the replay service is set to open; this says nothing about whether it is intact. An administrator can raise sessionReplay.limits")
+			return failWith(exitFailed, "the recording is larger than the replay service is set to open; this says nothing about whether it is intact: ask an administrator")
 		}
 		return failWith(exitCheck, "the gateway does not show this recording (HTTP 409), for a reason this version does not know; nothing was written")
 	case st == http.StatusServiceUnavailable && text == "the audit record could not be written; nothing was shown":
@@ -331,14 +338,13 @@ func gatewayFailure(resp *http.Response, text string) error {
 
 func (r *replayer) client() *http.Client {
 	hc := newClient(r.cfg.Gateway, r.cfg.CAPool).HTTP // TLS and redirects as everywhere in the plugin
-	hc.Timeout = r.cfg.Timeout
+	hc.Timeout = 0                                    // the context has the deadline, --timeout
 	return hc
 }
 
 // open gets one recording whole, and only then writes it: a recording that
-// breaks off is never taken for one that ended, every message comes before a
-// player starts to draw, and a slow player does not run into the service's
-// time limit for sending.
+// breaks off is never taken for one that ended, and the messages come before
+// a player starts to draw.
 func (r *replayer) open(ctx context.Context) error {
 	c := r.cfg
 	tok, err := r.token(ctx)
@@ -351,41 +357,52 @@ func (r *replayer) open(ctx context.Context) error {
 		path += "?" + url.Values{"expect_session": {c.ID}, "expect_pieces": {strconv.Itoa(c.ExpectPieces)}, "expect_head_sha256": {c.ExpectHead}}.Encode()
 	}
 	r.logf("asking for the recording; checking it can take minutes...")
-	resp, err := r.get(ctx, r.client(), tok, path, castType)
+	rctx, cancel := context.WithTimeout(ctx, c.Timeout)
+	defer cancel()
+	resp, err := r.get(rctx, r.client(), tok, path, castType)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 
 	check, status := resp.Header.Get("X-Recording-Check"), resp.Header.Get("X-Recording-Status")
-	incomplete := check == "incomplete" && status != "complete"
+	pieces, head := resp.Header.Get("X-Recording-Pieces"), resp.Header.Get("X-Recording-Head")
+	incomplete := check == "incomplete"
 	switch {
-	case incomplete:
-	case status == "incomplete" || check == "incomplete":
-		return failWith(exitCheck, "the gateway contradicts itself on whether the recording is complete; nothing was written")
-	case check == "ok" && compared, check == "unconfirmed" && !compared:
+	case incomplete, check == "ok" && compared, check == "unconfirmed" && !compared:
 	case check == "":
 		return failWith(exitCheck, "the gateway does not say how the recording was checked (no X-Recording-Check header); nothing was written")
 	default:
 		return failWith(exitCheck, "the check of the recording did not succeed (X-Recording-Check: %s); nothing was written", r.header(check))
 	}
+	if want := map[bool]string{true: "incomplete", false: "complete"}[incomplete]; status != want {
+		return failWith(exitCheck, "the gateway does not say clearly whether the recording is complete (X-Recording-Check: %s, X-Recording-Status: %q); nothing was written", r.header(check), r.header(status))
+	}
+	if compared && (pieces != strconv.Itoa(c.ExpectPieces) || head != c.ExpectHead) {
+		return failWith(exitCheck, "THE RECORDING DOES NOT MATCH the --expect-* values: the gateway answers with other numbers (X-Recording-Pieces, X-Recording-Head); nothing was written")
+	}
 	data, err := readWhole(resp, c.MaxBytes)
 	if err != nil {
 		return err
 	}
-	render := func(w io.Writer) (int, error) {
-		if c.Raw {
-			_, err := io.Copy(w, data.reader())
-			return 0, err
-		}
-		return renderCast(data.reader(), w, r.tty && c.Output == "")
-	}
-	removed, err := render(io.Discard) // all of it is read once before a byte is written
+	text := r.tty && c.Output == ""
+	rep, err := renderCast(data.reader(), io.Discard, text) // all of it is read once before a byte is written, also with --raw
 	if err != nil {
 		return fmt.Errorf("%w; nothing was written", err)
 	}
+	afterCheck(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	render := func(w io.Writer) error {
+		if c.Raw {
+			_, err := io.Copy(w, data.reader())
+			return err
+		}
+		_, err := renderCast(data.reader(), w, text)
+		return err
+	}
 
-	pieces, head := resp.Header.Get("X-Recording-Pieces"), resp.Header.Get("X-Recording-Head")
 	switch {
 	case incomplete:
 		r.logf("THE RECORDING IS INCOMPLETE: it has no end. The session is still running, or its recording was cut short")
@@ -400,25 +417,66 @@ func (r *replayer) open(ctx context.Context) error {
 	switch {
 	case c.Raw:
 		r.logf("written as recorded (--raw): playing it can act on your terminal")
-	case r.tty && c.Output == "":
+	case text:
 		r.logf("showing the text only; to see it as it looked, pipe it: ... | asciinema play -")
-	case removed > 0:
-		r.logf("%d control sequences or characters that could act on a terminal were taken out; --raw keeps them", removed)
+	case rep.changed > 0:
+		r.logf("%d control sequences, characters or events that could act on a terminal, or are not known, were taken out or changed; --raw keeps them", rep.changed)
 	}
 	r.logf("a recording can hold secrets that were on the screen: do not share it or upload it")
 
 	if c.Output != "" {
-		err = writeOutput(c.Output, c.Overwrite, func(w io.Writer) error { _, err := render(w); return err })
+		var note string
+		note, err = writeOutput(c.Output, c.Overwrite, func(w io.Writer) error {
+			if err := render(w); err != nil {
+				return err
+			}
+			return ctx.Err() // interrupted: the file is not put in its place
+		})
+		if note != "" {
+			r.logf("%s", note)
+		}
 	} else {
 		// From here Ctrl-C ends the process, also while it waits for a paused player.
 		signal.Reset(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-		_, err = render(r.stdout)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if text {
+			err = r.show(render, rep)
+		} else {
+			err = render(r.stdout)
+		}
 	}
 	if err != nil {
 		return failWith(exitFailed, "cannot write the recording: %v", err)
 	}
 	if incomplete {
 		return failWith(exitIncomplete, "the recording is incomplete (exit code %d)", exitIncomplete)
+	}
+	return nil
+}
+
+// afterCheck runs between the check of a recording and its writing; tests set it.
+var afterCheck = func(context.Context) {}
+
+// show writes the text of a recording to the terminal between two messages.
+// Both carry a word made for this run, which nobody could have put into the
+// recording: recorded text cannot pass for the end, nor for a message.
+func (r *replayer) show(render func(io.Writer) error, rep castReport) error {
+	word, err := randomString(9)
+	if err != nil {
+		return err
+	}
+	r.logf("----- recorded text from here to the line with %s: nothing in between is a message of this command -----", word)
+	if err := render(r.stdout); err != nil {
+		return err
+	}
+	r.logf("----- end of the recorded text, %s -----", word)
+	for _, n := range rep.notes {
+		r.logf("marker in the recording at %.1f s: %q", n.at, n.text)
+	}
+	if rep.more > 0 {
+		r.logf("and %d more markers", rep.more)
 	}
 	return nil
 }
@@ -483,38 +541,52 @@ func checkOutput(path string, overwrite bool) error {
 	return nil
 }
 
-// writeOutput writes a file of mode 0600. Without overwrite the file must not
-// exist, a link included; with it, a new file takes the place of the old one,
-// whose mode and content are not kept.
-func writeOutput(path string, overwrite bool, write func(io.Writer) error) (err error) {
-	var f *os.File
-	if overwrite {
-		if err := checkOutput(path, true); err != nil {
-			return err
-		}
-		f, err = os.CreateTemp(filepath.Dir(path), ".krateo-pam-*") // 0600
-	} else {
-		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+// linkFile is os.Link; tests replace it.
+var linkFile = os.Link
+
+// writeOutput writes a file of mode 0600: whole under another name in the same
+// directory, and only then under its own. Without overwrite nothing that exists
+// is ever replaced, a link included; with it, the new file takes the place of
+// the old one, whose mode and content are not kept. The note, if any, is for
+// the person.
+func writeOutput(path string, overwrite bool, write func(io.Writer) error) (note string, err error) {
+	if err := checkOutput(path, overwrite); err != nil {
+		return "", err
 	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".krateo-pam-*") // 0600
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer func() {
-		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(f.Name())
-		}
-	}()
-	if err = write(f); err != nil {
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
+	defer os.Remove(f.Name()) // after a rename there is nothing left to remove
+	if err := writeAndClose(f, write); err != nil {
+		return "", err
 	}
 	if overwrite {
-		err = os.Rename(f.Name(), path)
+		return "", os.Rename(f.Name(), path)
 	}
-	return err
+	err = linkFile(f.Name(), path)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	// No hard links here. O_EXCL replaces nothing either; only a kill while it
+	// writes could leave a part.
+	g, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	if err := writeAndClose(g, write); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return "this file system has no hard links, so " + path + " was written directly: if the command had been killed meanwhile, a part could have stayed", nil
+}
+
+func writeAndClose(f *os.File, write func(io.Writer) error) error {
+	if err := write(f); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // recordingEntry is what the plugin shows of one entry of a listing.
@@ -538,6 +610,9 @@ func (r *replayer) list(ctx context.Context) error {
 		return err
 	}
 	hc := r.client()
+	ctx, cancel := context.WithTimeout(ctx, r.cfg.Timeout) // for all pages together
+	defer cancel()
+	left := int64(maxListBody)
 	var all []recordingEntry
 	cursor := ""
 	for page := 1; ; page++ {
@@ -547,15 +622,19 @@ func (r *replayer) list(ctx context.Context) error {
 		}
 		var next string
 		var entries []recordingEntry
-		if entries, next, err = r.listPage(ctx, hc, tok, "?"+q.Encode()); err != nil {
+		if entries, next, err = r.listPage(ctx, hc, tok, "?"+q.Encode(), &left); err != nil {
 			break
 		}
 		all = append(all, entries...)
 		if next == "" {
 			break
 		}
-		if page == maxListPages || next <= cursor || !sessionIDRE.MatchString(next) {
-			err = failWith(exitFailed, "the gateway's list does not end")
+		if next <= cursor || !sessionIDRE.MatchString(next) {
+			err = failWith(exitFailed, "the gateway's list does not go on: the name it gives for its next page is not a later one")
+			break
+		}
+		if page == maxListPages {
+			err = failWith(exitCut, "the list has more than %d pages, and this command reads no more than that", maxListPages)
 			break
 		}
 		cursor = next
@@ -590,25 +669,25 @@ func (r *replayer) list(ctx context.Context) error {
 		return ferr
 	}
 	if err != nil {
-		r.logf("THE LIST IS NOT WHOLE: a later page failed")
+		r.logf("THE LIST IS NOT WHOLE: only its first %d recordings are shown", len(all))
 		return err
 	}
 	r.logf("%d recordings on %s (UTC); a list checks nothing, only opening a recording does", len(all), r.cfg.List)
 	return nil
 }
 
-func (r *replayer) listPage(ctx context.Context, hc *http.Client, tok, query string) ([]recordingEntry, string, error) {
+func (r *replayer) listPage(ctx context.Context, hc *http.Client, tok, query string, left *int64) ([]recordingEntry, string, error) {
 	resp, err := r.get(ctx, hc, tok, replayRoute+query, "application/json")
 	if err != nil {
 		return nil, "", err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxListBody+1))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, *left+1))
 	if err != nil {
 		return nil, "", failWith(exitCut, "the list broke off: %v", err)
 	}
-	if len(b) > maxListBody {
-		return nil, "", failWith(exitCut, "a page of the list is larger than %d bytes", maxListBody)
+	if *left -= int64(len(b)); *left < 0 {
+		return nil, "", failWith(exitCut, "the list is larger than %d bytes, all pages together", maxListBody)
 	}
 	var page struct {
 		Sessions []recordingEntry `json:"sessions"`

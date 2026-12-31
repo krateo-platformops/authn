@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -26,8 +26,7 @@ const (
 	// taken out. What follows is shown as text: an unfinished string must not be
 	// able to hide the rest of a recording.
 	maxString = 4096
-	// maxCastLine is the longest line of a recording; one piece of a recording
-	// is at most 8 MiB in the replay service.
+	// maxCastLine is the longest line of a recording that is read.
 	maxCastLine = 16 << 20
 )
 
@@ -251,26 +250,85 @@ func (f *termFilter) closing() string {
 
 var errNotCast = errors.New("the answer is not an asciicast v2 recording")
 
-var resizeRE = regexp.MustCompile(`^[0-9]{1,5}x[0-9]{1,5}$`)
+const (
+	// maxSide bounds the size a recording may ask of a terminal; more is cut to it.
+	maxSide = 1000
+	// maxNotes and maxNote bound the markers kept for a message.
+	maxNotes = 100
+	maxNote  = 500
+)
+
+// castNote is a marker of a recording, fit for a message.
+type castNote struct {
+	at   float64
+	text string
+}
+
+// castReport is what renderCast says about a recording.
+type castReport struct {
+	// changed counts what was taken out or changed.
+	changed int
+	// notes are the first markers, and more says how many follow them.
+	notes []castNote
+	more  int
+}
+
+var resizeRE = regexp.MustCompile(`^([0-9]+)x([0-9]+)$`)
+
+// side is one side of a size, cut to maxSide.
+func side(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n > maxSide { // digits only, so an error is a number too large
+		return maxSide
+	}
+	return n
+}
+
+// cleanHeader makes every key and every string of a decoded header printable:
+// a player may show them, and an escaped control character is one again once
+// it is decoded. It counts the characters it changed.
+func cleanHeader(v any, changed *int) any {
+	switch x := v.(type) {
+	case string:
+		return clean(x, changed)
+	case []any:
+		for i := range x {
+			x[i] = cleanHeader(x[i], changed)
+		}
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[clean(k, changed)] = cleanHeader(e, changed)
+		}
+		return out
+	}
+	return v
+}
+
+// encodeJSON is v on one line, without the escapes meant for HTML.
+func encodeJSON(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v) // strings, numbers, lists and maps of them only
+	return bytes.TrimSpace(b.Bytes())
+}
 
 // renderCast reads an asciicast v2 recording and writes it filtered: as an
-// asciicast again, or, with text, only the text that was shown. It returns how
-// many sequences and characters it took out. The replay service's own "b"
-// events (the raw bytes behind an "o" event) are left out.
-func renderCast(r io.Reader, w io.Writer, text bool) (int, error) {
+// asciicast again, or, with text, only the text that was shown. Events of a
+// kind it does not know are left out and counted.
+func renderCast(r io.Reader, w io.Writer, text bool) (castReport, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxCastLine)
 	bw := bufio.NewWriterSize(w, 64<<10)
 	f := &termFilter{text: text}
-	extra := 0
+	var rep castReport
 	header, line := false, 0
 	last := json.RawMessage("0")
 	event := func(at json.RawMessage, kind, data string) {
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode(data)
-		_, _ = fmt.Fprintf(bw, "[%s, %q, %s]\n", at, kind, escapeUnprintable(bytes.TrimSpace(b.Bytes())))
+		if !text {
+			_, _ = fmt.Fprintf(bw, "[%s, %q, %s]\n", at, kind, encodeJSON(data))
+		}
 	}
 	ends := byte('\n')
 	for sc.Scan() {
@@ -280,17 +338,24 @@ func renderCast(r io.Reader, w io.Writer, text bool) (int, error) {
 			continue
 		}
 		if !header {
-			var h struct {
-				Version int `json:"version"`
-			}
-			if json.Unmarshal(ln, &h) != nil || h.Version != 2 {
-				return 0, errNotCast
+			var h map[string]any
+			dec := json.NewDecoder(bytes.NewReader(ln))
+			dec.UseNumber()
+			if !json.Valid(ln) || dec.Decode(&h) != nil || h["version"] != json.Number("2") {
+				return castReport{}, errNotCast
 			}
 			header = true
+			for _, k := range []string{"width", "height"} {
+				if n, ok := h[k].(json.Number); ok {
+					if v, err := n.Float64(); err != nil || v > maxSide {
+						h[k] = maxSide
+						rep.changed++
+					}
+				}
+			}
+			out := encodeJSON(cleanHeader(h, &rep.changed))
 			if !text {
-				var b bytes.Buffer
-				_ = json.Compact(&b, ln) // valid: it was just read
-				_, _ = bw.Write(append(escapeUnprintable(b.Bytes()), '\n'))
+				_, _ = bw.Write(append(out, '\n'))
 			}
 			continue
 		}
@@ -299,7 +364,7 @@ func renderCast(r io.Reader, w io.Writer, text bool) (int, error) {
 		var kind, data string
 		if json.Unmarshal(ln, &e) != nil || len(e) != 3 || json.Unmarshal(e[0], &at) != nil ||
 			json.Unmarshal(e[1], &kind) != nil || json.Unmarshal(e[2], &data) != nil {
-			return 0, fmt.Errorf("%w: line %d is not an event", errNotCast, line)
+			return castReport{}, fmt.Errorf("%w: line %d is not an event", errNotCast, line)
 		}
 		last = append(last[:0:0], e[0]...)
 		switch kind {
@@ -311,30 +376,42 @@ func renderCast(r io.Reader, w io.Writer, text bool) (int, error) {
 			if text {
 				_, _ = bw.WriteString(out)
 				ends = out[len(out)-1]
-			} else {
-				event(e[0], kind, out)
 			}
+			event(e[0], kind, out)
 		case "m":
-			if !text {
-				event(e[0], kind, printable(data))
+			data = clean(data, &rep.changed)
+			event(e[0], kind, data)
+			if len(rep.notes) == maxNotes {
+				rep.more++
+				continue
 			}
+			if rs := []rune(data); len(rs) > maxNote {
+				data = string(rs[:maxNote]) + "..."
+			}
+			rep.notes = append(rep.notes, castNote{at, data})
 		case "r":
-			if !text && resizeRE.MatchString(data) {
-				event(e[0], kind, data)
+			m := resizeRE.FindStringSubmatch(data)
+			if m == nil {
+				rep.changed++
+				continue
 			}
-		case "b":
+			size := fmt.Sprintf("%dx%d", side(m[1]), side(m[2]))
+			if size != data {
+				rep.changed++
+			}
+			event(e[0], kind, size)
 		default:
-			extra++
+			rep.changed++
 		}
 		if _, err := bw.Write(nil); err != nil { // bufio keeps the first error
-			return 0, err
+			return castReport{}, err
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return 0, fmt.Errorf("%w: %v", errNotCast, err)
+		return castReport{}, fmt.Errorf("%w: %v", errNotCast, err)
 	}
 	if !header {
-		return 0, errNotCast
+		return castReport{}, errNotCast
 	}
 	if f.state == inEsc || f.state == inCSI {
 		f.drop()
@@ -342,36 +419,24 @@ func renderCast(r io.Reader, w io.Writer, text bool) (int, error) {
 	if text && ends != '\n' {
 		_ = bw.WriteByte('\n')
 	}
-	if c := f.closing(); !text && c != "" {
+	if c := f.closing(); c != "" {
 		event(last, "o", c)
 	}
-	return f.removed + extra, bw.Flush()
-}
-
-// escapeUnprintable writes the characters of a valid JSON text that a
-// terminal could act on as \u escapes. b is compact, so they can only be
-// inside a JSON string and the text means the same.
-func escapeUnprintable(b []byte) []byte {
-	out := make([]byte, 0, len(b)+16)
-	for len(b) > 0 {
-		r, n := utf8.DecodeRune(b)
-		switch {
-		case r == utf8.RuneError && n == 1:
-			out = append(out, `\ufffd`...)
-		case r <= 0xffff && (isControl(r) || isBidi(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)):
-			out = append(out, fmt.Sprintf(`\u%04x`, r)...)
-		default:
-			out = append(out, b[:n]...)
-		}
-		b = b[n:]
-	}
-	return out
+	rep.changed += f.removed
+	return rep, bw.Flush()
 }
 
 // printable is s with every character a terminal could act on replaced.
 func printable(s string) string {
+	var n int
+	return clean(s, &n)
+}
+
+// clean is printable, and adds how many characters it replaced to changed.
+func clean(s string, changed *int) string {
 	return strings.Map(func(r rune) rune {
 		if isControl(r) || isBidi(r) || r == 0x2028 || r == 0x2029 {
+			*changed++
 			return '?'
 		}
 		return r

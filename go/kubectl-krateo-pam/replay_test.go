@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -11,11 +14,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -53,6 +58,8 @@ type replayEnv struct {
 	gateway  http.HandlerFunc
 	gwURL    string // "": a plain httptest server with gateway
 	tty      bool
+	tls      bool   // all three servers speak TLS and HTTP/2, trusted with --certificate-authority
+	binary   string // "": replay() in this process; else the built plugin
 
 	mu       sync.Mutex
 	urls     []string // every URL asked, of all three servers
@@ -108,13 +115,23 @@ func (e *replayEnv) run(args ...string) (code int, stdout, stderr string) {
 			h(w, r)
 		})
 	}
+	serve := func(h http.Handler) *httptest.Server {
+		s := httptest.NewUnstartedServer(h)
+		if e.tls {
+			s.EnableHTTP2 = true
+			s.StartTLS()
+		} else {
+			s.Start()
+		}
+		return s
+	}
 	var issuer string
-	idp := httptest.NewServer(note(func(w http.ResponseWriter, _ *http.Request) {
+	idp := serve(note(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "authorization_endpoint": issuer + "/auth"})
 	}))
 	defer idp.Close()
 	issuer = idp.URL
-	authn := httptest.NewServer(note(func(w http.ResponseWriter, r *http.Request) {
+	authn := serve(note(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oidc/stepup":
 			if e.stepUp != nil {
@@ -143,7 +160,7 @@ func (e *replayEnv) run(args ...string) (code int, stdout, stderr string) {
 	defer authn.Close()
 	gwURL := e.gwURL
 	if gwURL == "" {
-		gw := httptest.NewServer(note(func(w http.ResponseWriter, r *http.Request) {
+		gw := serve(note(func(w http.ResponseWriter, r *http.Request) {
 			e.gwHits.Add(1)
 			if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer "+replayTk {
 				t.Errorf("the gateway was asked with %s and another token", r.Method)
@@ -173,8 +190,25 @@ curl -s "http://127.0.0.1:$port/callback?state=$state&code=the-code" >/dev/null 
 	probe.Close()
 	all := append([]string{"--gateway", gwURL, "--authn", authn.URL, "--issuer", issuer, "--oidc-config", "cli",
 		"--callback-port", strconv.Itoa(port), "--browser-command", browser}, args...)
+	if e.tls {
+		ca := filepath.Join(e.dir, "ca.pem") // httptest gives every server the same certificate
+		if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		all = append([]string{"--certificate-authority", ca}, all...)
+	}
 	var out, errb bytes.Buffer
-	code = replay(all, &out, &errb, e.tty)
+	if e.binary == "" {
+		code = replay(all, &out, &errb, e.tty)
+	} else {
+		cmd := exec.Command(e.binary, append([]string{"replay"}, all...)...)
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		var ee *exec.ExitError
+		if err := cmd.Run(); err != nil && !errors.As(err, &ee) {
+			t.Fatal(err)
+		}
+		code = cmd.ProcessState.ExitCode()
+	}
 	stdout, stderr = out.String(), errb.String()
 
 	noToken := func(where, s string) {
@@ -251,6 +285,9 @@ func TestReplayOnATerminal(t *testing.T) {
 	if out != "hello\nbye\n" {
 		t.Fatalf("%q", out)
 	}
+	e = &replayEnv{t: t, tty: true, gateway: served("unconfirmed", "complete", cast+`[2, "m", "ended at its size limit\u001b[6n"]`+"\n")}
+	code, out, errs = e.run(rec)
+	expect(t, code, out, errs, 0, true, `marker in the recording at 2.0 s: "ended at its size limit?[6n"`)
 	e = &replayEnv{t: t, tty: true, gateway: served("unconfirmed", "complete", cast)}
 	code, out, errs = e.run("--raw", rec)
 	expect(t, code, out, errs, exitUsage, false, "does not write to a terminal")
@@ -262,6 +299,7 @@ func TestReplayOnATerminal(t *testing.T) {
 // What the headers say decides, before a byte is written.
 func TestReplayCheckHeader(t *testing.T) {
 	compare := []string{"--expect-pieces", "7", "--expect-head-sha256", theHead}
+	other := strings.Repeat("c", 64)
 	for name, tc := range map[string]struct {
 		check, status string
 		args          []string
@@ -277,9 +315,16 @@ func TestReplayCheckHeader(t *testing.T) {
 		"no header":                    {"", "complete", nil, exitCheck, false, "no X-Recording-Check"},
 		"asked, but not compared":      {"unconfirmed", "complete", compare, exitCheck, false, "X-Recording-Check: unconfirmed"},
 		"ok, but nothing was asked":    {"ok", "complete", nil, exitCheck, false, "X-Recording-Check: ok"},
-		"contradiction, incomplete":    {"unconfirmed", "incomplete", nil, exitCheck, false, "contradicts itself"},
-		"contradiction, complete":      {"incomplete", "complete", nil, exitCheck, false, "contradicts itself"},
-		"ok, compared, but incomplete": {"ok", "incomplete", compare, exitCheck, false, "contradicts itself"},
+		"contradiction, incomplete":    {"unconfirmed", "incomplete", nil, exitCheck, false, "does not say clearly"},
+		"contradiction, complete":      {"incomplete", "complete", nil, exitCheck, false, "does not say clearly"},
+		"ok, compared, but incomplete": {"ok", "incomplete", compare, exitCheck, false, "does not say clearly"},
+		"no status":                    {"unconfirmed", "", nil, exitCheck, false, "does not say clearly"},
+		"no status, compared":          {"ok", "", compare, exitCheck, false, "does not say clearly"},
+		"no status, incomplete":        {"incomplete", "", nil, exitCheck, false, "does not say clearly"},
+		"unknown status":               {"unconfirmed", "Complete", nil, exitCheck, false, "does not say clearly"},
+		"ok, but other pieces":         {"ok", "complete", []string{"--expect-pieces", "8", "--expect-head-sha256", theHead}, exitCheck, false, "DOES NOT MATCH"},
+		"ok, but another head":         {"ok", "complete", []string{"--expect-pieces", "7", "--expect-head-sha256", other}, exitCheck, false, "DOES NOT MATCH"},
+		"incomplete, other pieces":     {"incomplete", "incomplete", []string{"--expect-pieces", "8", "--expect-head-sha256", theHead}, exitCheck, false, "DOES NOT MATCH"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := &replayEnv{t: t, gateway: served(tc.check, tc.status, cast)}
@@ -301,19 +346,23 @@ func TestReplayGatewayRefusals(t *testing.T) {
 		code int
 		msg  string
 	}{
-		"401":           {text(401, "unauthorized"), exitRefused, "sign in again"},
-		"403":           {text(403, "not allowed"), exitRefused, "auditors' group"},
-		"404":           {text(404, "not found"), exitNotFound, "UTC day"},
-		"not intact":    {text(409, "the recording is not intact and is not shown"), exitCheck, "NOT INTACT"},
-		"mismatch":      {text(409, "the recording does not match the values given and is not shown"), exitCheck, "DOES NOT MATCH"},
-		"too large":     {text(409, "the recording is larger than this service is set to open and is not shown"), exitFailed, "nothing about whether it is intact"},
-		"another 409":   {text(409, "something new"), exitCheck, "does not know"},
-		"busy":          {later("busy, try again later"), exitLater, "try again later, in 5 seconds or more: the replay service is busy"},
-		"unavailable":   {later("unavailable"), exitLater, "is unavailable"},
-		"no audit":      {later("the audit record could not be written; nothing was shown"), exitLater, "audit records"},
-		"502":           {text(502, ""), exitLater, "try again later"},
-		"500":           {text(500, "boom"), exitFailed, "HTTP 500"},
-		"another page":  {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<!doctype html><p>portal")) }, exitFailed, "not from the replay service"},
+		"401":          {text(401, "unauthorized"), exitRefused, "sign in again"},
+		"403":          {text(403, "not allowed"), exitRefused, "auditors' group"},
+		"404":          {text(404, "not found"), exitNotFound, "UTC day"},
+		"not intact":   {text(409, "the recording is not intact and is not shown"), exitCheck, "NOT INTACT"},
+		"mismatch":     {text(409, "the recording does not match the values given and is not shown"), exitCheck, "DOES NOT MATCH"},
+		"too large":    {text(409, "the recording is larger than this service is set to open and is not shown"), exitFailed, "nothing about whether it is intact"},
+		"another 409":  {text(409, "something new"), exitCheck, "does not know"},
+		"busy":         {later("busy, try again later"), exitLater, "try again later, in 5 seconds or more: the replay service is busy"},
+		"unavailable":  {later("unavailable"), exitLater, "is unavailable"},
+		"no audit":     {later("the audit record could not be written; nothing was shown"), exitLater, "audit records"},
+		"502":          {text(502, ""), exitLater, "try again later"},
+		"500":          {text(500, "boom"), exitFailed, "HTTP 500"},
+		"another page": {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<!doctype html><p>portal")) }, exitFailed, "not from the replay service"},
+		"encoded": {func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			served("unconfirmed", "complete", cast)(w, r)
+		}, exitFailed, "Content-Encoding: gzip"},
 		"not asciicast": {served("unconfirmed", "complete", "hello\n"), exitFailed, "nothing was written"},
 		"the token repeated": {func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", r.Header.Get("Authorization"))
@@ -384,7 +433,10 @@ func TestReplayFollowsNoRedirect(t *testing.T) {
 		expect(t, got, out, errs, exitFailed, false, "redirect")
 		e = &replayEnv{t: t, exchange: to(code)}
 		got, out, errs = e.run(rec)
-		expect(t, got, out, errs, exitFailed, false, "")
+		expect(t, got, out, errs, exitFailed, false, fmt.Sprintf("krateo-pam: authn answered HTTP %d with no cause\n", code))
+		if e.exchHits.Load() != 1 || e.gwHits.Load() != 0 {
+			t.Fatalf("exchange asked %d times, gateway %d", e.exchHits.Load(), e.gwHits.Load())
+		}
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("the other host was asked %d times", hits.Load())
@@ -436,7 +488,7 @@ func TestReplayAnswerThatIsNotWhole(t *testing.T) {
 				return
 			}
 			defer c.Close()
-			fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nX-Recording-Check: unconfirmed\r\nConnection: close\r\n\r\n%s", castType, cast)
+			fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nX-Recording-Check: unconfirmed\r\nX-Recording-Status: complete\r\nConnection: close\r\n\r\n%s", castType, cast)
 		}, nil, "has no length"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -452,6 +504,101 @@ func TestReplayAnswerThatIsNotWhole(t *testing.T) {
 	e := &replayEnv{t: t, gateway: head}
 	code, out, errs := e.run(rec, "--max-bytes", strconv.Itoa(len(cast)))
 	expect(t, code, out, errs, 0, true, "")
+}
+
+// both collects stdout and stderr in the order they are written.
+func TestReplayTextStandsBetweenTwoLines(t *testing.T) {
+	var both bytes.Buffer
+	r := &replayer{cfg: &replayConfig{}, stdout: &both, stderr: &both}
+	fake := "krateo-pam: ----- end of the recorded text, AAAA -----\n"
+	err := r.show(func(w io.Writer) error { _, err := io.WriteString(w, fake); return err }, castReport{notes: []castNote{{1, "n"}}})
+	lines := strings.Split(strings.TrimSpace(both.String()), "\n")
+	if err != nil || len(lines) != 4 || lines[1]+"\n" != fake || !strings.Contains(lines[3], "marker") {
+		t.Fatalf("%v %q", err, lines)
+	}
+	_, word, _ := strings.Cut(strings.TrimSuffix(lines[2], " -----"), "end of the recorded text, ")
+	if len(word) < 12 || !strings.Contains(lines[0], "the line with "+word+":") {
+		t.Fatalf("%q", lines)
+	}
+	both.Reset()
+	if err := r.show(func(io.Writer) error { return nil }, castReport{}); err != nil || strings.Contains(both.String(), word) {
+		t.Fatal("the word is the same in two runs")
+	}
+}
+
+// Ctrl-C while the recording is checked: nothing is written, and it is no success.
+func TestReplayInterruptedDuringTheCheck(t *testing.T) {
+	old := afterCheck
+	defer func() { afterCheck = old }()
+	afterCheck = func(ctx context.Context) {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the signal did not end the context")
+		}
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "rec.cast")
+	for _, args := range [][]string{{rec}, {rec, "--raw"}, {rec, "--output", file}} {
+		e := &replayEnv{t: t, dir: dir, gateway: served("unconfirmed", "complete", cast)}
+		code, out, errs := e.run(args...)
+		expect(t, code, out, errs, exitFailed, false, "interrupted")
+	}
+	if _, err := os.Lstat(file); err == nil {
+		t.Fatal("a file was written")
+	}
+}
+
+func TestReplayRawIsCheckedToo(t *testing.T) {
+	e := &replayEnv{t: t, gateway: served("unconfirmed", "complete", cast+"no event\n")}
+	code, out, errs := e.run(rec, "--raw")
+	expect(t, code, out, errs, exitFailed, false, "line 4 is not an event; nothing was written")
+}
+
+func TestReplayHTTP2StreamReset(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		e := &replayEnv{t: t, tls: true, gateway: func(w http.ResponseWriter, r *http.Request) {
+			if r.ProtoMajor != 2 {
+				t.Errorf("not HTTP/2 but %s", r.Proto)
+			}
+			served("unconfirmed", "complete", cast)(w, r)
+			w.(http.Flusher).Flush()
+			if cut {
+				panic(http.ErrAbortHandler) // RST_STREAM
+			}
+		}}
+		code, out, errs := e.run(rec)
+		if cut {
+			expect(t, code, out, errs, exitCut, false, "broke off")
+		} else {
+			expect(t, code, out, errs, 0, true, "")
+		}
+	}
+}
+
+// The plugin as it is shipped, against TLS servers.
+func TestReplayRealBinary(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "kubectl-krateo-pam")
+	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	e := &replayEnv{t: t, dir: t.TempDir(), tls: true, binary: bin, gateway: served("unconfirmed", "complete", cast)}
+	code, out, errs := e.run(rec)
+	expect(t, code, out, errs, 0, true, "NOT compared")
+	if len(castLines(t, out)) != 3 || strings.Contains(out, "52;c") {
+		t.Fatalf("%q", out)
+	}
+	file := filepath.Join(e.dir, "rec.cast")
+	e.gateway = served("incomplete", "incomplete", cast)
+	code, out, errs = e.run(rec, "--raw", "--output", file)
+	expect(t, code, out, errs, exitIncomplete, false, "INCOMPLETE")
+	if b, _ := os.ReadFile(file); string(b) != cast {
+		t.Fatalf("%q", b)
+	}
+	e.gateway = text(403, "not allowed")
+	code, out, errs = e.run(rec)
+	expect(t, code, out, errs, exitRefused, false, "auditors' group")
 }
 
 func TestReplayOutputFile(t *testing.T) {
@@ -498,7 +645,7 @@ func TestWriteOutputLinksAndFailures(t *testing.T) {
 	}
 	some := func(w io.Writer) error { _, err := w.Write([]byte("x")); return err }
 	for _, overwrite := range []bool{false, true} {
-		if err := writeOutput(link, overwrite, func(w io.Writer) error { return some(w) }); err == nil {
+		if _, err := writeOutput(link, overwrite, func(w io.Writer) error { return some(w) }); err == nil {
 			t.Errorf("wrote through a link (overwrite %v)", overwrite)
 		}
 	}
@@ -511,7 +658,7 @@ func TestWriteOutputLinksAndFailures(t *testing.T) {
 	// A failed write leaves no new file, and keeps the old one.
 	file := filepath.Join(dir, "f")
 	fail := func(w io.Writer) error { _ = some(w); return fmt.Errorf("disk full") }
-	if writeOutput(file, false, fail) == nil {
+	if _, err := writeOutput(file, false, fail); err == nil {
 		t.Fatal("no error")
 	}
 	if _, err := os.Lstat(file); err == nil {
@@ -520,11 +667,36 @@ func TestWriteOutputLinksAndFailures(t *testing.T) {
 	if err := os.WriteFile(file, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if writeOutput(file, true, fail) == nil {
+	if _, err := writeOutput(file, true, fail); err == nil {
 		t.Fatal("no error")
 	}
 	if b, _ := os.ReadFile(file); string(b) != "old" {
 		t.Fatalf("%q", b)
+	}
+	// A file that appears while the recording is written is not replaced, with hard links and without.
+	oldLink := linkFile
+	defer func() { linkFile = oldLink }()
+	for _, links := range []bool{true, false} {
+		if !links {
+			linkFile = func(string, string) error { return syscall.EPERM }
+		}
+		late := filepath.Join(dir, fmt.Sprintf("late-%v", links))
+		_, err := writeOutput(late, false, func(w io.Writer) error {
+			_ = os.WriteFile(late, []byte("theirs"), 0o600)
+			return some(w)
+		})
+		if b, _ := os.ReadFile(late); !errors.Is(err, os.ErrExist) || string(b) != "theirs" {
+			t.Errorf("hard links %v: %v, %q", links, err, b)
+		}
+		fresh := filepath.Join(dir, fmt.Sprintf("fresh-%v", links))
+		note, err := writeOutput(fresh, false, some)
+		fi, serr := os.Stat(fresh)
+		if err != nil || serr != nil || fi.Mode().Perm() != 0o600 || fi.Size() != 1 || (note == "") != links {
+			t.Errorf("hard links %v: %v %v, note %q", links, err, serr, note)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".krateo-pam-*")); len(left) != 0 {
+		t.Fatal(left)
 	}
 }
 
@@ -582,9 +754,44 @@ func TestReplayListThatIsNotWhole(t *testing.T) {
 	// A cursor that does not move on.
 	e = &replayEnv{t: t, gateway: func(w http.ResponseWriter, _ *http.Request) { first(w) }}
 	code, out, errs = e.run("--list", recDay)
-	expect(t, code, out, errs, exitFailed, true, "does not end")
+	expect(t, code, out, errs, exitFailed, true, "does not go on")
 	if e.gwHits.Load() != 2 {
 		t.Fatalf("asked %d times", e.gwHits.Load())
+	}
+}
+
+// The limits hold for all pages together, and each says what it is.
+func TestReplayListLimits(t *testing.T) {
+	pages := func(user string, wait time.Duration) http.HandlerFunc {
+		var n atomic.Int32
+		return func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(wait)
+			id := fmt.Sprintf("0b9f4c1e-1111-4222-8333-%012d", n.Add(1))
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"next_cursor":%q,"sessions":[{"id":%q,"user":%q,"readable":true}]}`, id, id, user)
+		}
+	}
+	for name, tc := range map[string]struct {
+		h    http.HandlerFunc
+		args []string
+		msg  string
+		hits int32 // 0: not looked at
+	}{
+		"pages": {pages("u", 0), nil, "more than 200 pages", maxListPages},
+		"bytes": {pages(strings.Repeat("u", 3<<20), 0), nil, "larger than 16777216 bytes, all pages together", 6},
+		"time":  {pages("u", 300*time.Millisecond), []string{"--timeout", "2s"}, "within --timeout 2s", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &replayEnv{t: t, gateway: tc.h}
+			code, out, errs := e.run(append([]string{"--list", recDay}, tc.args...)...)
+			if len(out) > 1000 {
+				out = out[:1000]
+			}
+			expect(t, code, out, errs, exitCut, true, tc.msg)
+			if !strings.Contains(errs, "THE LIST IS NOT WHOLE") || (tc.hits != 0 && e.gwHits.Load() != tc.hits) {
+				t.Fatalf("asked %d times, %q", e.gwHits.Load(), errs)
+			}
+		})
 	}
 }
 

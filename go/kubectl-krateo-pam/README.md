@@ -131,17 +131,19 @@ list and every opening. A list checks no recording; opening one does.
 plays it (write the clipboard, make the terminal type, print, clear the scrollback). So:
 
 - On a terminal: the text only, with no control sequence at all. A full-screen program is hard to read this way.
+  A line before the recorded text and one after it carry the same random word: nothing between them is a message of the command. The
+  recording's markers, such as the one that says why it ended, follow on stderr.
 - To a pipe or with `--output`: an asciicast v2 recording that keeps the text, the colours, the cursor movements and the alternate screen,
-  and leaves out every other sequence. A message says how many were taken out.
+  and leaves out every other sequence. A size above 1000x1000 is cut to that. A message says how much was taken out or changed.
 - With `--raw`: the recording byte for byte. Playing it can act on your terminal. It is refused when standard output is a terminal.
 
-The recording is received whole, in memory, before anything is written: one that breaks off is never written, and all messages (on stderr)
+The recording is received whole, in memory, before anything is written: one that breaks off is never written, and the messages (on stderr)
 come before a player starts to draw. `--output` makes a new file with mode `0600`, and refuses a file that exists unless `--overwrite` is given.
+The file gets its name only when it is whole; on a file system without hard links it is written directly, and a message says so.
 A recording can hold secrets that were on the screen: prefer the pipe to a file, and never upload it.
 
-**Was it checked?** The gateway checks that a recording is intact, and shows none that is not. That alone does not prove that it is the one
-the gateway recorded: for this, give the two numbers of the session's closing audit record with `--expect-pieces` and
-`--expect-head-sha256`. Without them the command says that the recording was not compared.
+**Was it checked?** The gateway checks that a recording is intact, and shows none that is not. To compare it with the session's
+closing audit record, give its two numbers with `--expect-pieces` and `--expect-head-sha256`. Without them the command says that the recording was not compared.
 
 | Exit code | Meaning | Written |
 |---|---|---|
@@ -151,9 +153,9 @@ the gateway recorded: for this, give the two numbers of the session's closing au
 | `3` | The recording is **incomplete**: it has no end, because the session still runs or its recording was cut short | yes |
 | `4` | authn or the gateway refused: no second factor, a sign-in that is too old, the audience, not in the auditors' group, one's own session | no |
 | `5` | No such recording | no |
-| `6` | The recording is **not intact**, does not match the `--expect-*` values, or the answer does not say how the check went | no |
+| `6` | The recording is **not intact**, does not match the `--expect-*` values, or the answer does not say clearly how the check went or whether it is complete | no |
 | `7` | Try again later: the service is busy or unavailable, or could not write its audit record | no |
-| `8` | The answer broke off, or passed `--max-bytes` or `--timeout` | no |
+| `8` | The answer broke off, or passed `--max-bytes`, `--timeout` or the limits of a list (200 pages, 16 MiB) | no |
 
 With a pipe the shell shows the player's exit code; `set -o pipefail` shows a failure of this command. A list that breaks off after its
 first page prints what it has, says that it is not whole, and exits with the code of the failure.
@@ -165,7 +167,7 @@ first page prints what it has, says that it is not whole, and exits with the cod
 | `--output`, `--overwrite` | standard output | Write to this new file; replace it if it exists |
 | `--raw` | off | Byte for byte, see above |
 | `--expect-pieces`, `--expect-head-sha256` | | The numbers of the closing audit record; only together |
-| `--timeout` | `21m` | The longest one request may take. The default covers the replay service's own limits at their defaults |
+| `--timeout` | `21m` | The longest the gateway may take for its whole answer: a recording, or all pages of a list |
 | `--max-bytes` | `536870912` | The largest recording accepted. It is held in memory |
 
 The sign-in flags of `session` (`--authn`, `--issuer`, `--oidc-config`, `--client-id`, `--acr`, `--max-age`, `--step-up-max-age`,

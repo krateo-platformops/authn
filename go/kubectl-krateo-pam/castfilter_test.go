@@ -129,7 +129,7 @@ func TestRenderCast(t *testing.T) {
 [2.5, "z", "x"]
 `
 	var out bytes.Buffer
-	removed, err := renderCast(strings.NewReader(in), &out, false)
+	rep, err := renderCast(strings.NewReader(in), &out, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +149,68 @@ func TestRenderCast(t *testing.T) {
 			t.Errorf("event %d: %q, want %q", i, ev[i], want[i])
 		}
 	}
-	if removed != 2 { // the clipboard string and the unknown event
-		t.Errorf("removed %d", removed)
+	if rep.changed != 5 { // the clipboard string, two unknown events, a character of the title and one of the marker
+		t.Errorf("changed %d", rep.changed)
+	}
+}
+
+// An escaped control character is one again once a player has decoded the header.
+func TestRenderCastHeader(t *testing.T) {
+	in := `{"version":2,"width":70000,"height":24,"title":"a\u001b]0;x\u0007","env":{"TE\u001bRM":"\u009b6n","SHELL":"/bin/sh"},` +
+		`"theme":{"fg":"#fff\u007f"},"x-krateo":{"command":["sh","\u001b[6n\u202e"],"tty":true},"timestamp":1768467600}` + "\n"
+	var out bytes.Buffer
+	rep, err := renderCast(strings.NewReader(in), &out, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"env":{"SHELL":"/bin/sh","TE?RM":"?6n"},"height":24,"theme":{"fg":"#fff?"},"timestamp":1768467600,` +
+		`"title":"a?]0;x?","version":2,"width":1000,"x-krateo":{"command":["sh","?[6n?"],"tty":true}}` + "\n"
+	if out.String() != want || rep.changed != 8 {
+		t.Fatalf("%d changed, %s", rep.changed, out.String())
+	}
+}
+
+func TestRenderCastResize(t *testing.T) {
+	in := "{\"version\":2}\n[1,\"r\",\"100x30\"]\n[2,\"r\",\"1001x1000\"]\n[3,\"r\",\"80x99999999999999999999999\"]\n[4,\"r\",\"-1x5\"]\n[5,\"r\",\"\\u001b[6n\"]\n"
+	var out bytes.Buffer
+	rep, err := renderCast(strings.NewReader(in), &out, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := castLines(t, out.String())
+	if len(ev) != 3 || ev[0][2] != "100x30" || ev[1][2] != "1000x1000" || ev[2][2] != "80x1000" || rep.changed != 4 {
+		t.Fatalf("%d changed, %v", rep.changed, ev)
+	}
+}
+
+func TestRenderCastNotes(t *testing.T) {
+	in := "{\"version\":2}\n[1.5,\"m\",\"limit\\u001b[6n\"]\n" + strings.Repeat("[2,\"m\",\""+strings.Repeat("x", maxNote+1)+"\"]\n", maxNotes+2)
+	for _, text := range []bool{false, true} {
+		rep, err := renderCast(strings.NewReader(in), &bytes.Buffer{}, text)
+		if err != nil || len(rep.notes) != maxNotes || rep.more != 3 || rep.notes[0] != (castNote{1.5, "limit?[6n"}) || len(rep.notes[1].text) != maxNote+3 {
+			t.Fatalf("%v: %d notes and %d more", err, len(rep.notes), rep.more)
+		}
+	}
+}
+
+func TestFilterClosing(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":                         "",
+		"\x1b[31mx":                     "\x1b[0m",
+		"\x1b[?25l":                     "\x1b[?25h",
+		"\x1b[?25l\x1b[?25h":            "",
+		"\x1b[?1049h":                   "\x1b[?1049l",
+		"\x1b[?1049h\x1b[?1049l":        "",
+		"\x1b(0q":                       "\x1b(B",
+		"\x1b(0q\x1b(B":                 "",
+		"\x1b[2;5r":                     "\x1b7\x1b[r\x1b8",
+		"\x1b[2;5r\x1b[?1049h\x1b[?25l": "\x1b7\x1b[r\x1b8\x1b[?1049l\x1b[?25h",
+	} {
+		f := &termFilter{}
+		f.filter(in)
+		if got := f.closing(); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
 	}
 }
 
