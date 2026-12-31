@@ -46,9 +46,10 @@ func checkAPIServer(t *testing.T) *rest.Config {
 	return &rest.Config{Host: srv.URL}
 }
 
-// routeOptions.Naming reaches /usernames/check and the record it writes, as
-// main wires it: with exact names on, john.doe is available and its record
-// names john.doe-clientconfig; off, it is invalid and names no Secret.
+// routeOptions.Naming reaches /usernames/check, and /usernames/reserve with the
+// record it writes, as main wires it: with exact names on, john.doe is available
+// and a reservation's record names john.doe-clientconfig; off, it is invalid and
+// the record names no Secret. A check's record never says which name was checked.
 func TestInternalRoutesFollowTheNaming(t *testing.T) {
 	rc := checkAPIServer(t)
 	for _, tc := range []struct {
@@ -63,10 +64,14 @@ func TestInternalRoutesFollowTheNaming(t *testing.T) {
 		ar, rec := auditlogtest.New(t)
 		h := auditlog.Middleware(routes.Serve(buildInternalRoutes(routeOptions{RestConfig: rc, ServiceAccountAudience: "authn",
 			Audit: ar, Naming: tc.naming}), testLogger()))
-		req := httptest.NewRequest(http.MethodPost, "/usernames/check", strings.NewReader(`{"username":"john.doe"}`))
-		req.Header.Set("Authorization", "Bearer t")
-		resp := httptest.NewRecorder()
-		h.ServeHTTP(resp, req)
+		post := func(path, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer t")
+			resp := httptest.NewRecorder()
+			h.ServeHTTP(resp, req)
+			return resp
+		}
+		resp := post("/usernames/check", `{"username":"john.doe"}`)
 		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 		var out struct {
 			Available bool   `json:"available"`
@@ -75,6 +80,12 @@ func TestInternalRoutesFollowTheNaming(t *testing.T) {
 		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &out))
 		assert.Equal(t, tc.available, out.Available, "exact=%v", tc.naming.Exact)
 		assert.Equal(t, tc.reason, out.Reason)
-		assert.Equal(t, tc.secret, auditlogtest.String(rec.Only(t), "krateo.audit.object_ref.name"), "exact=%v", tc.naming.Exact)
+		assert.Empty(t, auditlogtest.String(rec.Only(t), "krateo.audit.object_ref.name"), "exact=%v", tc.naming.Exact)
+
+		rec.Reset()
+		post("/usernames/reserve", `{"username":"john.doe","claimant":{"strategy":"oidc","issuer":"https://idp.example.com","subject":"1"}}`)
+		reserved := rec.Only(t)
+		assert.Equal(t, auditlog.ActionUsernameReserve, auditlogtest.String(reserved, "krateo.action"))
+		assert.Equal(t, tc.secret, auditlogtest.String(reserved, "krateo.audit.object_ref.name"), "exact=%v", tc.naming.Exact)
 	}
 }
