@@ -1130,6 +1130,14 @@
                     "moved": {
                       "type": "boolean"
                     },
+                    "otherName": {
+                      "type": "boolean",
+                      "description": "Only true, and only with a move: the username was moved, and the new account has another username too, which something else gave it at the same time."
+                    },
+                    "note": {
+                      "type": "string",
+                      "description": "What to do about otherName, or that authn can't tell whether there is another username."
+                    },
                     "dryRun": {
                       "type": "boolean",
                       "description": "With dryRun only, as all that follows."
@@ -1258,7 +1266,7 @@
             }
           }
         },
-        "description": "Served only when usernames.move.enabled is set. Only for a new account of the SAME person: whoever signs in with it gets everything the username has, and authn can't check who it is. Settle an open removal of this person first. The Authorization bearer is the administrator's own step-up token (group krateo:loa:2 and an auth_time within usernames.move.stepUpMaxAge). Nobody can move their own username, or one to their own account.",
+        "description": "Served only when usernames.move.enabled is set. Only for a new account of the SAME person: whoever signs in with it gets everything the username has, and authn can't check who it is. The new account has to sign in with this same username (oidc: its preferred_username): the move doesn't map an account to a name. A client certificate the old account already has works until it expires. The Authorization bearer is the administrator's own step-up token (group krateo:loa:2 and an auth_time within usernames.move.stepUpMaxAge). Nobody can move their own username, or one to their own account.",
         "operationId": "moveUsername",
         "requestBody": {
           "required": true,
@@ -1355,7 +1363,7 @@
                   "dryRun": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Make every check and write nothing."
+                    "description": "Make every check and write nothing. true or false: null is refused."
                   }
                 }
               }

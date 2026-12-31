@@ -10,20 +10,10 @@ import (
 	"github.com/krateo-platformops/plumbing/jwtutil"
 )
 
-// PLACEHOLDER (authn#330): everything the audit library doesn't have yet for POST
-// /usernames/move is in this file, and nowhere else. The release that has the
-// action authn.username.move also has the keys and the denial reasons below. When
-// authn's go.mod names it:
-//
-//  1. actionUsernameMove = audit.ActionAuthnUsernameMove. Until then it is empty,
-//     UsernameMoveReady fails, and authn refuses to start with the route on.
-//  2. In usernameMoveEvent, set the three new fields: the new identity
-//     (rec.NewClaim), the reason (rec.Reason) and the reference (rec.Reference).
-//  3. Check that every record says whether it was a dry run, true or false, or is
-//     marked where the request couldn't be read.
-//  4. Replace the reasons spelled out below with the library's constants.
-//  5. Check that a repeat, where the old identity isn't known any more
-//     (rec.HeldClaim is empty on a success), is marked as the library wants.
+// PLACEHOLDER (authn#330): the audit library has no action for POST
+// /usernames/move yet. While actionUsernameMove is empty, UsernameMoveReady fails
+// and authn refuses to start with the route on. What the library lacks is in this
+// file and nowhere else.
 //
 // Never put another action here to make it start: the records would say that
 // something else happened.
@@ -94,7 +84,7 @@ type MoveRecord struct {
 	StatusCode int
 	// DryRun: the call asked for the checks only. A success wrote nothing then.
 	DryRun bool
-	// DryRunUnknown: the request couldn't be read, so nothing says which it was.
+	// DryRunUnknown: the body doesn't say which it was, or its sender is unknown.
 	DryRunUnknown bool
 
 	// Username is whom the call is about, "" when the request named none that
@@ -110,7 +100,9 @@ type MoveRecord struct {
 	// "" when the request couldn't be read.
 	Reason, Reference string
 
-	// Counted: Removed and Remaining were counted.
+	// Counted: the call wrote, and Removed is what it took out. Remaining is what a
+	// call that stopped left; 0 isn't on the record, because it can also mean that
+	// nobody could count.
 	Counted            bool
 	Removed, Remaining int
 	// NoChange: a success that had nothing to do.
@@ -161,7 +153,7 @@ func (r *Recorder) usernameMoveEvent(req *http.Request, rec MoveRecord) audit.Ev
 		DryRunUnknown:         rec.DryRunUnknown,
 		Preview:               audit.PreviewFalse,
 	}
-	// PLACEHOLDER: rec.NewClaim, rec.Reason and rec.Reference have no field yet.
+	// PLACEHOLDER: rec.NewClaim, rec.Reason and rec.Reference aren't on the event yet.
 	if c, ok := audit.ParseClaim(string(rec.Principal)); ok && rec.Caller != "" {
 		ev.ActorClass = c
 	}

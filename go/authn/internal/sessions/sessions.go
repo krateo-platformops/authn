@@ -37,6 +37,9 @@ var (
 	// ErrNotAPerson: the username is not a person's (a reserved prefix) or one
 	// of its Secrets belongs to a service identity.
 	ErrNotAPerson = errors.New("the username is not a person's")
+	// ErrOriginUnknown is an ErrNotAPerson: the strategy on one of its Secrets is
+	// storage.StrategyUnknown, so nothing says that it is a person's.
+	ErrOriginUnknown = fmt.Errorf("%w: a stored sign-in doesn't say how it was made", ErrNotAPerson)
 	// ErrNameClaimed: a Secret of the username carries another identity's claim
 	// than the claimant's. Nothing was written.
 	ErrNameClaimed = errors.New("the username is claimed by another identity")
@@ -161,8 +164,13 @@ func notAPerson(username string) bool {
 	return strings.HasPrefix(username, "system:")
 }
 
+// isReservationLike reports whether sec only holds the name. One whose credential
+// was taken out is a sign-in's, also when it never recorded a strategy.
 func isReservationLike(sec *corev1.Secret) bool {
 	a := sec.GetAnnotations()
+	if _, stripped := a[storage.CredentialStrippedAtAnnotation]; stripped {
+		return false
+	}
 	return a[storage.StrategyAnnotation] == "" && a[storage.ClaimAnnotation] != "" && !storage.HasCredential(sec)
 }
 
@@ -219,6 +227,9 @@ func (o Options) find(ctx context.Context, username string, who *Claimant) ([]ow
 			k = kindReservation
 		}
 		if s := storage.Strategy(sec.GetAnnotations()[storage.StrategyAnnotation]); k != kindReservation && s != "" {
+			if s == storage.StrategyUnknown {
+				return nil, ErrOriginUnknown
+			}
 			if p, ok := storage.PrincipalFor(s, ""); !ok || p != "human" {
 				return nil, ErrNotAPerson
 			}
@@ -411,9 +422,38 @@ func (o Options) deleteDelegated(ctx context.Context, username string, before ti
 }
 
 // deleteDelegatedIf deletes the delegated Secrets of username that ended says
-// yes to, listing the namespace page by page, each with its own uid and
-// resourceVersion as precondition.
+// yes to, each with its own uid and resourceVersion as precondition.
 func (o Options) deleteDelegatedIf(ctx context.Context, username string, ended func(*corev1.Secret) bool) (removed, remaining int, claim string, failure error) {
+	err := o.eachDelegated(ctx, username, func(sec *corev1.Secret) {
+		if !ended(sec) {
+			return
+		}
+		if claim == "" {
+			claim = sec.GetAnnotations()[storage.ClaimAnnotation]
+		}
+		uid, rv := sec.UID, sec.ResourceVersion
+		err := o.Client.CoreV1().Secrets(o.Namespace).Delete(ctx, sec.Name, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
+		switch {
+		case err == nil:
+			removed++
+		case apierrors.IsNotFound(err):
+		default:
+			// A conflict too: replaced meanwhile by a newer one, which a
+			// repeat finds and deletes.
+			remaining++
+			failure = kerr.Wrap("deleting a delegated Secret", err)
+		}
+	})
+	if err != nil {
+		failure = err
+	}
+	return removed, remaining, claim, failure
+}
+
+// eachDelegated calls do for every delegated Secret of username, listing the
+// namespace page by page.
+func (o Options) eachDelegated(ctx context.Context, username string, do func(*corev1.Secret)) error {
 	page := o.PageSize
 	if page <= 0 {
 		page = 500
@@ -422,32 +462,16 @@ func (o Options) deleteDelegatedIf(ctx context.Context, username string, ended f
 	for {
 		list, err := o.Client.CoreV1().Secrets(o.Namespace).List(ctx, opts)
 		if err != nil {
-			return removed, remaining, claim, kerr.Wrap("listing the delegated Secrets", err)
+			return kerr.Wrap("listing the delegated Secrets", err)
 		}
 		for i := range list.Items {
 			sec := &list.Items[i]
-			if !storage.IsDelegatedSecretName(sec.Name) || sec.GetAnnotations()[storage.UsernameAnnotation] != username || !ended(sec) {
-				continue
-			}
-			if claim == "" {
-				claim = sec.GetAnnotations()[storage.ClaimAnnotation]
-			}
-			uid, rv := sec.UID, sec.ResourceVersion
-			err := o.Client.CoreV1().Secrets(o.Namespace).Delete(ctx, sec.Name, metav1.DeleteOptions{
-				Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}})
-			switch {
-			case err == nil:
-				removed++
-			case apierrors.IsNotFound(err):
-			default:
-				// A conflict too: replaced meanwhile by a newer one, which a
-				// repeat finds and deletes.
-				remaining++
-				failure = kerr.Wrap("deleting a delegated Secret", err)
+			if storage.IsDelegatedSecretName(sec.Name) && sec.GetAnnotations()[storage.UsernameAnnotation] == username {
+				do(sec)
 			}
 		}
 		if list.Continue == "" {
-			return removed, remaining, claim, failure
+			return nil
 		}
 		opts.Continue = list.Continue
 	}

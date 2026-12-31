@@ -1957,7 +1957,10 @@ moving from a retired GitHub OAuthConfig to a Keycloak OIDC login with the same
 username, or an account that was created again at the identity provider.
 
 **Only for the same person.** Whoever signs in with the new identity gets everything the username has. authn can't check
-that it is the same person: the administrator does. Settle an open removal of this person first.
+that it is the same person: the administrator does.
+
+**The new account has to sign in with the same username** (OIDC: its `preferred_username`). Moving a name says which account may use it;
+it doesn't map an account to a name.
 
 There are two ways: `POST /usernames/move`, and by hand. The first needs `usernames.move.enabled` and a Secret that has a claim.
 
@@ -1978,6 +1981,7 @@ curl -X POST https://<authn>/usernames/move -H "Authorization: Bearer <step-up t
 
 - `from` is the identity that holds the name today, `to` the person's new one (oidc, ldap or oauth). `reason` is `account_recreated`,
   `provider_changed` or `other`. `reference` is optional: your own ticket number, 1 to 64 of `A-Z a-z 0-9 . _ / # -`. There is no field for a text.
+  Control and format characters (zero width, writing direction) are refused, and so are blanks at either end. `dryRun` is `true` or `false`, never `null`.
 - **Start with `dryRun: true`.** It makes every check, writes nothing and says what comes with the name: the RoleBindings and
   ClusterRoleBindings that name it (how many, and the first 100), and whether a sign-in is open. Rights given to a group don't come along: the
   new account has the groups its identity provider gives it. What the platform ties to the name, such as a workspace, stays with it; authn can't list that.
@@ -1990,12 +1994,17 @@ curl -X POST https://<authn>/usernames/move -H "Authorization: Bearer <step-up t
 - **What it does:** each session Secret of the name (exact and legacy) gets the new claim and a new `authn.krateo.io/valid-after` in the same update that takes the
   credential out, with the resourceVersion that was read; then the step-up Secret the same way; then the delegated Secrets are deleted. Tokens of
   the old identity count for nothing from the first update on. The new account signs in from one to two seconds later.
+  **A client certificate the old account already has works until it expires**, as after a sign-out: the Kubernetes API server can't take one back.
 - **`200 {"moved": true}`** is a finished move. **`503` means that it may have stopped part of the way: repeat the same call.** Between two session Secrets the name
   guard lets neither identity in. The repeat finishes what is left and never ends a sign-in the new identity has made since; `{"moved": false}` says that the name
   was the new identity's already.
-- **Back again:** the same call with `from` and `to` exchanged.
+- **`"otherName": true` in the answer:** the move is done, and the new account has another username too, because something else gave it one at the same time (a
+  second move, a first sign-in). `note` says so. Decide which one it keeps; a repeat is refused with `MoveToHasName` until then.
+- **Back again:** the same call with `from` and `to` exchanged. A name that came from a local account (`basic`) can't go back this way, because `to` can't be a
+  local account: do it [by hand](#by-hand).
 - It happens only with this call, never as part of another one. Every call is recorded: who, for whom, the result, the reason and the reference.
-  A log line names nobody.
+  A log line names nobody. A pod that is killed between the writes and the record leaves no record, only the log line `username move starts` with no line about the
+  result after it: repeat the call, which finishes the move and records that.
 
 **This version of authn can't record a move yet, so it refuses to start with `usernames.move.enabled: true`.**
 

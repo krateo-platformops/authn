@@ -2,17 +2,25 @@ package usernames
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
@@ -48,10 +56,25 @@ var moveGroups = []string{userinfo.HumanGroup, "admins", userinfo.StepUpGroup(2)
 
 func moveClaim(sub string) string { return storage.EncodeClaim(storage.StrategyOIDC, "kc", sub) }
 
+// moveCert is a client certificate issued to username, as authn stores it: a
+// Secret whose certificate can't be read is nobody's.
+func moveCert(username string) []byte {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: username}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		panic(err)
+	}
+	return []byte(base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
+}
+
 func moveSecret(username, sub string) *corev1.Secret {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: username + "-clientconfig", Namespace: moveNS, ResourceVersion: "1",
 		Annotations: map[string]string{storage.UsernameAnnotation: username, storage.StrategyAnnotation: "oidc", storage.ClaimAnnotation: moveClaim(sub)}},
-		Data: map[string][]byte{storage.ClientKeyLabel: []byte("k"), storage.ClientCertLabel: []byte("c")}}
+		Data: map[string][]byte{storage.ClientKeyLabel: []byte("k"), storage.ClientCertLabel: moveCert(username)}}
 }
 
 type moveLookup struct {
@@ -65,6 +88,10 @@ func (l moveLookup) Secret(ctx context.Context, name string) (*corev1.Secret, er
 		return nil, nil
 	}
 	return s, err
+}
+
+func (l moveLookup) SessionSecret(ctx context.Context, username string) (*corev1.Secret, error) {
+	return l.Secret(ctx, storage.ClientConfigSecretName(username))
 }
 
 type moveBlocks map[string]bool
@@ -278,6 +305,8 @@ func TestMoveRouteWithoutTheRightLooksNothingUp(t *testing.T) {
 					assert.Equal(t, tc.cause, got.cause)
 					assert.Equal(t, tc.why, got.record.Why)
 					assert.Empty(t, got.record.HeldClaim)
+					assert.Equal(t, dryRun, got.record.DryRun)
+					assert.False(t, got.record.DryRunUnknown)
 					assert.False(t, f.wrote())
 					for _, a := range f.order {
 						assert.True(t, a == "sar" || strings.Contains(a, moveAdmin), "looked up: %s", a)
@@ -326,10 +355,20 @@ func TestMoveRouteCaller(t *testing.T) {
 			assert.Equal(t, audit.OutcomeDenied, got.record.Outcome)
 			assert.Equal(t, movePerson, got.record.Username)
 			assert.True(t, got.record.DryRun)
+			assert.False(t, got.record.DryRunUnknown)
 		})
 	}
 	f := newMoveFixture(t)
-	got := f.do("", moveBodyWith(nil))
+	expired := jwt.NewWithClaims(jwt.SigningMethodRS256, jwtutil.KrateoClaims{UserInfo: jwtutil.UserInfo{Username: moveAdmin, Groups: moveGroups, Principal: jwtutil.PrincipalHuman},
+		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Hour)), IssuedAt: jwt.NewNumericDate(time.Now().Add(-2 * time.Hour))}})
+	expired.Header["kid"] = "k"
+	old, err := expired.SignedString(f.key)
+	require.NoError(t, err)
+	got := f.do(old, moveBodyWith(nil))
+	assert.Equal(t, "token_invalid", got.cause)
+	assert.Equal(t, auditlog.MoveRecord{Outcome: audit.OutcomeDenied, Why: auditlog.MoveTokenExpired}, *got.record)
+
+	got = f.do("", moveBodyWith(nil))
 	assert.Equal(t, "token_missing", got.cause)
 	assert.Nil(t, got.record)
 	// What is wrong with the body is said only to somebody with a fresh step-up.
@@ -351,7 +390,9 @@ func TestMoveRouteCallerWhoseSignInEnded(t *testing.T) {
 	admin := moveSecret(moveAdmin, moveAdmin)
 	admin.Annotations[endpoints.ValidAfterAnnotation] = endpoints.FormatValidAfter(time.Now().Add(time.Minute))
 	require.NoError(t, ended.c.Tracker().Update(corev1.SchemeGroupVersion.WithResource("secrets"), admin, moveNS))
-	got := ended.do(ended.token(nil), moveBodyWith(nil))
+	dry := moveBodyWith(map[string]any{"dryRun": true})
+	got := ended.do(ended.token(nil), dry)
+	assert.True(t, got.record.DryRun)
 	assert.Equal(t, http.StatusUnauthorized, got.code)
 	assert.Equal(t, "SessionEnded", got.cause)
 	assert.Equal(t, auditlog.MoveCallerEnded, got.record.Why)
@@ -359,7 +400,8 @@ func TestMoveRouteCallerWhoseSignInEnded(t *testing.T) {
 
 	blocked := newMoveFixture(t, moveSecret(movePerson, moveOld))
 	blocked.opts.Blocks = moveBlocks{moveAdmin: true}
-	got = blocked.do(blocked.token(nil), moveBodyWith(nil))
+	got = blocked.do(blocked.token(nil), dry)
+	assert.True(t, got.record.DryRun)
 	assert.Equal(t, http.StatusForbidden, got.code)
 	assert.Equal(t, "AccountBlocked", got.cause)
 	assert.Equal(t, auditlog.MoveCallerBlocked, got.record.Why)
@@ -385,6 +427,14 @@ func TestMoveRouteRequest(t *testing.T) {
 		"two objects":             moveBodyWith(nil) + "{}",
 		"a field it doesn't know": moveBodyWith(map[string]any{"note": "a sentence about " + logtest.Marker}),
 		"too large":               moveBodyWith(nil) + strings.Repeat(" ", 9<<10),
+		"dryRun null":             strings.Replace(moveBodyWith(map[string]any{"dryRun": true}), `"dryRun":true`, `"dryRun":null`, 1),
+		"dryRun as a text":        moveBodyWith(map[string]any{"dryRun": "true"}),
+		"a zero width username":   moveBodyWith(map[string]any{"username": "jane\u200bdoe"}),
+		"a turned username":       moveBodyWith(map[string]any{"username": "jane\u202edoe"}),
+		"a zero width subject":    moveBodyWith(map[string]any{"to": who("oidc", "kc", "x\u200b")}),
+		"a turned issuer":         moveBodyWith(map[string]any{"from": who("oidc", "\u2066kc", "x")}),
+		"a blank after a subject": moveBodyWith(map[string]any{"to": who("oidc", "kc", "x ")}),
+		"a blank before one":      moveBodyWith(map[string]any{"from": who("oidc", "kc", " x")}),
 		"no username":             moveBodyWith(map[string]any{"username": nil}),
 		"an empty username":       moveBodyWith(map[string]any{"username": ""}),
 		"a username with a blank": moveBodyWith(map[string]any{"username": "a b"}),
@@ -484,6 +534,7 @@ func TestMoveRouteRefusals(t *testing.T) {
 				assert.Equal(t, audit.OutcomeDenied, got.record.Outcome)
 				assert.Equal(t, tc.why, got.record.Why)
 				assert.Equal(t, dryRun, got.record.DryRun)
+				assert.False(t, got.record.DryRunUnknown)
 				assert.Equal(t, tc.held, got.record.HeldClaim)
 				assert.Equal(t, tc.to, got.record.NewClaim != "")
 			})
@@ -569,7 +620,9 @@ func TestMoveRouteDryRun(t *testing.T) {
 	assert.Equal(t, 120, p.Bindings.Count)
 	assert.Len(t, p.Bindings.Items, 100)
 	assert.Equal(t, kubeconfig.Binding{Kind: "RoleBinding", Namespace: "team", Name: "b-000", Role: "ClusterRole/edit"}, p.Bindings.Items[0])
-	assert.Contains(t, strings.Join(p.Notes, " "), "Settle an open removal of this person first")
+	for _, want := range []string{"the same person", "sign in with this same username", "until it expires"} {
+		assert.Contains(t, strings.Join(p.Notes, " "), want)
+	}
 	assert.False(t, f.wrote(), "%v", f.order)
 	assert.Equal(t, moveClaim(moveOld), f.claimOf(movePerson+"-clientconfig"))
 	assert.Equal(t, audit.OutcomeSuccess, got.record.Outcome)
@@ -598,5 +651,145 @@ func TestMoveRouteNeedsItsParts(t *testing.T) {
 		change(&f.opts)
 		_, err := MoveRoute(f.opts)
 		assert.Error(t, err, name)
+	}
+}
+
+// Once the body says whether it is a dry run, the record does too, whatever else
+// is wrong with the body. Only where nothing says it, it is unknown.
+func TestMoveRouteRecordsWhetherABadRequestWasADryRun(t *testing.T) {
+	for body, want := range map[string]struct{ dryRun, unknown bool }{
+		`{"dryRun":true}`:                      {dryRun: true},
+		`{"dryRun":false}`:                     {},
+		`{"username":"a"}`:                     {},
+		`{"DryRun":true}`:                      {dryRun: true},
+		`{"dryRun":true,"note":"x"}`:           {dryRun: true},
+		`{"dryRun":true,"reason":5}`:           {dryRun: true},
+		`{"dryRun":false,"from":"x"}`:          {},
+		`{"dryRun":null}`:                      {unknown: true},
+		`{"dryRun":"true"}`:                    {unknown: true},
+		`{"dryRun":true,"DRYRUN":false,"x":1}`: {unknown: true},
+		`null`:                                 {unknown: true},
+		`[]`:                                   {unknown: true},
+		`{"dryRun":true`:                       {unknown: true},
+		``:                                     {unknown: true},
+	} {
+		f := newMoveFixture(t, moveSecret(movePerson, moveOld))
+		got := f.do(f.token(nil), body)
+		assert.Equal(t, "invalid_request", got.cause, body)
+		assert.Equal(t, want.dryRun, got.record.DryRun, body)
+		assert.Equal(t, want.unknown, got.record.DryRunUnknown, body)
+	}
+}
+
+// Another username of the new account that appears while the move writes, as from
+// a second move at the same time: the answer says it, and the record that the move
+// was made.
+func TestMoveRouteSaysWhenTheNewAccountGotTwoNames(t *testing.T) {
+	arrive := func(f *moveFixture, sec *corev1.Secret) {
+		done := false
+		f.c.PrependReactor("update", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if !done {
+				done = true
+				require.NoError(f.t, f.c.Tracker().Add(sec))
+			}
+			return false, nil, nil
+		})
+	}
+	f := newMoveFixture(t, moveSecret(movePerson, moveOld))
+	arrive(f, moveSecret("else", moveNew))
+	got := f.do(f.token(nil), moveBodyWith(nil))
+	require.Equal(t, http.StatusOK, got.code, got.body)
+	var a MoveResponse
+	require.NoError(t, json.Unmarshal([]byte(got.body), &a))
+	assert.Equal(t, MoveResponse{Moved: true, OtherName: true, Note: noteOtherName}, a)
+	assert.NotContains(t, got.body, "else", "which one isn't said: the right is on one username")
+	assert.Equal(t, audit.OutcomeSuccess, got.record.Outcome)
+	assert.Equal(t, 1, got.record.Removed)
+	assert.Contains(t, got.logs.String(), "has another username too")
+	assert.Equal(t, "MoveToHasName", f.do(f.token(nil), moveBodyWith(nil)).cause, "and so does a repeat")
+
+	f = newMoveFixture(t, moveSecret(movePerson, moveOld))
+	unassigned := moveSecret("else", "x")
+	delete(unassigned.Annotations, storage.ClaimAnnotation)
+	arrive(f, unassigned)
+	got = f.do(f.token(nil), moveBodyWith(nil))
+	a = MoveResponse{}
+	require.NoError(t, json.Unmarshal([]byte(got.body), &a))
+	assert.Equal(t, MoveResponse{Moved: true, Note: noteNamesUnknown}, a)
+
+	// The names can't be read after the writes: a failure to repeat, and the
+	// repeat finds nothing left to do.
+	f = newMoveFixture(t, moveSecret(movePerson, moveOld))
+	wrote, down := false, true
+	f.c.PrependReactor("update", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) { wrote = true; return false, nil, nil })
+	lists := 0
+	f.c.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if !wrote || !down {
+			return false, nil, nil
+		}
+		lists++
+		return lists > 1, nil, errors.New("down") // the first is the delegated ones'
+	})
+	got = f.do(f.token(nil), moveBodyWith(nil))
+	assert.Equal(t, http.StatusServiceUnavailable, got.code)
+	assert.Equal(t, audit.OutcomeFailure, got.record.Outcome)
+	assert.True(t, got.record.Counted)
+	assert.Equal(t, 1, got.record.Removed)
+	down = false
+	got = f.do(f.token(nil), moveBodyWith(nil))
+	assert.JSONEq(t, `{"moved":false}`, got.body)
+}
+
+// One line before the first write: with no line after it, the call never got to its
+// record. A dry run and a refusal have none.
+func TestMoveRouteLogsThatItStarts(t *testing.T) {
+	const starts = "username move starts"
+	f := newMoveFixture(t, moveSecret(movePerson, moveOld))
+	assert.NotContains(t, f.do(f.token(nil), moveBodyWith(map[string]any{"dryRun": true})).logs.String(), starts)
+	var before string
+	req := httptest.NewRequest(http.MethodPost, MovePath, strings.NewReader(moveBodyWith(nil)))
+	req.Header.Set("Authorization", "Bearer "+f.token(nil))
+	req, logs := logtest.Request(req)
+	f.c.PrependReactor("update", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		before = logs.String()
+		return false, nil, nil
+	})
+	r, err := MoveRoute(f.opts)
+	require.NoError(t, err)
+	r.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	assert.Contains(t, before, starts, "before the first write")
+	logtest.NoIdentity(t, logs)
+}
+
+// From every way a person signs in, to every one with an identity source, with
+// either naming and without a namespace for the people.
+func TestMoveRouteStrategiesAndNaming(t *testing.T) {
+	const dotted = logtest.Marker + ".person"
+	who := func(strategy, sub string) map[string]any {
+		return map[string]any{"strategy": strategy, "issuer": "kc", "subject": sub}
+	}
+	for _, tc := range []struct{ from, to string }{{"basic", "oidc"}, {"ldap", "oidc"}, {"oauth", "oidc"}, {"oidc", "ldap"}, {"oidc", "oauth"}, {"ldap", "oauth"}} {
+		for _, exact := range []bool{true, false} {
+			t.Run(fmt.Sprint(tc.from, " to ", tc.to, " exact ", exact), func(t *testing.T) {
+				naming := storage.Naming{Exact: exact}
+				held := moveSecret(dotted, moveOld)
+				held.Name = storage.ClientConfigSecretName(dotted)
+				require.NotEqual(t, dotted+"-clientconfig", held.Name, "control: the legacy name is another one")
+				held.Annotations[storage.StrategyAnnotation] = tc.from
+				held.Annotations[storage.ClaimAnnotation] = storage.EncodeClaim(storage.Strategy(tc.from), "kc", moveOld)
+				if !exact {
+					delete(held.Annotations, storage.UsernameAnnotation) // only the certificate says whose it is
+				}
+				f := newMoveFixture(t, held)
+				f.opts.Naming, f.opts.People, f.opts.PeopleNamespace = naming, nil, ""
+				got := f.do(f.token(nil), moveBodyWith(map[string]any{"username": dotted, "from": who(tc.from, moveOld), "to": who(tc.to, moveNew)}))
+				require.Equal(t, http.StatusOK, got.code, got.body)
+				assert.JSONEq(t, `{"moved":true}`, got.body)
+				assert.Equal(t, storage.EncodeClaim(storage.Strategy(tc.to), "kc", moveNew), f.claimOf(held.Name))
+				require.Len(t, f.sars, 1)
+				assert.Empty(t, f.sars[0].ResourceAttributes.Namespace, "asked for every namespace")
+				assert.Equal(t, people.Name(dotted), f.sars[0].ResourceAttributes.Name)
+			})
+		}
 	}
 }

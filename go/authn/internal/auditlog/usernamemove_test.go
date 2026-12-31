@@ -14,7 +14,7 @@ import (
 // record that says something else. The release that sets the action replaces this
 // test with one of conformant records (as TestSessionRecords).
 func TestUsernameMoveHasNoRecordYet(t *testing.T) {
-	require.Empty(t, actionUsernameMove, "set: test the records, and the three new fields")
+	require.Empty(t, actionUsernameMove, "set: test the records")
 	require.Error(t, UsernameMoveReady())
 	r, rec := newRecorder(t)
 	r.UsernameMove(post("/usernames/move"), MoveRecord{Caller: "root-admin", Outcome: audit.OutcomeSuccess, Username: "alice"})
@@ -26,7 +26,7 @@ func TestUsernameMoveHasNoRecordYet(t *testing.T) {
 	none.UsernameMove(post("/usernames/move"), MoveRecord{})
 }
 
-// What a record says, as far as the library has the fields.
+// What a record says.
 func TestUsernameMoveEvent(t *testing.T) {
 	at := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	base := MoveRecord{Caller: "root-admin", Roles: []string{"admins"}, Principal: jwtutil.PrincipalHuman, AuthTime: at, Methods: []string{"password", "otp"},
@@ -68,6 +68,10 @@ func TestUsernameMoveEvent(t *testing.T) {
 	assert.EqualValues(t, 1, *stopped.SessionCredentialsRemoved)
 	assert.EqualValues(t, 2, *stopped.SessionCredentialsRemaining)
 	assert.Empty(t, stopped.DenialReason)
+	uncounted := event(func(m *MoveRecord) {
+		m.Outcome, m.StatusCode, m.Counted, m.Removed = audit.OutcomeFailure, 503, true, 1
+	})
+	assert.Nil(t, uncounted.SessionCredentialsRemaining, "0 can mean that nobody could count")
 }
 
 // Every record says whether it was a dry run. One that passed is a success that

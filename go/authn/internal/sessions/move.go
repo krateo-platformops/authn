@@ -59,7 +59,8 @@ type MoveResult struct {
 
 	// CredentialsRemoved is how many credentials were taken out or deleted.
 	CredentialsRemoved int
-	// CredentialsRemaining is how many could not be: only with an error.
+	// CredentialsRemaining is how many are still there after a call that stopped,
+	// read again then; 0 also when they couldn't be counted, so 0 says nothing.
 	CredentialsRemaining int
 }
 
@@ -88,21 +89,15 @@ func Move(ctx context.Context, o Options, req MoveRequest) (MoveResult, error) {
 	if err != nil || req.DryRun {
 		return res, err
 	}
-	// Something was written by this call, or by an earlier one that stopped.
-	begun := func(err error) error {
-		if res.Changed {
-			for _, f := range found {
-				if storage.HasCredential(f.sec) && !storage.SameClaim(claimOn(f.sec), req.To.claim()) {
-					res.CredentialsRemaining++
-				}
-			}
-			res.CredentialsRemaining = max(0, res.CredentialsRemaining-res.CredentialsRemoved)
-			return partial(err)
-		}
-		return err
-	}
-
 	var limit time.Time
+	// begun is the error of a call that stopped: an ErrPartial once it has written.
+	begun := func(err error) error {
+		if !res.Changed {
+			return err
+		}
+		res.CredentialsRemaining = o.moveLeft(ctx, req, limit)
+		return partial(err)
+	}
 	moveAll := func(found []owned) error {
 		for _, stepUp := range []bool{false, true} {
 			for _, f := range found {
@@ -133,26 +128,52 @@ func Move(ctx context.Context, o Options, req MoveRequest) (MoveResult, error) {
 		return res, begun(err)
 	}
 
-	to := req.To.claim()
-	removed, remaining, _, err := o.deleteDelegatedIf(ctx, req.Username, func(sec *corev1.Secret) bool {
-		if c := claimOn(sec); c != "" && !storage.SameClaim(c, to) {
-			return true
-		}
-		return !limit.IsZero() && !issuedAtOrAfter(sec, limit)
-	})
+	removed, _, _, err := o.deleteDelegatedIf(ctx, req.Username, func(sec *corev1.Secret) bool { return oldDelegated(sec, req, limit) })
 	res.CredentialsRemoved += removed
 	res.Changed = res.Changed || removed > 0
 	if err != nil {
-		res.CredentialsRemaining = remaining
-		return res, partial(err)
+		return res, begun(err)
 	}
 	if o.People != nil && !limit.IsZero() {
 		err := people.NoteValidAfter(ctx, o.People, req.Username, endpoints.FormatValidAfter(limit))
 		if err != nil && !errors.Is(err, people.ErrKindMissing) {
-			return res, partial(err)
+			return res, begun(err)
 		}
 	}
 	return res, nil
+}
+
+// oldDelegated reports whether a delegated Secret of the username was issued to
+// another identity than To, or before limit (zero: not known).
+func oldDelegated(sec *corev1.Secret, req MoveRequest, limit time.Time) bool {
+	if c := claimOn(sec); c != "" && !storage.SameClaim(c, req.To.claim()) {
+		return true
+	}
+	return !limit.IsZero() && !issuedAtOrAfter(sec, limit)
+}
+
+// moveLeft counts the credentials a move that stopped still has to end, 0
+// when they can't all be read: part of the number would be a wrong one.
+func (o Options) moveLeft(ctx context.Context, req MoveRequest, limit time.Time) int {
+	found, err := o.find(ctx, req.Username, nil)
+	if err != nil {
+		return 0
+	}
+	left := 0
+	for _, f := range found {
+		if storage.HasCredential(f.sec) && !storage.SameClaim(claimOn(f.sec), req.To.claim()) {
+			left++
+		}
+	}
+	err = o.eachDelegated(ctx, req.Username, func(sec *corev1.Secret) {
+		if oldDelegated(sec, req, limit) {
+			left++
+		}
+	})
+	if err != nil {
+		return 0
+	}
+	return left
 }
 
 // checkMove makes every check a move makes before its first write, and returns

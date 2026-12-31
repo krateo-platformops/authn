@@ -267,8 +267,11 @@ func (st *secretStore) Put(name string, nfo *AuthInfo) (Written, error) {
 	// step-up copies the session's valid-after and block, and the first write
 	// under the exact name the legacy Secret's. A request that arrived before
 	// the limit stores nothing, whether or not the target exists yet.
-	keep, blocked, err := st.sessionLimits(ns, name, sec.Name, nfo.Arrived)
+	keep, blocked, err := st.sessionLimits(ns, name, sec.Name, nfo)
 	if err != nil {
+		if stderrors.Is(err, ErrClaimedByAnother) {
+			w.Verb = "create" // nothing sent; it is what this login would have
+		}
 		return w, err
 	}
 	setLimits(annotations, keep, blocked)
@@ -352,7 +355,11 @@ func validAfterOf(have *corev1.Secret, arrived time.Time) (string, error) {
 // legacy one and the exact one, and the limit may be on either. A Secret that
 // isn't the username's (a lossy legacy name) is not consulted: its limits are
 // another person's.
-func (st *secretStore) sessionLimits(ns, username, skip string, arrived time.Time) (keep, blocked string, err error) {
+//
+// One that is the username's with another identity's claim refuses the write
+// (ErrClaimedByAnother): the name moved to that identity since the name guard
+// was asked, and a Secret written now beside it would keep both out.
+func (st *secretStore) sessionLimits(ns, username, skip string, nfo *AuthInfo) (keep, blocked string, err error) {
 	for _, n := range st.naming.SessionNames(username) {
 		if n == skip {
 			continue
@@ -367,9 +374,12 @@ func (st *secretStore) sessionLimits(ns, username, skip string, arrived time.Tim
 		if !st.naming.Owns(have, username) {
 			continue
 		}
-		v, err := validAfterOf(have, arrived)
+		v, err := validAfterOf(have, nfo.Arrived)
 		if err != nil {
 			return "", "", err
+		}
+		if c := have.GetAnnotations()[ClaimAnnotation]; c != "" && nfo.Claim != "" && !SameClaim(c, nfo.Claim) {
+			return "", "", fmt.Errorf("%w: the claim on the person's other session Secret belongs to another identity", ErrClaimedByAnother)
 		}
 		keep = laterValidAfter(keep, v)
 		if blocked == "" {
@@ -424,6 +434,9 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 		}
 		keep, blocked, err := st.limitsToKeep(ns, name, have, nfo)
 		if err != nil {
+			if stderrors.Is(err, ErrClaimedByAnother) {
+				w.Verb = "update"
+			}
 			return w, err
 		}
 		setLimits(sec.Annotations, keep, blocked)
@@ -448,7 +461,7 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 // those of the person's other session Secrets (sessionLimits), the later
 // valid-after of all. A request that arrived before it is refused.
 func (st *secretStore) limitsToKeep(ns, username string, have *corev1.Secret, nfo *AuthInfo) (keep, blocked string, err error) {
-	keep, blocked, err = st.sessionLimits(ns, username, have.Name, nfo.Arrived)
+	keep, blocked, err = st.sessionLimits(ns, username, have.Name, nfo)
 	if err != nil {
 		return "", "", err
 	}

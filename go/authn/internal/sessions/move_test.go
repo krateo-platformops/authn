@@ -163,6 +163,9 @@ func TestMoveStoppedAfterEachWriteIsFinishedByARepeat(t *testing.T) {
 		require.Equal(t, stop, *n)
 		assert.Equal(t, stop > 0, errors.Is(err, ErrPartial), "stop %d", stop)
 		assert.Equal(t, stop, res.CredentialsRemoved, "stop %d", stop)
+		if stop > 0 {
+			assert.Equal(t, total-stop, res.CredentialsRemaining, "stop %d: the delegated one counts too", stop)
+		}
 
 		assert.Equal(t, stop == 0, letIn(t, c, naming, oldAccount), "stop %d: the old account", stop)
 		assert.Equal(t, stop >= 2, letIn(t, c, naming, newAccount), "stop %d: the new account", stop)
@@ -238,6 +241,8 @@ func TestMoveRefusals(t *testing.T) {
 	marked.Annotations[storage.BlockedAnnotation] = "2026-12-23T09:00:00Z"
 	service := session(t, moveExact, mover)
 	service.Annotations[storage.StrategyAnnotation] = "serviceaccount"
+	unknown := session(t, moveExact, mover)
+	unknown.Annotations[storage.StrategyAnnotation] = string(storage.StrategyUnknown)
 	blocked := newMem()
 	blocked.objs[mover] = &people.Person{Username: mover, State: people.Blocked}
 
@@ -258,6 +263,7 @@ func TestMoveRefusals(t *testing.T) {
 		"blocked, on a Secret":         {theMove, []runtime.Object{session(t, moveExact, mover), marked}, nil, ErrBlocked, oldAccount.claim()},
 		"blocked, on the object":       {theMove, []runtime.Object{session(t, moveExact, mover)}, blocked, ErrBlocked, oldAccount.claim()},
 		"a service's":                  {theMove, []runtime.Object{service}, nil, ErrNotAPerson, ""},
+		"a sign-in of unknown origin":  {theMove, []runtime.Object{unknown}, nil, ErrOriginUnknown, ""},
 		"a system name":                {named("system:admin"), nil, nil, ErrNotAPerson, ""},
 		"a platform identity":          {named("krateo:pam:user:x"), nil, nil, ErrNotAPerson, ""},
 		"a reserved name":              {named("admin"), []runtime.Object{session(t, "admin-clientconfig", "admin")}, nil, ErrNameReserved, ""},
@@ -428,4 +434,125 @@ func TestMoveNeverMovesValidAfterBack(t *testing.T) {
 	_, err := Move(t.Context(), opts(c, newMem()), theMove)
 	require.NoError(t, err)
 	assert.Equal(t, endpoints.FormatValidAfter(t0.Add(time.Minute)), get(t, c, moveExact).Annotations[endpoints.ValidAfterAnnotation])
+}
+
+// A session Secret that never recorded a strategy looks like a reservation once
+// its credential is out. It is a sign-in's: a repeat goes on from there.
+func TestMoveRepeatedWithSecretsThatRecordNoStrategy(t *testing.T) {
+	bare := func(name string) *corev1.Secret {
+		s := session(t, name, mover)
+		delete(s.Annotations, storage.StrategyAnnotation)
+		return s
+	}
+	c := fake.NewSimpleClientset(bare(moveExact), bare(moveLegacy))
+	most := 1
+	writes(c, &most)
+	_, err := Move(t.Context(), opts(c, newMem()), theMove)
+	require.ErrorIs(t, err, ErrPartial)
+	most = 100
+	res, err := Move(t.Context(), opts(c, newMem()), theMove)
+	require.NoError(t, err)
+	assert.True(t, res.Moved)
+	assertMoved(t, c, moveExact, moveLegacy)
+
+	// And nobody takes the stripped one for a free name.
+	res, err = Move(t.Context(), opts(c, newMem()), theMove)
+	require.NoError(t, err)
+	assert.Equal(t, MoveResult{}, res)
+	assert.True(t, isReservationLike(reservation(moveExact, mover)), "control: a reservation is one")
+}
+
+// What is left can't be counted when the Secrets can't be listed: no number, and
+// never one that leaves the delegated ones out.
+func TestMoveThatCantCountWhatIsLeft(t *testing.T) {
+	c := fake.NewSimpleClientset(everySecret(t)...)
+	most := 1
+	writes(c, &most)
+	c.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, errors.New("down") })
+	res, err := Move(t.Context(), opts(c, newMem()), theMove)
+	require.ErrorIs(t, err, ErrPartial)
+	assert.Equal(t, 1, res.CredentialsRemoved)
+	assert.Zero(t, res.CredentialsRemaining)
+}
+
+// A block between the two session Secrets stops the move: it lifts none, and lets
+// nobody in. After the block, the same call finishes.
+func TestMoveStopsAtABlockThatArrivesHalfWay(t *testing.T) {
+	naming := storage.Naming{Exact: true}
+	secrets := corev1.SchemeGroupVersion.WithResource("secrets")
+	c := fake.NewSimpleClientset(everySecret(t)...)
+	added := false
+	c.PrependReactor("update", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if !added && a.(k8stesting.UpdateAction).GetObject().(*corev1.Secret).Name == moveExact {
+			added = true
+			blocked := session(t, moveLegacy, mover)
+			blocked.Annotations[storage.BlockedAnnotation] = "2026-12-23T10:00:00Z"
+			require.NoError(t, c.Tracker().Update(secrets, blocked, ns))
+		}
+		return false, nil, nil
+	})
+	res, err := Move(t.Context(), opts(c, newMem()), theMove)
+	require.ErrorIs(t, err, ErrPartial)
+	require.ErrorIs(t, err, ErrBlocked)
+	assert.Equal(t, 1, res.CredentialsRemoved)
+	assert.Equal(t, 3, res.CredentialsRemaining)
+	legacy := get(t, c, moveLegacy)
+	assert.NotEmpty(t, legacy.Annotations[storage.BlockedAnnotation])
+	assert.Equal(t, oldAccount.claim(), claimOn(legacy))
+	assert.False(t, letIn(t, c, naming, oldAccount))
+	assert.False(t, letIn(t, c, naming, newAccount))
+
+	_, err = Move(t.Context(), opts(c, newMem()), theMove)
+	require.ErrorIs(t, err, ErrBlocked)
+	assert.NotErrorIs(t, err, ErrPartial, "refused, with nothing written")
+
+	delete(legacy.Annotations, storage.BlockedAnnotation)
+	require.NoError(t, c.Tracker().Update(secrets, legacy, ns))
+	_, err = Move(t.Context(), opts(c, newMem()), theMove)
+	require.NoError(t, err)
+	assertMoved(t, c, moveExact, moveLegacy, moveStepUp)
+}
+
+type noNote struct{ *memStore }
+
+func (noNote) Upsert(context.Context, string, func(*people.Person) *people.Person) error {
+	return errors.New("down")
+}
+
+// The Person's valid-after is the last write: when it fails, the repeat makes it.
+func TestMoveWhosePersonCantBeWrittenIsFinishedByARepeat(t *testing.T) {
+	c := fake.NewSimpleClientset(everySecret(t)...)
+	st := newMem()
+	st.objs[mover] = &people.Person{Username: mover, State: people.Active}
+	res, err := Move(t.Context(), opts(c, noNote{st}), theMove)
+	require.ErrorIs(t, err, ErrPartial)
+	assert.True(t, res.Moved)
+	assert.Equal(t, 4, res.CredentialsRemoved)
+	assert.Zero(t, res.CredentialsRemaining)
+	assertMoved(t, c, moveExact, moveLegacy, moveStepUp)
+	assert.Empty(t, st.objs[mover].ValidAfter)
+
+	res, err = Move(t.Context(), opts(c, st), theMove)
+	require.NoError(t, err)
+	assert.False(t, res.Moved)
+	assert.Equal(t, ended, st.objs[mover].ValidAfter)
+}
+
+// Without people.namespace there is no Person store.
+func TestMoveWithoutAPersonStore(t *testing.T) {
+	c := fake.NewSimpleClientset(everySecret(t)...)
+	_, err := Move(t.Context(), opts(c, nil), theMove)
+	require.NoError(t, err)
+	assertMoved(t, c, moveExact, moveLegacy, moveStepUp)
+}
+
+// A valid-after that can't be read is replaced by the move's own: kept, it would
+// keep the new account out.
+func TestMoveReplacesAnUnreadableValidAfter(t *testing.T) {
+	s := session(t, moveExact, mover)
+	s.Annotations[endpoints.ValidAfterAnnotation] = "yesterday"
+	c := fake.NewSimpleClientset(s)
+	_, err := Move(t.Context(), opts(c, newMem()), theMove)
+	require.NoError(t, err)
+	assertMoved(t, c, moveExact)
 }

@@ -102,7 +102,8 @@ var moveNotes = []string{
 	"Only move a username to a new account of the same person: whoever signs in with that account gets everything the username has. authn can't check that it is the same person.",
 	"Rights given to the username stay with it. Rights given to a group don't: the new account has the groups its identity provider gives it.",
 	"What the platform ties to the username, such as a workspace, stays with it. authn can't list it.",
-	"Settle an open removal of this person first.",
+	"The new account has to sign in with this same username (oidc: its preferred_username). The move doesn't map an account to a name.",
+	"A client certificate the old account already has works until it expires.",
 }
 
 // MoveOptions configure POST /usernames/move.
@@ -143,7 +144,18 @@ type MoveOptions struct {
 // the new identity's already: what an earlier call left is finished.
 type MoveResponse struct {
 	Moved bool `json:"moved"`
+	// OtherName: the new identity has another username too, from another move or a
+	// first sign-in at the same time. Note says what to do.
+	OtherName bool   `json:"otherName,omitempty"`
+	Note      string `json:"note,omitempty"`
 }
+
+// The notes of a move after which the new identity's names aren't in order.
+const (
+	noteOtherName = "The username was moved, but the new account has another username now too: something else gave it one at the same time. " +
+		"Decide which one it keeps. A username that came with a move can be moved back."
+	noteNamesUnknown = "The username was moved, but authn can't tell any more whether the new account has another username: some stored sign-ins don't say whose they are."
+)
 
 // MovePreview is the 200 answer of a dry run: what comes with the username.
 type MovePreview struct {
@@ -343,7 +355,7 @@ func (r *moveRoute) serve(ctx context.Context, req *http.Request, log zerolog.Lo
 	// said only to somebody with a fresh step-up.
 	in, err := readMove(req)
 	rec.Username, rec.Reason, rec.Reference = in.Username, in.reason, in.reference
-	rec.DryRun, rec.DryRunUnknown = in.DryRun, !in.read
+	rec.DryRun, rec.DryRunUnknown = in.DryRun, !in.dryRunKnown
 	if err := r.freshStepUp(claims); err != nil {
 		return nil, err
 	}
@@ -384,7 +396,7 @@ func (r *moveRoute) serve(ctx context.Context, req *http.Request, log zerolog.Lo
 		return nil, err
 	}
 	if !in.DryRun {
-		return r.move(ctx, o, in, rec)
+		return r.move(ctx, o, in, to, rec)
 	}
 	count, items, err := kubeconfig.BindingsOf(ctx, r.opts.Client, in.Username, maxMoveBindings)
 	if err != nil {
@@ -393,7 +405,9 @@ func (r *moveRoute) serve(ctx context.Context, req *http.Request, log zerolog.Lo
 	return MovePreview{DryRun: true, Bindings: MoveBindings{Count: count, Items: items}, SignInOpen: res.SignInOpen, Notes: moveNotes}, nil
 }
 
-func (r *moveRoute) move(ctx context.Context, o sessions.Options, in moveInput, rec *auditlog.MoveRecord) (any, error) {
+func (r *moveRoute) move(ctx context.Context, o sessions.Options, in moveInput, to kubeconfig.Claimant, rec *auditlog.MoveRecord) (any, error) {
+	// A pod that ends between the first write and the record leaves only this line.
+	o.Log.Info().Msg("username move starts")
 	res, err := sessions.Move(ctx, o, in.MoveRequest)
 	rec.HeldClaim = res.Held
 	rec.Removed, rec.Remaining, rec.Counted = res.CredentialsRemoved, res.CredentialsRemaining, res.Changed
@@ -401,7 +415,23 @@ func (r *moveRoute) move(ctx context.Context, o sessions.Options, in moveInput, 
 		return nil, moveError(err)
 	}
 	rec.NoChange = !res.Changed
-	return MoveResponse{Moved: res.Moved}, nil
+	answer := MoveResponse{Moved: res.Moved}
+	if !res.Changed {
+		return answer, nil // nothing was written since noOtherName
+	}
+	// Two moves of two usernames to one identity can both pass noOtherName. Each
+	// asks again after its writes, so at least the last one sees both.
+	other, incomplete, err := r.otherName(ctx, o.Namespace, to, in.Username)
+	switch {
+	case err != nil:
+		return nil, moveFailed(err)
+	case other:
+		o.Log.Warn().Msg("the new identity of a moved username has another username too")
+		answer.OtherName, answer.Note = true, noteOtherName
+	case incomplete:
+		answer.Note = noteNamesUnknown
+	}
+	return answer, nil
 }
 
 // callerCounts refuses a caller whose own sign-in was ended since the token was
@@ -504,20 +534,28 @@ func (r *moveRoute) configured(ctx context.Context, in moveInput) (kubeconfig.Cl
 
 // noOtherName refuses a new identity that has another username than this one.
 func (r *moveRoute) noOtherName(ctx context.Context, ns string, to kubeconfig.Claimant, username string) error {
-	names, err := kubeconfig.NamesOf(ctx, r.opts.Client, ns, to)
-	if err != nil {
+	other, incomplete, err := r.otherName(ctx, ns, to, username)
+	switch {
+	case err != nil:
 		return moveFailed(err)
-	}
-	for _, n := range names.Names {
-		if n.Username != username {
-			return refuseMove(http.StatusConflict, CauseMoveToHasName, auditlog.MoveToHasName, "the new identity has another username already")
-		}
-	}
-	if names.Incomplete {
+	case other:
+		return refuseMove(http.StatusConflict, CauseMoveToHasName, auditlog.MoveToHasName, "the new identity has another username already")
+	case incomplete:
 		return refuseMove(http.StatusConflict, CauseMoveLookupIncomplete, auditlog.MoveLookupIncomplete,
 			"authn can't tell whether the new identity has another username: some stored sign-ins don't say whose they are")
 	}
 	return nil
+}
+
+// otherName reports whether to has another username than this one, and whether
+// some Secret doesn't let authn tell.
+func (r *moveRoute) otherName(ctx context.Context, ns string, to kubeconfig.Claimant, username string) (other, incomplete bool, err error) {
+	names, err := kubeconfig.NamesOf(ctx, r.opts.Client, ns, to)
+	if err != nil {
+		return false, false, err
+	}
+	other = slices.ContainsFunc(names.Names, func(n kubeconfig.IdentityName) bool { return n.Username != username })
+	return other, names.Incomplete, nil
 }
 
 // moveError is sessions.Move's error as an answer. One that stopped after a write
@@ -530,6 +568,8 @@ func moveError(err error) error {
 		return refuseMove(http.StatusConflict, cause, why, msg)
 	}
 	switch {
+	case errors.Is(err, sessions.ErrOriginUnknown):
+		return refuse(CauseMoveNotAPerson, auditlog.MoveNotAPerson, "a stored sign-in of the username doesn't say how it was made (strategy unknown), so nothing says that it is a person's: record the new identity on it by hand")
 	case errors.Is(err, sessions.ErrNotAPerson):
 		return refuse(CauseMoveNotAPerson, auditlog.MoveNotAPerson, "the username is not a person's")
 	case errors.Is(err, sessions.ErrNameReserved):
@@ -554,15 +594,38 @@ type moveBody struct {
 	To        *Claimant `json:"to"`
 	Reason    *string   `json:"reason"`
 	Reference *string   `json:"reference"`
-	DryRun    bool      `json:"dryRun"`
+	DryRun    any       `json:"dryRun"` // read by dryRunOf
 }
 
 // moveInput is a parsed body.
 type moveInput struct {
 	sessions.MoveRequest
 	reason, reference string
-	// read: the body was a JSON object of this call's.
-	read bool
+	// dryRunKnown: the body says whether it is a dry run, also when something else
+	// is wrong with it. No dryRun is false.
+	dryRunKnown bool
+}
+
+// dryRunOf is what a JSON object says about dryRun, whatever else is in it: true
+// or false, and false without it. Anything else isn't known, null above all: a
+// dry run must not become a move because encoding/json reads null as "not set".
+func dryRunOf(body []byte) (value, known bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil || fields == nil {
+		return false, false
+	}
+	seen := false
+	for name, raw := range fields {
+		if !strings.EqualFold(name, "dryRun") { // as encoding/json matches it
+			continue
+		}
+		v := string(raw) == "true"
+		if !v && string(raw) != "false" || seen && v != value {
+			return false, false
+		}
+		value, seen = v, true
+	}
+	return value, true
 }
 
 // readMove reads the body. With an error, what was well formed is returned too:
@@ -573,13 +636,16 @@ func readMove(req *http.Request) (moveInput, error) {
 	if err != nil || len(body) > maxMoveBody {
 		return in, badMove("the body must be a JSON object of at most 8 KiB")
 	}
+	in.DryRun, in.dryRunKnown = dryRunOf(body)
 	var b moveBody
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&b) != nil || dec.Decode(new(any)) != io.EOF {
 		return in, badMove("the body is not the JSON object this call reads, or has a field it doesn't know")
 	}
-	in.DryRun, in.read = b.DryRun, true
+	if !in.dryRunKnown {
+		return in, badMove(`"dryRun" is true or false`)
+	}
 
 	// What the record may say is read first, then what is wrong is answered.
 	usernameOK := b.Username != nil && plainText(*b.Username, maxMoveUsername)
@@ -596,7 +662,7 @@ func readMove(req *http.Request) (moveInput, error) {
 	}
 	switch {
 	case !usernameOK:
-		return in, badMove(fmt.Sprintf(`"username" is required: at most %d characters, no blanks or control characters`, maxMoveUsername))
+		return in, badMove(fmt.Sprintf(`"username" is required: at most %d characters, no blanks, control or format characters`, maxMoveUsername))
 	case !reasonOK:
 		return in, badMove(`"reason" is required: one of ` + strings.Join(moveReasons, ", "))
 	case !referenceOK:
@@ -619,19 +685,23 @@ func readMove(req *http.Request) (moveInput, error) {
 func moveIdentity(field string, c *Claimant, strategy func(storage.Strategy) bool, strategies string) (sessions.Claimant, error) {
 	switch {
 	case c == nil || !subjectText(c.Issuer) || !subjectText(c.Subject):
-		return sessions.Claimant{}, badMove(fmt.Sprintf(`%q must carry "strategy", "issuer" and "subject", each at most %d characters`, field, maxMoveIdentityField))
+		return sessions.Claimant{}, badMove(fmt.Sprintf(`%q must carry "strategy", "issuer" and "subject", each at most %d characters, no control or format characters, no blank at either end`, field, maxMoveIdentityField))
 	case !strategy(storage.Strategy(c.Strategy)):
 		return sessions.Claimant{}, badMove(fmt.Sprintf(`%q: "strategy" must be one of %s`, field, strategies))
 	}
 	return sessions.Claimant{Strategy: storage.Strategy(c.Strategy), Issuer: c.Issuer, Subject: c.Subject}, nil
 }
 
-// subjectText: an LDAP DN may have blanks in it.
+// unseen is a character that doesn't show: a control one, or a format one such as
+// a zero width space or a change of the writing direction.
+func unseen(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Cf, c) }
+
+// subjectText: an LDAP DN may have blanks in it, not around it.
 func subjectText(s string) bool {
-	return s != "" && len(s) <= maxMoveIdentityField && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
+	return s != "" && len(s) <= maxMoveIdentityField && utf8.ValidString(s) && strings.IndexFunc(s, unseen) < 0 && strings.TrimSpace(s) == s
 }
 
 func plainText(s string, most int) bool {
 	return s != "" && len(s) <= most && utf8.ValidString(s) &&
-		strings.IndexFunc(s, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) < 0
+		strings.IndexFunc(s, func(c rune) bool { return unseen(c) || unicode.IsSpace(c) }) < 0
 }
