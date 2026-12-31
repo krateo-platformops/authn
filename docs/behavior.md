@@ -914,6 +914,46 @@ attribute `kind`: `people` or `services`) counts them, and the log has one line 
 {"level":"warn","service":"authn","cause":"SignInLimitReached","people":12,"services":0,"time":1798300800,"message":"sign-ins refused: the limit at a time is reached"}
 ```
 
+### One authn per cluster
+
+`oneInstallation.mode` (`off` by default) says what authn does when the cluster has another authn installation
+(`internal/installations`). One authn per cluster: a second installation reports it and doesn't issue.
+
+- **An installation is a namespace.** Its replicas, the old and the new pod of an update, and a release under another name in the
+  same namespace are one installation.
+- **The first is the oldest.** authn reads the ClusterRoleBindings that the authn chart creates (label `helm.sh/chart`, of any
+  version, also where this check is off) and compares their dates; at the same second, the namespace that sorts first is the first.
+  It writes nothing, and needs no more rights than it has.
+- **`report`:** a second installation says so and issues. **`refuse`:** it exits at start, before it issues anything. Its pod isn't
+  Ready, `kubectl describe pod` shows the reason, and an update keeps the old pods. It starts by itself once it is the only one or the first.
+- **An authn that runs is never stopped.** It checks again every 5 minutes, and only reports.
+- **When it can't be told, authn starts**, and says so: the ClusterRoleBindings can't be read (3 tries), or its own isn't there. The
+  check is never the reason why nobody can sign in.
+- An installation younger than 10 seconds waits until it is that old, and reads again, so that of two installed at once one starts.
+
+The log has a line at the start and whenever something changes; its field `installation` is the state, `first` the namespace of the
+first one and `others` those of the others. The gauge `authn.installation.state` (attribute `state`) is 1 for the state of now and 0
+for the others. A second one that doesn't start with `refuse` sends no metric.
+
+| State | Meaning | Level |
+|---|---|---|
+| `only` | No other installation | info |
+| `first` | There is another one; this is the first | warn |
+| `second` | Another one is the first | error |
+| `unknown` | It can't be told | warn |
+
+**Turning it on.** Set `report` and read the log line. Set `refuse` once it says `only` or `first`: with `second`, the update doesn't
+complete, and the old pods stay until something else stops them.
+
+**Handing over.** Install the new one with `oneInstallation.takeOverFrom: <namespace of the old one>`, then scale the old one to zero or
+uninstall it: it isn't stopped by itself, and with `refuse` it doesn't start again. Remove the setting once the old one is uninstalled. If the old one
+is uninstalled first, the new one needs no setting. Two that name each other don't take over: the older one is the first.
+
+**Limits.** A second installation with the mode `off` issues; the first one reports it, if its own mode isn't `off`. An authn installed
+without this chart isn't seen. The date is the ClusterRoleBinding's: while a second installation is still there, renaming or reinstalling the
+first one, or restoring both from a backup, can make the other one the older. Uninstall it, or set `takeOverFrom` on the one that is
+to be the first.
+
 ### Kubernetes TokenReview API (intra-service auth)
 The `/serviceaccount/login` strategy validates the caller's projected ServiceAccount
 token by creating a `TokenReview` (`authentication.k8s.io`) with the expected

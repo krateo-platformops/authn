@@ -87,6 +87,10 @@ spec:
               containerPort: {{ .Values.tls.edgePort }}
               protocol: TCP
             {{- end }}
+          {{- if eq ((.Values.oneInstallation).mode | default "off") "refuse" }}
+          # The reason why authn didn't start is in the pod's status.
+          terminationMessagePolicy: FallbackToLogsOnError
+          {{- end }}
           livenessProbe:
             {{- toYaml .Values.livenessProbe | nindent 12 }}
           readinessProbe:

@@ -53,7 +53,9 @@ rules:
   - watch
 # allow listing RoleBindings and ClusterRoleBindings: before an identity source
 # (ldap, oauth, oidc) is first issued a username, authn checks that no binding
-# already grants rights to that name (the name guard, authn >= 0.41.0).
+# already grants rights to that name (the name guard, authn >= 0.41.0). The
+# ClusterRoleBindings also say which authn installations the cluster has
+# (oneInstallation).
 - apiGroups:
   - rbac.authorization.k8s.io
   resources:

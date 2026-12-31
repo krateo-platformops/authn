@@ -143,6 +143,13 @@ data:
   {{- with (.Values.signInLimit).services }}
   AUTHN_SIGNIN_LIMIT_SERVICES: {{ . | int64 | quote }}
   {{- end }}
+  {{- /* One authn per cluster: see values.yaml, oneInstallation. Off, nothing is rendered. */}}
+  {{- if hasKey ($.Values.env | default dict) "AUTHN_ONE_INSTALLATION_MODE" }}
+  {{- fail "env.AUTHN_ONE_INSTALLATION_MODE is set: set oneInstallation.mode instead, which renders it (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if ne ((.Values.oneInstallation).mode | default "off") "off" }}
+  AUTHN_ONE_INSTALLATION_MODE: {{ .Values.oneInstallation.mode | quote }}
+  {{- end }}
   # The groups whose holders must prove a second factor: see values.yaml, secondFactor.
   {{- if hasKey ($.Values.env | default dict) "AUTHN_SECOND_FACTOR_REQUIRED_GROUPS" }}
   {{- fail "env.AUTHN_SECOND_FACTOR_REQUIRED_GROUPS is set: set secondFactor.requiredGroups instead, which renders it (a ConfigMap can't hold the key twice)" }}

@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — one authn per cluster
+- **Added:** `oneInstallation.mode` (chart, `off` by default): with `report`, a second authn installation on a cluster reports it; with `refuse`, it
+  doesn't start and so doesn't issue. One that already runs is never stopped. `oneInstallation.takeOverFrom` hands over from one installation to
+  another. No new rights ([behavior](./behavior.md#one-authn-per-cluster)).
+- **Added:** the metric `authn.installation.state`, by `state` (`only`, `first`, `second`, `unknown`).
+
 ## Unreleased — a certificate for a delegated token only when the stored one doesn't cover it
 - **Changed:** `POST /delegate` and `POST /delegate/token` look at the stored delegated credential first. When it is exactly this credential, was issued
   after the person's sign-in was last ended, and lasts at least as long as the token, no certificate is requested and no Secret is written. The token

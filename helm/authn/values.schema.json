@@ -702,6 +702,33 @@
         }
       }
     },
+    "oneInstallation": {
+      "type": "object",
+      "title": "One authn per cluster",
+      "additionalProperties": false,
+      "description": "One authn per cluster: a second installation reports it and doesn't issue. An installation is a namespace; the first is the one whose ClusterRoleBinding is the oldest.",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "title": "Mode",
+          "default": "off",
+          "enum": [
+            "off",
+            "report",
+            "refuse"
+          ],
+          "description": "off: nothing is checked. report: a second installation says so in its log and its metric, and issues. refuse: it doesn't start; one that already runs is never stopped. Rendered as AUTHN_ONE_INSTALLATION_MODE when it is not off."
+        },
+        "takeOverFrom": {
+          "type": "string",
+          "title": "Take over from",
+          "default": "",
+          "description": "The namespace of the installation this one takes over from: this one is then the first in its place. Empty: none.",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        }
+      }
+    },
     "loginTimes": {
       "type": "object",
       "title": "Sign-in times",
