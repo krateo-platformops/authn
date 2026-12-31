@@ -14,6 +14,27 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.120.0 — Kubernetes refuses the changes of blocked people
+- **Added:** `people.blockedPolicy.mode` (authn#260), `off` by default, `report` or `refuse`: authn keeps the usernames of the blocked people in one object
+  (`BlockedPeople`, named `blocked`, in `people.namespace`), and a ValidatingAdmissionPolicy compares every change and connection by a certificate authn issued
+  for a person with it. ServiceAccounts, nodes and the cluster's own administrator certificate are never compared
+  ([RBAC](./rbac.md#refusing-the-changes-of-blocked-people), [behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)).
+- **Added:** a new kind in the `authn-crds` chart, and the metrics `authn.people.blocked.entries` and `authn.people.blocked.compared`.
+
+## 0.120.0 — a delegated token can end with the stored credential
+- **Added:** `delegation.reuseMinRemaining` (authn#364), off by default: `POST /delegate` uses a stored credential that has at least this long left, and the token
+  ends with it, so fewer certificates are requested. Tokens can then be shorter than 15 minutes: callers go by `expires_in`
+  ([behavior](./behavior.md), [configuration](./configuration.md)).
+
+## 0.120.0 — which account wrote a User or mapping last without being on the list
+- **Added:** `groups.writers.recordLastRefused` (Kubernetes 1.36), off by default: two annotations on a User or a ServiceAccount mapping show the account of the
+  last write that `groups.writers` doesn't allow, and the generation it made. No writer can set, change or remove them
+  ([RBAC](./rbac.md#which-account-wrote-last-without-being-on-the-list)).
+
+## 0.120.0 — a username check is recorded without the name
+- **Changed:** the audit record of `/usernames/check` says when, who asked and the result, not which name was checked; a name is recorded when it is reserved
+  ([behavior](./behavior.md#audit-records)). A server span doesn't take the caller's address from `X-Forwarded-For`.
+
 ## 0.119.0 — a username moves to a new account of the same person
 - **Added:** `POST /usernames/move` (authn#330): an administrator with a fresh step-up and the right to it moves a username to the person's new identity, after a
   dry run that says what comes with the name. It ends every sign-in of the old identity. Off by default (`usernames.move.enabled`), and the chart gives nobody
