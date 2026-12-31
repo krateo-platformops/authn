@@ -464,6 +464,12 @@
               ],
               "description": "off: no limit. report: a write that would be refused goes through, with a warning to the writer and an entry in the API server's audit log. refuse: it is refused."
             },
+            "recordLastRefused": {
+              "type": "boolean",
+              "title": "Record the last writer that isn't allowed",
+              "default": false,
+              "description": "true: the API server writes onto a User or a mapping which account last wrote it although this list doesn't allow the write (annotations authn.krateo.io/last-refused-writer and authn.krateo.io/last-refused-generation). Everybody who may read the object sees the account's name. Nothing with mode off. Needs MutatingAdmissionPolicy as admissionregistration.k8s.io/v1 (Kubernetes 1.36 or later)."
+            },
             "protected": {
               "type": "array",
               "default": [],

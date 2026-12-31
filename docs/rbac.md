@@ -318,6 +318,38 @@ Switch it on in this order:
    The policies don't check those.
 3. Set `mode: refuse`.
 
+#### Which account wrote last without being on the list
+
+In mode `report` only the writer sees the warning. With `groups.writers.recordLastRefused: true` the object itself shows it, too
+(default `false`; it does nothing with `mode: "off"`). The API server writes two annotations at each write that the list doesn't allow:
+
+| Annotation | Value |
+|---|---|
+| `authn.krateo.io/last-refused-writer` | the account's username, at most 512 characters |
+| `authn.krateo.io/last-refused-generation` | the `metadata.generation` this write made |
+
+```sh
+kubectl -n <namespace> get users.basic.authn.krateo.io,serviceaccounts.serviceaccount.authn.krateo.io -o json | jq -r '.items[]
+  | [.kind, .metadata.name, .metadata.annotations["authn.krateo.io/last-refused-writer"], .metadata.annotations["authn.krateo.io/last-refused-generation"], .metadata.generation]
+  | select(.[2]) | @tsv'
+```
+
+- **Who sees it:** everybody who may read the object sees the account's name.
+- **When:** there is no time, because these policies have no clock. If the recorded generation is still the object's
+  `metadata.generation`, nobody has changed its spec since. The API server's audit log has the time.
+- **It stays** through later allowed writes, until another write that isn't allowed replaces it. No writer can set, change or remove
+  it, administrators included: what they send there is put back to what is stored. To remove it, switch the setting off and then run
+  `kubectl annotate <object> authn.krateo.io/last-refused-writer- authn.krateo.io/last-refused-generation-`.
+- **With `mode: refuse`** a refused write isn't stored, so nothing new is recorded; the refusal and the audit log name the account. An
+  earlier record stays.
+- **If recording fails,** the write goes through without a record, and the list decides as before. One exception is Kubernetes' own: for
+  some seconds after the CRDs are installed or the API server has started, it can answer a write of these objects with
+  `503 ServiceUnavailable`; the writer has to try again.
+- **What it needs:** two `MutatingAdmissionPolicy` objects with their bindings, as `admissionregistration.k8s.io/v1` (Kubernetes 1.36 or
+  later). On a cluster that doesn't serve them the chart fails with a message. `helm template` doesn't ask the cluster: add
+  `--api-versions admissionregistration.k8s.io/v1/MutatingAdmissionPolicy`. Who installs the chart needs `get`, `create`, `update`, `patch` and
+  `delete` on `mutatingadmissionpolicies` and `mutatingadmissionpolicybindings`, as on the two validating kinds.
+
 To go back, set `mode: "off"`. Before going back to a chart without this setting, take `groups.writers` out of the values: the older
 chart refuses it. If the list shuts everybody out, a cluster administrator can still change the setting with Helm, or delete the two
 `ValidatingAdmissionPolicyBinding` objects whose names end in `-users-writers` and `-mappings-writers`; the next Helm upgrade creates them again.
