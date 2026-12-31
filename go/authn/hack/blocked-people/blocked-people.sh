@@ -167,9 +167,19 @@ spec:
               usernames: {type: object, x-kubernetes-map-type: atomic, additionalProperties: {type: string}}
 Y
 }
+# established <crd...>: wait until the API server serves them. "kubectl wait" gives up at once on a CRD that has no
+# conditions yet, so it is asked again.
+established() {
+  local _
+  for _ in {1..30}; do
+    kubectl wait --for=condition=Established "$@" --timeout=60s >/dev/null 2>&1 && return
+    sleep 1
+  done
+  return 1
+}
 apply_crd() {
   crd | kubectl apply --server-side --force-conflicts -f - >/dev/null || die "the CRD"
-  kubectl wait --for=condition=Established crd/$KIND_CRD --timeout=60s >/dev/null || die "the CRD is not Established"
+  established crd/$KIND_CRD || die "the CRD is not Established"
 }
 # render <mode>: people.yaml and blocked-people.yaml, the latter with the planted mistake, as policies.yaml (what
 # decides) and rest.yaml.
@@ -605,7 +615,7 @@ kubectl config set-credentials builder --token="$(kubectl -n work create token b
 identity builder $BUILDER system:serviceaccounts
 ADMIN_NAME=$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}'); [[ -n $ADMIN_NAME ]] || die "the administrator's name"
 kubectl apply --server-side -f "$ROOT/helm/authn-crds/templates/person.authn.krateo.io_people.yaml" >/dev/null || die "the CRD of the people"
-kubectl wait --for=condition=Established crd/things.example.test --timeout=60s >/dev/null || die "the custom kind is not Established"
+established crd/things.example.test || die "the custom kind is not Established"
 kubectl -n work wait --for=condition=Ready pod/probe --timeout=180s >/dev/null || die "the pod is not Ready"
 echo "the cluster is ready after ${SECONDS}s; the administrator is $ADMIN_NAME"
 
