@@ -56,6 +56,13 @@ type PersonStatus struct {
 	//+optional
 	ValidAfter *metav1.Time `json:"validAfter,omitempty"`
 
+	// SignInEnded is true when the last sign-in was ended (a sign-out, or
+	// POST /sessions/end) and nobody has signed in with this name since, false
+	// when it was not. credentialUntil stays as it is, because the certificate
+	// is accepted until then. Missing means unknown.
+	//+optional
+	SignInEnded *bool `json:"signInEnded,omitempty"`
+
 	// IssuedGroups are the groups issued with the last session credential, as
 	// authn issued them (after onlyAllowedGroups and every check, without
 	// authn's own marks). They are valid at most until credentialUntil and are

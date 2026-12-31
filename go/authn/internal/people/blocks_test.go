@@ -140,11 +140,11 @@ func TestUnblock(t *testing.T) {
 // NoteValidAfter writes only where an object exists, and forward only.
 func TestNoteValidAfter(t *testing.T) {
 	m := newMemStore()
-	require.NoError(t, NoteValidAfter(context.Background(), m, "alice", "2026-12-23T10:00:00Z"))
+	require.NoError(t, NoteValidAfter(context.Background(), m, "alice", "2026-12-23T10:00:00Z", false))
 	assert.Empty(t, m.objs, "nothing is written ahead of the person")
 	m.objs["alice"] = &Person{Username: "alice", State: Active}
-	require.NoError(t, NoteValidAfter(context.Background(), m, "alice", "2026-12-23T10:00:00Z"))
-	require.NoError(t, NoteValidAfter(context.Background(), m, "alice", "2026-12-23T09:00:00Z"))
+	require.NoError(t, NoteValidAfter(context.Background(), m, "alice", "2026-12-23T10:00:00Z", false))
+	require.NoError(t, NoteValidAfter(context.Background(), m, "alice", "2026-12-23T09:00:00Z", false))
 	assert.Equal(t, "2026-12-23T10:00:00Z", m.objs["alice"].ValidAfter)
 }
 

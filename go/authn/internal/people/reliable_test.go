@@ -20,6 +20,9 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 )
 
+// signedIn is when a test's sign-in arrives, where it makes no difference.
+var signedIn = at(0, 0)
+
 func at(h, m int) time.Time { return time.Date(2026, 12, 23, h, m, 0, 0, time.UTC) }
 
 // flaky fails its first n writes (Upsert or delete), then is the real store.
@@ -106,7 +109,7 @@ func TestIssuedGroupsLeavesOutMarksAndBoundsTheRest(t *testing.T) {
 func TestIssuedGroupsOptionOnAndOff(t *testing.T) {
 	st, _ := realStore()
 	on := &Recorder{Store: st, IncludeGroups: true, After: never}
-	on.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), []string{"devs", userinfo.HumanGroup, "sre"}, "")
+	on.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, at(12, 0), []string{"devs", userinfo.HumanGroup, "sre"}, "")
 	got, _ := st.Get(context.Background(), "alice")
 	assert.Equal(t, []string{"devs", "sre"}, got.IssuedGroups)
 
@@ -121,12 +124,12 @@ func TestIssuedGroupsOptionOnAndOff(t *testing.T) {
 	got, _ = st.Get(context.Background(), "alice")
 	assert.Empty(t, got.IssuedGroups)
 
-	off.SignedIn(context.Background(), "bob", "oidc", "human", at(12, 0), []string{"devs"}, "")
+	off.SignedIn(context.Background(), "bob", "oidc", "human", signedIn, at(12, 0), []string{"devs"}, "")
 	got, _ = st.Get(context.Background(), "bob")
 	assert.Empty(t, got.IssuedGroups, "never written with the option off")
 
 	// A new sign-in replaces the list with the new groups.
-	on.SignedIn(context.Background(), "alice", "oidc", "human", at(13, 0), []string{"sre"}, "")
+	on.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, at(13, 0), []string{"sre"}, "")
 	got, _ = st.Get(context.Background(), "alice")
 	assert.Equal(t, []string{"sre"}, got.IssuedGroups)
 }
@@ -138,7 +141,7 @@ func TestEverySignInChangesTheObject(t *testing.T) {
 	r := &Recorder{Store: st, After: never}
 	var seen []string
 	for _, until := range []time.Time{at(12, 0), at(13, 0), at(14, 0)} {
-		r.SignedIn(context.Background(), "alice", "oidc", "human", until, []string{"devs"}, "")
+		r.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, until, []string{"devs"}, "")
 		got, err := st.Get(context.Background(), "alice")
 		require.NoError(t, err)
 		seen = append(seen, got.CredentialUntil)
@@ -154,7 +157,7 @@ func TestFailedWriteIsRetriedWithinAMinute(t *testing.T) {
 	clock := &fakeClock{}
 	r := &Recorder{Store: st, After: clock.After, Log: zerolog.Nop()}
 
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil, "")
+	r.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, at(12, 0), nil, "")
 	r.Wait()
 	got, err := real.Get(context.Background(), "alice")
 	require.NoError(t, err)
@@ -175,7 +178,7 @@ func TestRetriesAreBoundedAndTheLastIsLogged(t *testing.T) {
 	hook := zerolog.HookFunc(func(e *zerolog.Event, l zerolog.Level, msg string) { lines = append(lines, msg) })
 	r := &Recorder{Store: st, After: clock.After, Log: zerolog.New(zerolog.Nop()).Hook(hook)}
 
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil, "")
+	r.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, at(12, 0), nil, "")
 	r.Wait()
 	assert.Equal(t, []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second}, clock.waited)
 	assert.Equal(t, 4, st.tries, "the first write and three retries")
@@ -193,9 +196,9 @@ func TestALaterSignInReplacesAPendingOne(t *testing.T) {
 	gate := make(chan time.Time)
 	r := &Recorder{Store: st, After: func(time.Duration) <-chan time.Time { return gate }, Log: zerolog.Nop()}
 
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), []string{"old"}, "") // fails, waits
+	r.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, at(12, 0), []string{"old"}, "") // fails, waits
 	require.Equal(t, 1, r.Pending())
-	r.SignedIn(context.Background(), "alice", "ldap", "human", at(13, 0), []string{"new"}, "") // succeeds
+	r.SignedIn(context.Background(), "alice", "ldap", "human", signedIn, at(13, 0), []string{"new"}, "") // succeeds
 	got, _ := real.Get(context.Background(), "alice")
 	assert.Equal(t, "2026-12-23T13:00:00Z", got.CredentialUntil)
 
@@ -216,9 +219,9 @@ func TestRetryKeepsTheNewestOfEachKind(t *testing.T) {
 	gate := make(chan time.Time, 1)
 	r := &Recorder{Store: st, After: func(time.Duration) <-chan time.Time { return gate }, Log: zerolog.Nop()}
 
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil, "")
+	r.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, at(12, 0), nil, "")
 	r.SteppedUp(context.Background(), "alice", "oidc", "human", at(12, 15))
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(13, 0), nil, "")
+	r.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, at(13, 0), nil, "")
 	gate <- time.Time{}
 	r.Wait()
 	got, err := real.Get(context.Background(), "alice")
@@ -455,23 +458,23 @@ func TestAccountOptionOnAndOff(t *testing.T) {
 		return p.Account
 	}
 	on := &Recorder{Store: st, IncludeAccount: true, After: never}
-	on.SignedIn(ctx, "alice", "oidc", "human", at(12, 0), []string{"devs"}, claim("id-1"))
+	on.SignedIn(ctx, "alice", "oidc", "human", signedIn, at(12, 0), []string{"devs"}, claim("id-1"))
 	assert.Equal(t, Account{"https://idp", "id-1"}, account("alice"))
 	p, _ := st.Get(ctx, "alice")
 	assert.Empty(t, p.IssuedGroups, "one option doesn't switch the other on")
 
 	on.SteppedUp(ctx, "alice", "oidc", "human", at(12, 30))
 	assert.Equal(t, Account{"https://idp", "id-1"}, account("alice"), "a step-up leaves it")
-	on.SignedIn(ctx, "alice", "oidc", "human", at(13, 0), nil, claim("id-2"))
+	on.SignedIn(ctx, "alice", "oidc", "human", signedIn, at(13, 0), nil, claim("id-2"))
 	assert.Equal(t, Account{"https://idp", "id-2"}, account("alice"), "another account with the name")
-	on.SignedIn(ctx, "alice", "ldap", "human", at(14, 0), nil, storage.EncodeClaim(storage.StrategyLDAP, "ldap://x", "uid=a"))
+	on.SignedIn(ctx, "alice", "ldap", "human", signedIn, at(14, 0), nil, storage.EncodeClaim(storage.StrategyLDAP, "ldap://x", "uid=a"))
 	assert.Zero(t, account("alice"), "another strategy removes it")
 
-	on.SignedIn(ctx, "alice", "oidc", "human", at(15, 0), nil, claim("id-2"))
+	on.SignedIn(ctx, "alice", "oidc", "human", signedIn, at(15, 0), nil, claim("id-2"))
 	off := &Recorder{Store: st, After: never}
 	off.SteppedUp(ctx, "alice", "oidc", "human", at(15, 10))
 	assert.Zero(t, account("alice"), "off, the next write removes it")
-	off.SignedIn(ctx, "bob", "oidc", "human", at(12, 0), nil, claim("id-3"))
+	off.SignedIn(ctx, "bob", "oidc", "human", signedIn, at(12, 0), nil, claim("id-3"))
 	assert.Zero(t, account("bob"), "off, never written")
 }
 
@@ -483,7 +486,7 @@ func TestReconcileAccountOnAndOff(t *testing.T) {
 		sessionSecret("bob-clientconfig", "bob", "oidc", humanGroups, "2026-12-23T12:00:00Z"),
 	)
 	// bob signed in again since, with another account: the Secret read is the older one.
-	(&Recorder{Store: st, IncludeAccount: true, After: never}).SignedIn(ctx, "bob", "oidc", "human",
+	(&Recorder{Store: st, IncludeAccount: true, After: never}).SignedIn(ctx, "bob", "oidc", "human", signedIn,
 		time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC), nil, storage.EncodeClaim(storage.StrategyOIDC, "https://idp", "newer"))
 	o := reconcileOpts(st, kc)
 	o.IncludeAccount = true
@@ -539,7 +542,7 @@ func TestABlockedPersonHasNeitherGroupsNorAccount(t *testing.T) {
 	assert.Zero(t, pass().Written, "and nothing differs any more")
 	r := &Recorder{Store: st, IncludeGroups: true, IncludeAccount: true, After: never}
 	r.SteppedUp(ctx, "alice", "oidc", "human", at(12, 0))
-	r.SignedIn(ctx, "alice", "oidc", "human", at(12, 0), []string{"devs"}, storage.EncodeClaim(storage.StrategyOIDC, "https://idp", "id-1"))
+	r.SignedIn(ctx, "alice", "oidc", "human", signedIn, at(12, 0), []string{"devs"}, storage.EncodeClaim(storage.StrategyOIDC, "https://idp", "id-1"))
 	has(false, "after a write that was under way")
 
 	// An object from before this rule loses them at the next pass.
@@ -559,7 +562,7 @@ func TestABlockedPersonHasNeitherGroupsNorAccount(t *testing.T) {
 	require.NoError(t, err)
 	_, err = Unblock(ctx, st, "alice", true, false)
 	require.NoError(t, err)
-	r.SignedIn(ctx, "alice", "oidc", "human", at(13, 0), []string{"devs"}, storage.EncodeClaim(storage.StrategyOIDC, "https://idp", "id-1"))
+	r.SignedIn(ctx, "alice", "oidc", "human", signedIn, at(13, 0), []string{"devs"}, storage.EncodeClaim(storage.StrategyOIDC, "https://idp", "id-1"))
 	has(true, "unblocked and signed in again")
 }
 
@@ -589,4 +592,104 @@ func TestReconcileListsPageByPageAndOnFailureDeletesNothing(t *testing.T) {
 	require.Error(t, err)
 	p, _ := st.Get(context.Background(), "gone")
 	assert.NotNil(t, p)
+}
+
+// status.signInEnded: false from a sign-in on, true once it was ended, false
+// again after the next one, and never lost to a record that comes late.
+func TestSignInEnded(t *testing.T) {
+	ctx := context.Background()
+	st, _ := realStore()
+	r := &Recorder{Store: st, After: never}
+	ended := func() Ended {
+		p, err := st.Get(ctx, "alice")
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		return p.SignInEnded
+	}
+	in := func(arrived time.Time) {
+		r.SignedIn(ctx, "alice", "oidc", "human", arrived, at(23, 0), nil, "")
+	}
+	in(at(10, 0))
+	assert.Equal(t, EndedNo, ended())
+	r.SteppedUp(ctx, "alice", "oidc", "human", at(10, 30))
+	assert.Equal(t, EndedNo, ended(), "a step-up leaves it")
+
+	require.NoError(t, NoteValidAfter(ctx, st, "alice", Stamp(at(11, 0)), true))
+	assert.Equal(t, EndedYes, ended())
+	p, _ := st.Get(ctx, "alice")
+	assert.Equal(t, Stamp(at(23, 0)), p.CredentialUntil, "the certificate is accepted until then")
+	r.SteppedUp(ctx, "alice", "oidc", "human", at(11, 30))
+	assert.Equal(t, EndedYes, ended(), "a step-up leaves it")
+
+	in(at(10, 59)) // the sign-out came between this sign-in and its record
+	assert.Equal(t, EndedYes, ended())
+	in(at(11, 0)) // the first moment that counts
+	assert.Equal(t, EndedNo, ended())
+
+	require.NoError(t, NoteValidAfter(ctx, st, "alice", Stamp(at(10, 0)), false))
+	assert.Equal(t, EndedNo, ended(), "an earlier limit ends nothing")
+
+	_, err := Block(ctx, st, "alice", Stamp(at(12, 0)))
+	require.NoError(t, err)
+	assert.Equal(t, EndedYes, ended())
+	_, err = Unblock(ctx, st, "alice", true, false)
+	require.NoError(t, err)
+	assert.Equal(t, EndedYes, ended(), "an unblock gives no sign-in back")
+
+	// A name nobody signed in with says nothing.
+	_, err = Block(ctx, st, "nobody", Stamp(at(12, 0)))
+	require.NoError(t, err)
+	require.NoError(t, st.Upsert(ctx, "held", func(*Person) *Person { return &Person{State: Reserved} }))
+	require.NoError(t, NoteValidAfter(ctx, st, "held", Stamp(at(12, 0)), true))
+	for _, u := range []string{"nobody", "held"} {
+		p, _ := st.Get(ctx, u)
+		assert.Equal(t, EndedUnknown, p.SignInEnded, u)
+	}
+}
+
+// The reconcile corrects it from the Secret, also on an object that has none.
+func TestReconcileSignInEnded(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, issuedAt, validAfter string
+		want                       Ended
+	}{
+		{"no limit", "2026-12-23T10:00:00Z", "", EndedNo},
+		{"no limit, no issue time", "", "", EndedNo},
+		{"issued before the limit", "2026-12-23T10:00:00Z", "2026-12-23T10:00:01Z", EndedYes},
+		{"issued at the limit", "2026-12-23T10:00:01Z", "2026-12-23T10:00:01Z", EndedNo},
+		{"no issue time", "", "2026-12-23T10:00:01Z", EndedYes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := realStore()
+			sec := sessionSecret("alice-clientconfig", "alice", "oidc", humanGroups, "2026-12-23T12:00:00Z")
+			if tc.issuedAt != "" {
+				sec.Annotations[storage.IssuedAtAnnotation] = tc.issuedAt
+			}
+			if tc.validAfter != "" {
+				sec.Annotations["authn.krateo.io/valid-after"] = tc.validAfter
+			}
+			o := reconcileOpts(st, fake.NewSimpleClientset(sec))
+			require.NoError(t, st.Upsert(ctx, "alice", func(*Person) *Person {
+				return &Person{State: Active, Strategy: "oidc", Principal: "human", CredentialUntil: "2026-12-23T12:00:00Z", ValidAfter: tc.validAfter}
+			}))
+			_, err := Reconcile(ctx, o)
+			require.NoError(t, err)
+			p, _ := st.Get(ctx, "alice")
+			assert.Equal(t, tc.want, p.SignInEnded)
+			res, err := Reconcile(ctx, o)
+			require.NoError(t, err)
+			assert.Zero(t, res.Written, "nothing differs any more")
+
+			// The object knows a newer sign-in than the Secret read: left alone.
+			require.NoError(t, st.Upsert(ctx, "alice", func(cur *Person) *Person {
+				cur.CredentialUntil, cur.SignInEnded = "2026-12-23T13:00:00Z", EndedNo
+				return cur
+			}))
+			_, err = Reconcile(ctx, o)
+			require.NoError(t, err)
+			p, _ = st.Get(ctx, "alice")
+			assert.Equal(t, EndedNo, p.SignInEnded)
+		})
+	}
 }

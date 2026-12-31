@@ -59,7 +59,7 @@ type ReconcileResult struct {
 // certificate is needed, and a stripped Secret says the same.
 type session struct {
 	username, strategy, principal string
-	until                         time.Time
+	until, issuedAt               time.Time
 	groups                        []string
 	account                       Account
 	// validAfter is the Secret's authn.krateo.io/valid-after, as stored ("" for none).
@@ -92,7 +92,7 @@ func readSession(sec *corev1.Secret) (s session, isPerson, named bool) {
 		return session{}, true, false
 	}
 	principal, _ := storage.PrincipalFor(strategy, "")
-	s = session{username: username, strategy: string(strategy), principal: principal, groups: groups, account: AccountOf(ann[storage.ClaimAnnotation])}
+	s = session{username: username, strategy: string(strategy), principal: principal, groups: groups, account: AccountOf(ann[storage.ClaimAnnotation]), issuedAt: storage.IssuedAtOf(sec)}
 	s.blocked = ann[storage.BlockedAnnotation]
 	if v := ann[endpoints.ValidAfterAnnotation]; v != "" {
 		if _, err := time.Parse(time.RFC3339, v); err == nil {
@@ -111,6 +111,7 @@ func readSession(sec *corev1.Secret) (s session, isPerson, named bool) {
 func sameContent(a, b *Person) bool {
 	return a.State == b.State && a.Strategy == b.Strategy && a.Principal == b.Principal &&
 		a.CredentialUntil == b.CredentialUntil && a.StepUpUntil == b.StepUpUntil && a.ValidAfter == b.ValidAfter &&
+		a.SignInEnded == b.SignInEnded &&
 		a.Account == b.Account && slices.Equal(a.IssuedGroups, b.IssuedGroups)
 }
 
@@ -157,6 +158,9 @@ func applySession(s session, includeGroups, includeAccount bool) func(cur *Perso
 			if later, err := endpoints.LaterValidAfter(next.ValidAfter, s.validAfter); err == nil {
 				next.ValidAfter = later
 			}
+		}
+		if !stale {
+			next.SignInEnded = endedAt(s.issuedAt, next.ValidAfter)
 		}
 		if cur != nil && sameContent(cur, &next) {
 			return nil
