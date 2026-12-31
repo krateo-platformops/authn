@@ -81,13 +81,36 @@ jobs:
         run: go/authn/hack/e2e/keycloak/pam-plugin.sh
   # The preflight a new cluster is checked with before authn is installed (go/authn/hack/cluster-check/README.md),
   # proven on kind: it passes on a default cluster, and fails the right check on a signer capped at 1h
-  # and on a network that does not enforce NetworkPolicy. kind is pinned by version and checksum.
-  cluster-check:
-    name: cluster-check (kind)
+  # and on a network that does not enforce NetworkPolicy. The parts of kind-proof.sh run side by side.
+  cluster-check-plan:
+    name: cluster-check plan
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      groups: ${{ steps.groups.outputs.groups }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: shellcheck
+        run: shellcheck -x go/authn/hack/cluster-check/*.sh
+      # One matrix job per entry. Every part of `kind-proof.sh list` is in exactly one; the job "cluster-check (kind)" checks it.
+      # Grouped by duration: ok about 7 minutes, nodes + shortttl about 5, nonp + cilium about 6.
+      - name: groups of parts
+        id: groups
+        run: echo 'groups=["ok", "nodes shortttl", "nonp cilium"]' >> "$GITHUB_OUTPUT"
+  # kind is pinned by version and checksum.
+  cluster-check-parts:
+    name: cluster-check parts (${{ matrix.parts }})
+    needs: cluster-check-plan
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        parts: ${{ fromJSON(needs.cluster-check-plan.outputs.groups) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install kind
@@ -100,7 +123,40 @@ jobs:
           echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
           sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
           kind version
-      - name: shellcheck
-        run: shellcheck -x go/authn/hack/cluster-check/*.sh
       - name: cluster-check on kind (positive and negative runs)
-        run: go/authn/hack/cluster-check/kind-proof.sh
+        env:
+          PARTS: ${{ matrix.parts }}
+        run: |
+          rc=0
+          for part in $PARTS; do go/authn/hack/cluster-check/kind-proof.sh "$part" || rc=1; done
+          exit "$rc"
+  # The one result of the cluster check, under the name a ruleset may require. It runs always, because GitHub counts a
+  # skipped required check as passed.
+  cluster-check:
+    name: cluster-check (kind)
+    needs: [cluster-check-plan, cluster-check-parts]
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: every part ran and passed
+        env:
+          PLAN_RESULT: ${{ needs.cluster-check-plan.result }}
+          PARTS_RESULT: ${{ needs.cluster-check-parts.result }}
+          MATRIX: ${{ needs.cluster-check-plan.outputs.groups }}
+        run: |
+          set -euo pipefail
+          if [[ $PLAN_RESULT != success || $PARTS_RESULT != success ]]; then
+            echo "::error::cluster-check: plan $PLAN_RESULT, parts $PARTS_RESULT"; exit 1
+          fi
+          # sorted but not deduplicated: a part that is missing, unknown or listed twice differs
+          want=$(go/authn/hack/cluster-check/kind-proof.sh list | sort)
+          got=$(jq -r '.[]' <<<"$MATRIX" | tr ' ' '\n' | sort)
+          if [[ $want != "$got" ]]; then
+            echo "::error::the matrix does not cover exactly the parts of kind-proof.sh list"
+            diff <(echo "$want") <(echo "$got") || true
+            exit 1
+          fi

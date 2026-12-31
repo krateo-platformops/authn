@@ -18,6 +18,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/krateo-platformops/authn/apis/core"
+	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/routes/discovery"
 	"github.com/krateo-platformops/authn/internal/routes/exchange"
@@ -64,6 +65,8 @@ func oauthOptions(t *testing.T, clients bool) routeOptions {
 		PAM: &PAMConfig{CredentialsNamespace: "krateo-pam-credentials", Grants: noGrants{}, Store: noStore{}, Issuer: noIssuer{}},
 		// So is the audience exchange.
 		AudienceExchange: &exchange.Config{Audiences: []exchange.Audience{{Audience: "krateo-test", TTL: time.Minute, StepUpMaxAge: time.Minute}}},
+		// And moving a username.
+		UsernameMove: &UsernameMoveConfig{Record: func(*http.Request, auditlog.MoveRecord) {}},
 	}
 	if clients {
 		o.OAuthClients = []token.Client{{ClientID: "ci", Username: "ci", Groups: []string{"ci"}, Principal: "service",

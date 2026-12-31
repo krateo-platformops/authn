@@ -1110,6 +1110,273 @@
         ]
       }
     },
+    "/usernames/move": {
+      "post": {
+        "summary": "Move a username to a new account of the same person",
+        "tags": [
+          "login"
+        ],
+        "responses": {
+          "200": {
+            "description": "moved true: the username belongs to the new account, and every sign-in of the old one was ended. moved false without dryRun: it belonged to the new account already, and whatever an earlier call left was finished. With dryRun nothing is written, and the answer says what comes with the username.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "moved"
+                  ],
+                  "properties": {
+                    "moved": {
+                      "type": "boolean"
+                    },
+                    "otherName": {
+                      "type": "boolean",
+                      "description": "Only true, and only with a move: the username was moved, and the new account has another username too, which something else gave it at the same time."
+                    },
+                    "note": {
+                      "type": "string",
+                      "description": "What to do about otherName, or that authn can't tell whether there is another username."
+                    },
+                    "dryRun": {
+                      "type": "boolean",
+                      "description": "With dryRun only, as all that follows."
+                    },
+                    "bindings": {
+                      "type": "object",
+                      "description": "The RoleBindings and ClusterRoleBindings that name the username.",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "description": "All of them."
+                        },
+                        "items": {
+                          "type": "array",
+                          "maxItems": 100,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "ClusterRoleBinding",
+                                  "RoleBinding"
+                                ]
+                              },
+                              "namespace": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string",
+                                "description": "Role/<name> or ClusterRole/<name>."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "signInOpen": {
+                      "type": "boolean",
+                      "description": "A credential of a sign-in is stored; the move ends it."
+                    },
+                    "blocked": {
+                      "type": "boolean",
+                      "description": "Always false: for a blocked person the answer is 409 MoveUserBlocked."
+                    },
+                    "notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What the administrator has to check, because authn can't."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: the body is not as described. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "token_missing, token_invalid, or SessionEnded: the administrator's own sign-in was ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "stepup_missing, stepup_stale, AccountBlocked, MoveNotAllowed (the caller doesn't have the verb move on people.person.authn.krateo.io for this person) or MoveOwnAccount.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was written: MoveFromMismatch, MoveNotHeld, MoveToHasName, MoveToNotConfigured, MoveLookupIncomplete, MoveUserBlocked, NotAPerson or NameReserved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "NameInvalid: the username is not one authn issues.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "UsernameMoveFailed: authn couldn't decide, or stopped part of the way. Repeat the same call after Retry-After; it finishes the job.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        },
+        "description": "Served only when usernames.move.enabled is set. Only for a new account of the SAME person: whoever signs in with it gets everything the username has, and authn can't check who it is. The new account has to sign in with this same username (oidc: its preferred_username): the move doesn't map an account to a name. A client certificate the old account already has works until it expires. The Authorization bearer is the administrator's own step-up token (group krateo:loa:2 and an auth_time within usernames.move.stepUpMaxAge). Nobody can move their own username, or one to their own account.",
+        "operationId": "moveUsername",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "username",
+                  "from",
+                  "to",
+                  "reason"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "maxLength": 253
+                  },
+                  "from": {
+                    "type": "object",
+                    "description": "The account that has the username today.",
+                    "additionalProperties": false,
+                    "required": [
+                      "strategy",
+                      "issuer",
+                      "subject"
+                    ],
+                    "properties": {
+                      "strategy": {
+                        "type": "string",
+                        "enum": [
+                          "oidc",
+                          "ldap",
+                          "oauth",
+                          "basic"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "description": "oidc: the issuer exactly as the ID token has it (iss). ldap, oauth: the configuration's name. basic: the User's namespace."
+                      },
+                      "subject": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "description": "oidc: sub. ldap: the DN. oauth: the subject. basic: the User's name."
+                      }
+                    }
+                  },
+                  "to": {
+                    "type": "object",
+                    "description": "The person's new account.",
+                    "additionalProperties": false,
+                    "required": [
+                      "strategy",
+                      "issuer",
+                      "subject"
+                    ],
+                    "properties": {
+                      "strategy": {
+                        "type": "string",
+                        "enum": [
+                          "oidc",
+                          "ldap",
+                          "oauth"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "description": "oidc: the issuer exactly as the ID token has it (iss). ldap, oauth: the configuration's name. basic: the User's namespace."
+                      },
+                      "subject": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "description": "oidc: sub. ldap: the DN. oauth: the subject. basic: the User's name."
+                      }
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "account_recreated",
+                      "provider_changed",
+                      "other"
+                    ]
+                  },
+                  "reference": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/#-]{1,64}$",
+                    "description": "Your own ticket number, for the audit record. Not a text, and nothing about the person."
+                  },
+                  "dryRun": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Make every check and write nothing. true or false: null is refused."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/logout": {
       "post": {
         "summary": "Sign out: a person ends all of their own sign-ins, on every device",

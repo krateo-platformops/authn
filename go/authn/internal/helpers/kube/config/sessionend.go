@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/krateo-platformops/authn/apis/core"
@@ -25,6 +26,16 @@ var errSessionEnded = errors.New("this sign-in was ended while you were signing 
 
 // errAccountBlocked is the whole text answered for a blocked person.
 var errAccountBlocked = errors.New("this account is blocked: no sign-in is accepted until it is lifted")
+
+// endedWhileUnderWay is the refusal of a sign-in that was ended (valid-after
+// limit) after its request arrived. Somebody who signed out and straight back in
+// can still be ahead of the limit: Retry-After says when a new sign-in is
+// accepted.
+func endedWhileUnderWay(strategy storage.Strategy, limit time.Time, log zerolog.Logger) error {
+	log.Warn().Str("strategy", string(strategy)).Str("refusal", string(RefusalSessionEnded)).Msg("sign-in ended while under way")
+	return refused(RefusalSessionEnded, status.CauseError{Code: http.StatusUnauthorized, Cause: status.CauseSessionEnded,
+		Err: errSessionEnded, RetryAfter: max(0, time.Until(limit))})
+}
 
 // checkBlocked refuses a blocked person, before anything is minted. Only a
 // person is looked up: a service identity has no Person object. A read that
@@ -53,25 +64,41 @@ func (g *kubeconfigGenerator) checkBlocked(strategy storage.Strategy, user useri
 	return nil
 }
 
-// checkBlockedAfter is checkBlocked once the credential is written: a block set
-// while the sign-in was under way takes the credential back (the strip), and
-// the sign-in is refused. If the strip fails the sign-in is refused all the
-// same, as a failure the caller of "end" repeats.
-func (g *kubeconfigGenerator) checkBlockedAfter(strategy storage.Strategy, user userinfo.Info, w storage.Written, log zerolog.Logger) error {
+// checkAfterWrite is the last check of a sign-in or step-up, once the credential
+// is written: a block set, or an "end" that ran, since the request arrived
+// refuses it and takes the credential back (the strip). If the strip of a
+// blocked person's credential fails the sign-in is refused all the same, as a
+// failure the caller of "end" repeats.
+//
+// The token is signed right after it, with nothing slow in between: an "end"
+// sets valid-after a second or two ahead, so a token signed at once is older
+// than an end this check just missed. That is why the sign-in is recorded only
+// then (Issued.Record).
+func (g *kubeconfigGenerator) checkAfterWrite(strategy storage.Strategy, user userinfo.Info, arrived time.Time, w storage.Written, log zerolog.Logger) error {
 	err := g.checkBlocked(strategy, user, log)
 	if err == nil && w.Blocked {
 		// The Secret was blocked between the guard's read and the write.
 		err = refused(RefusalAccountBlocked, status.Refused(status.CauseAccountBlocked, errAccountBlocked))
 	}
 	if err == nil {
+		// Last: a slow answer about the block must not come after it.
+		err = g.checkEndedSince(strategy, user, arrived, w, log)
+	}
+	if err == nil {
 		return nil
 	}
-	if RefusalOf(err) != RefusalAccountBlocked {
+	if RefusalOf(err) == "" {
 		// Unreadable: the credential is written and nobody knows whether the
-		// person is blocked: take it back, and refuse.
-		log.Warn().Msg("the credential is taken back: the person's block couldn't be read after it was written")
+		// person is blocked or the sign-in ended: take it back, and refuse.
+		log.Warn().Msg("the credential is taken back: the person's block or session couldn't be read after it was written")
 	}
-	if terr := g.takeBack(context.Background(), user.GetUserName(), w); terr != nil {
+	ended := RefusalOf(err) == RefusalSessionEnded
+	if terr := g.takeBack(context.Background(), user.GetUserName(), w, ended); terr != nil {
+		if ended {
+			// No token is issued for it, and a repeat of the "end" takes it out.
+			log.Error().Err(terr).Msg("the credential of an ended sign-in couldn't be taken back")
+			return err
+		}
 		log.Error().Err(terr).Msg("the credential of a blocked sign-in couldn't be taken back")
 		return status.CauseError{Code: http.StatusServiceUnavailable, Cause: status.CauseIssuanceFailed,
 			Err: errors.New("the sign-in can't be completed now: try again"), Private: terr, RetryAfter: 2 * time.Second}
@@ -79,11 +106,60 @@ func (g *kubeconfigGenerator) checkBlockedAfter(strategy storage.Strategy, user 
 	return err
 }
 
+// checkEndedSince refuses a person's sign-in that was ended, or the person
+// blocked, after it arrived, by what the person's session Secrets and the Secret
+// w just written say now. It is the rule Put applies before it writes: a
+// valid-after later than the arrival. A read that fails is refused 503, as an
+// unreadable block is; a valid-after that can't be read counts as an end. Only a
+// person's: a service's sign-in is not ended.
+func (g *kubeconfigGenerator) checkEndedSince(strategy storage.Strategy, user userinfo.Info, arrived time.Time, w storage.Written, log zerolog.Logger) error {
+	if !isPersonStrategy(strategy) {
+		return nil
+	}
+	names := g.naming.SessionNames(user.GetUserName())
+	if !slices.Contains(names, w.Name) {
+		names = append(slices.Clone(names), w.Name) // a step-up's
+	}
+	var held []*corev1.Secret
+	for _, n := range names {
+		sec, err := g.lookup.Secret(context.Background(), n)
+		if err != nil {
+			log.Warn().Str("strategy", string(strategy)).Err(err).Msg("sign-in refused: the person's session couldn't be read")
+			return status.CauseError{Code: http.StatusServiceUnavailable, Cause: status.CauseIssuanceFailed,
+				Err: errors.New("the sign-in can't be completed now: try again"), Private: err, RetryAfter: 2 * time.Second}
+		}
+		if sec != nil && g.naming.Owns(sec, user.GetUserName()) {
+			held = append(held, sec)
+		}
+	}
+	if secretsBlocked(held) {
+		log.Warn().Str("strategy", string(strategy)).Str("refusal", string(RefusalAccountBlocked)).Msg("sign-in refused: the account is blocked")
+		return refused(RefusalAccountBlocked, status.Refused(status.CauseAccountBlocked, errAccountBlocked))
+	}
+	ended, until := false, time.Time{}
+	for _, sec := range held {
+		switch endpoints.CheckValidAfter(sec, arrived) {
+		case endpoints.ValidAfterEnded, endpoints.ValidAfterUnreadable:
+			ended = true
+			// The zero time for one that can't be read: no Retry-After.
+			if limit, _ := time.Parse(time.RFC3339, sec.GetAnnotations()[endpoints.ValidAfterAnnotation]); limit.After(until) {
+				until = limit
+			}
+		}
+	}
+	if ended {
+		return endedWhileUnderWay(strategy, until, log)
+	}
+	return nil
+}
+
 // takeBack strips the credential just written for username
 // (storage.StripCredential), with the Secret's own resourceVersion read, retried
 // after a conflict. The username goes on the Secret with it: without the
-// certificate, and with legacy naming, nothing else says whose it is.
-func (g *kubeconfigGenerator) takeBack(ctx context.Context, username string, w storage.Written) error {
+// certificate, and with legacy naming, nothing else says whose it is. With
+// unchanged it takes back only the Secret as w wrote it: after an "end", what was
+// written since is the end itself or a newer sign-in, which checks for itself.
+func (g *kubeconfigGenerator) takeBack(ctx context.Context, username string, w storage.Written, unchanged bool) error {
 	var err error
 	for attempt := 0; attempt < 4; attempt++ {
 		var have *corev1.Secret
@@ -96,6 +172,9 @@ func (g *kubeconfigGenerator) takeBack(ctx context.Context, username string, w s
 		}
 		if w.UID != "" && string(have.UID) != w.UID {
 			return nil // another Secret since: not the one written here
+		}
+		if unchanged && have.ResourceVersion != w.ResourceVersion {
+			return nil
 		}
 		if !storage.HasCredential(have) {
 			return nil
@@ -167,15 +246,26 @@ func checkHeld(held []*corev1.Secret, iat time.Time) error {
 // ones the username owns, and with legacy naming a claimed one too. No Secret is
 // no limit.
 func CheckTokenEnded(ctx context.Context, lookup NameLookup, naming storage.Naming, username string, iat time.Time) error {
+	_, err := CheckTokenAndCredentialEnded(ctx, lookup, naming, username, iat, time.Time{})
+	return err
+}
+
+// CheckTokenAndCredentialEnded is CheckTokenEnded, and from the same read whether
+// the stored credential that would serve the token, issued at issuedAt, was ended
+// (authn#321). The two can differ: an "end" with a before that lies between them
+// voids the older one only. One that doesn't say when it was issued (the zero
+// time) counts as ended. When the Secrets can't be read, credentialEnded is
+// false and says nothing.
+func CheckTokenAndCredentialEnded(ctx context.Context, lookup NameLookup, naming storage.Naming, username string, iat, issuedAt time.Time) (credentialEnded bool, err error) {
 	if lookup == nil {
-		return status.CauseError{Code: http.StatusServiceUnavailable, Cause: status.CauseIssuanceFailed,
+		return false, status.CauseError{Code: http.StatusServiceUnavailable, Cause: status.CauseIssuanceFailed,
 			Err: errors.New("the request can't be completed now: try again"), Private: errors.New("no lookup to read the person's session")}
 	}
 	own, err := ownSessionSecrets(ctx, lookup, naming, username)
 	if err != nil {
-		return unreadableSession(err)
+		return false, unreadableSession(err)
 	}
-	return checkHeld(own, iat)
+	return issuedAt.IsZero() || checkHeld(own, issuedAt) != nil, checkHeld(own, iat)
 }
 
 // ownSessionSecrets are the username's session Secrets under every name it

@@ -86,7 +86,10 @@ var textFields = map[string]textField{
 
 	"usernames.refusedPrefixes[]":   {values: `{"usernames":{"refusedPrefixes":[$T]}}`},
 	"usernames.refusedParts[]":      {values: `{"usernames":{"refusedParts":[$T]}}`},
+	"usernames.move.stepUpMaxAge":   {values: `{"usernames":{"move":{"enabled":true,"stepUpMaxAge":$T}}}`},
 	"secondFactor.requiredGroups[]": {values: `{"secondFactor":{"requiredGroups":[$T]}}`},
+	"oneInstallation.mode":          {values: `{"oneInstallation":{"mode":$T}}`},
+	"oneInstallation.takeOverFrom":  {values: `{"oneInstallation":{"takeOverFrom":$T}}`, name: true},
 	"loginTimes.namespace":          {values: `{"loginTimes":{"namespace":$T}}`, name: true},
 	"people.namespace":              {values: `{"people":{"namespace":$T}}`, name: true},
 	"publicURL":                     {values: `{"publicURL":$T}`},

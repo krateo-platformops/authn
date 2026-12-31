@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # CI proof for cluster-check.sh, on kind clusters (needs docker, kind, kubectl, openssl).
 #
-#   go/authn/hack/cluster-check/kind-proof.sh
+#   go/authn/hack/cluster-check/kind-proof.sh          every part, one after another
+#   go/authn/hack/cluster-check/kind-proof.sh <part>   one part
+#   go/authn/hack/cluster-check/kind-proof.sh list     the names of the parts
+#
+# A part creates and deletes its own cluster and needs no other part, so CI runs them side by side.
+# A new part is a part_<name> function, its name in PARTS and in the case at the end (and in the CI workflows' groups).
 #
 # A check script that can't fail proves nothing, so this runs it on several clusters and asserts on
 # the specific lines, not only the exit code:
@@ -15,7 +20,20 @@
 #   nodes     a control plane and two workers: C5 PASSes with both paths tested, server and a denied client on different nodes.
 #   nonp      a plain CNI config instead of kindnet, which enforces no policy: C5 FAILs "NetworkPolicy is not enforced",
 #             the rest PASS, exit 1.
+#   cilium    Cilium as the CNI: every check PASSes, and the note says the apiserver is reachable by port only.
 set -uo pipefail
+
+PARTS="ok nodes shortttl nonp cilium"
+if [[ $# -gt 1 ]]; then echo "kind-proof.sh: at most one argument" >&2; exit 2; fi
+if [[ $# -eq 1 ]]; then
+  # shellcheck disable=SC2086 # one name per line
+  if [[ $1 == list ]]; then printf '%s\n' $PARTS; exit 0; fi
+  # A whole word of PARTS: "" and "ok nodes" are not names.
+  if [[ -z $1 || $1 == *[[:space:]]* || " $PARTS " != *" $1 "* ]]; then echo "kind-proof.sh: unknown part '$1' (parts: $PARTS)" >&2; exit 2; fi
+  RUN=$1
+else
+  RUN=$PARTS
+fi
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 CHECK=$HERE/cluster-check.sh
@@ -81,6 +99,7 @@ run_check() { # cluster, then arguments for the script; writes $T/<cluster>.out,
   RC=${PIPESTATUS[0]}
 }
 
+part_ok() {
 step "ok: a default kind cluster passes"
 if make_cluster ok; then
   run_check ok --timeout 120s
@@ -134,7 +153,9 @@ if make_cluster ok; then
   expect "$T/ok.out" '^CLUSTER CHECK: FAIL$' "the last verdict is FAIL"
   kind delete cluster --name ok >/dev/null 2>&1
 fi
+}
 
+part_nodes() {
 step "nodes: a control plane and two workers; the clients are placed on both paths"
 cat > "$T/nodes.yaml" <<'YAML'
 kind: Cluster
@@ -156,7 +177,9 @@ if make_cluster nodes "$T/nodes.yaml"; then
   if [[ -n $SRV && -n $FAR && $SRV != "$FAR" ]]; then echo "  ok: the server ($SRV) and a denied client ($FAR) ran on different nodes"; else bad "server '$SRV' and denied-other '$FAR' are not on different nodes"; fi
   kind delete cluster --name nodes >/dev/null 2>&1
 fi
+}
 
+part_shortttl() {
 step "shortttl: a signer capped at 1h fails C2 and only C2"
 cat > "$T/shortttl.yaml" <<'YAML'
 kind: Cluster
@@ -179,7 +202,9 @@ if make_cluster shortttl "$T/shortttl.yaml"; then
   expect_passes_except "$T/shortttl.out" ""
   kind delete cluster --name shortttl >/dev/null 2>&1
 fi
+}
 
+part_nonp() {
 step "nonp: a network that does not enforce NetworkPolicy fails C5 and only C5"
 # kind's own kindnetd has no switch for its NetworkPolicy engine, so this cluster has no kindnet at
 # all: the node gets the plain CNI config old kindnet wrote (ptp + host-local, from the node's pod
@@ -222,7 +247,9 @@ JSON
   expect "$T/nonp.out" '^CLUSTER CHECK: FAIL$' "the last verdict is FAIL"
   kind delete cluster --name nonp >/dev/null 2>&1
 fi
+}
 
+part_cilium() {
 step "cilium: a CNI whose apiserver endpoint can have the host identity"
 # Pinned: the chart version and the sha256 of its tarball; the chart pins its images by digest.
 CILIUM_VERSION=1.20.6
@@ -256,6 +283,18 @@ if curl -fsSL -o "$T/cilium.tgz" "https://helm.cilium.io/cilium-$CILIUM_VERSION.
 else
   bad "download or checksum of the cilium chart"
 fi
+}
+
+for part in $RUN; do
+  case $part in
+    ok) part_ok ;;
+    nodes) part_nodes ;;
+    shortttl) part_shortttl ;;
+    nonp) part_nonp ;;
+    cilium) part_cilium ;;
+    *) bad "part $part is listed and never run" ;;
+  esac
+done
 
 echo
 if [[ $FAILED -eq 0 ]]; then echo "cluster-check proof: all assertions held"; exit 0; fi

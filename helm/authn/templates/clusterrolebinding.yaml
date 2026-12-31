@@ -4,6 +4,11 @@ metadata:
   name: {{ printf "%s-%s" (include "authn.fullname" .) .Release.Namespace | quote }}
   labels:
     {{- include "authn.labels" . | nindent 4 }}
+  {{- /* authn finds the installations on a cluster by this binding: its helm.sh/chart label, its subject's namespace and its age. */}}
+  {{- with (.Values.oneInstallation).takeOverFrom }}
+  annotations:
+    authn.krateo.io/take-over-from: {{ . | quote }}
+  {{- end }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole

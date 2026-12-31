@@ -117,6 +117,20 @@ data:
   {{- with (.Values.usernames).refusedParts }}
   AUTHN_USERNAMES_REFUSED_PARTS: {{ . | toJson | quote }}
   {{- end }}
+  {{- /* Moving a username (usernames.move): off, nothing is rendered, and the ConfigMap stays the same. */}}
+  {{- range $k := list "AUTHN_USERNAMES_MOVE_ENABLED" "AUTHN_USERNAMES_MOVE_STEPUP_MAX_AGE" }}
+  {{- if hasKey ($.Values.env | default dict) $k }}
+  {{- fail (printf "env.%s is set: set usernames.move instead, which renders it (a ConfigMap can't hold the key twice)" $k) }}
+  {{- end }}
+  {{- end }}
+  {{- with (.Values.usernames).move }}
+  {{- if .enabled }}
+  AUTHN_USERNAMES_MOVE_ENABLED: "true"
+  {{- with .stepUpMaxAge }}
+  AUTHN_USERNAMES_MOVE_STEPUP_MAX_AGE: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
   {{- /* The sign-ins worked on at a time: see values.yaml, signInLimit. Without a limit nothing is rendered. */}}
   {{- range $k := list "AUTHN_SIGNIN_LIMIT_PEOPLE" "AUTHN_SIGNIN_LIMIT_SERVICES" }}
   {{- if hasKey ($.Values.env | default dict) $k }}
@@ -128,6 +142,13 @@ data:
   {{- end }}
   {{- with (.Values.signInLimit).services }}
   AUTHN_SIGNIN_LIMIT_SERVICES: {{ . | int64 | quote }}
+  {{- end }}
+  {{- /* One authn per cluster: see values.yaml, oneInstallation. Off, nothing is rendered. */}}
+  {{- if hasKey ($.Values.env | default dict) "AUTHN_ONE_INSTALLATION_MODE" }}
+  {{- fail "env.AUTHN_ONE_INSTALLATION_MODE is set: set oneInstallation.mode instead, which renders it (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if ne ((.Values.oneInstallation).mode | default "off") "off" }}
+  AUTHN_ONE_INSTALLATION_MODE: {{ .Values.oneInstallation.mode | quote }}
   {{- end }}
   # The groups whose holders must prove a second factor: see values.yaml, secondFactor.
   {{- if hasKey ($.Values.env | default dict) "AUTHN_SECOND_FACTOR_REQUIRED_GROUPS" }}

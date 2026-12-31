@@ -232,6 +232,42 @@ name or, for a family, a prefix ending in `:`. Names under `system:` are refused
 `groups.requireFullPath` on, every group an identity source sends has a `/`, so none of these can
 be sent by one at all; an LDAPConfig's `spec.groupPrefix` gives LDAP groups theirs.
 
+### Who may move a username
+
+With `usernames.move.enabled`, `POST /usernames/move` moves a username to a new account of the same person
+([behavior](./behavior.md#moving-a-name-to-a-new-identity)). authn asks Kubernetes whether the caller has the verb `move` on
+`people.person.authn.krateo.io`, with the username and groups of the caller's step-up token. The chart gives it to nobody. A rule with the
+verb `*` on this resource, such as `cluster-admin`, has it already.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: move-usernames
+rules:
+  - apiGroups: ["person.authn.krateo.io"]
+    resources: ["people"]
+    verbs: ["move"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: move-usernames
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: move-usernames
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: identity-admins
+```
+
+Whoever has this right can give anybody's username, with all its rights, to another account: bind it to as few people as possible.
+With `people.namespace` set, a RoleBinding in that namespace is enough; without it, only a ClusterRoleBinding counts.
+
+authn itself gets `create` on `subjectaccessreviews.authorization.k8s.io`, only while the setting is on.
+
 ### Who may write Users and ServiceAccount mappings
 
 A `User` or a ServiceAccount mapping carries groups, and RBAC can't say which groups somebody may write into one. `groups.writers`

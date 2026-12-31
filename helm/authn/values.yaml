@@ -564,6 +564,15 @@ groups:
 usernames:
   refusedPrefixes: []
   refusedParts: []
+  # POST /usernames/move, on the public surface: an administrator moves a username to a new account of the
+  # same person, for example after the account was created again at the identity provider. Off by default.
+  # On, authn may also create SubjectAccessReviews: it asks the cluster whether the caller has the verb
+  # "move" on people.person.authn.krateo.io. The chart gives that right to nobody; docs/rbac.md has an
+  # example. The caller needs a step-up sign-in no older than stepUpMaxAge (at most 1h). Set these values,
+  # never the env variables AUTHN_USERNAMES_MOVE_ENABLED and AUTHN_USERNAMES_MOVE_STEPUP_MAX_AGE.
+  move:
+    enabled: false
+    stepUpMaxAge: 5m
 
 # The second factor (authn#255). A person with a group listed here gets a credential only when
 # their sign-in PROVED a second factor: the claim of the identity provider's validated token (the
@@ -607,6 +616,16 @@ secondFactor:
 signInLimit:
   people: 0
   services: 0
+
+# One authn per cluster: a second installation reports it and doesn't issue. An installation is a namespace; the
+# first is the one whose ClusterRoleBinding is the oldest. authn needs no more rights for it (docs/behavior.md).
+#   mode:         off (nothing is checked), report (the second one says so in its log and its metric, and issues) or
+#                 refuse (it doesn't start; one that already runs is never stopped). Use report first.
+#   takeOverFrom: the namespace of the installation this one takes over from, for a handover. Empty otherwise.
+# Set mode here, never env.AUTHN_ONE_INSTALLATION_MODE: the chart refuses it.
+oneInstallation:
+  mode: "off"
+  takeOverFrom: ""
 
 ingress:
   enabled: false

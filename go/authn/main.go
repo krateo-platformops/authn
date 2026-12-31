@@ -41,6 +41,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/jwks"
 	"github.com/krateo-platformops/authn/internal/routes/pam"
 	"github.com/krateo-platformops/authn/internal/routes/token"
+	"github.com/krateo-platformops/authn/internal/routes/usernames"
 	"github.com/krateo-platformops/authn/internal/signinlimit"
 	"github.com/krateo-platformops/authn/internal/stepupsweep"
 	"github.com/krateo-platformops/authn/internal/telemetry"
@@ -170,8 +171,14 @@ func main() {
 		"the same for services: /serviceaccount/login, /delegate and /token (0: no limit)")
 	pamTokenTTL := flag.Duration("pam-token-ttl", env.Duration("AUTHN_PAM_TOKEN_TTL", pam.DefaultTokenTTL),
 		"longest life of a break-glass token (never past its grant)")
+	usernamesMove := flag.Bool("usernames-move-enabled", env.Bool("AUTHN_USERNAMES_MOVE_ENABLED", false),
+		"serve POST /usernames/move: an administrator with the right to it moves a username to a new identity of the same person")
+	usernamesMoveStepUpMaxAge := flag.Duration("usernames-move-stepup-max-age", env.Duration("AUTHN_USERNAMES_MOVE_STEPUP_MAX_AGE", usernames.DefaultMoveStepUpMaxAge),
+		"how old the administrator's step-up may be for moving a username (at most 1h)")
 	requireFullPath := flag.Bool("require-full-path", env.Bool("AUTHN_REQUIRE_FULL_PATH", false),
 		"refuse an identity source's group that doesn't start with \"/\" (groups.requireFullPath)")
+	oneInstallation := flag.String("one-installation-mode", env.String(envOneInstallation, ""),
+		"what this authn does when another installation is the first on the cluster: off (nothing is checked), report, or refuse (it doesn't start)")
 	publicURL := flag.String("public-url", env.String("AUTHN_PUBLIC_URL", ""),
 		"the public URL authn is served at: the issuer and endpoints of GET /.well-known/oauth-authorization-server are absolute under it, and a client assertion must be addressed to <url>/token; https only; required when clients are declared")
 
@@ -266,6 +273,13 @@ func main() {
 	}
 	if err != nil {
 		log.Fatal().Err(err).Msg("resolving kubeconfig for rest client")
+	}
+
+	// One authn per cluster (oneInstallation.mode): before anything is issued or
+	// written, authn's own certificate included.
+	installationGuard, err := startOneInstallation(context.Background(), cfg, *oneInstallation, log)
+	if err != nil {
+		log.Fatal().Err(err).Msg("one authn installation per cluster")
 	}
 
 	// How session Secrets are named (authn#140). Off, authn behaves as it
@@ -458,6 +472,11 @@ func main() {
 		log.Info().Str("namespace", *pamNamespace).Msg("break-glass exchange served at POST /pam/exchange")
 	}
 
+	if *usernamesMove {
+		ro.UsernameMove = &UsernameMoveConfig{StepUpMaxAge: *usernamesMoveStepUpMaxAge, PeopleNamespace: *peopleNamespace}
+		log.Info().Msg("moving a username to a new identity served at POST /usernames/move")
+	}
+
 	// An OIDCConfig with no issuer refuses every login (#50). Name each one at
 	// startup so the cause is visible before the first user hits it.
 	if names, err := resolvers.OIDCConfigsWithoutIssuer(context.Background(), cfg); err != nil {
@@ -501,6 +520,9 @@ func main() {
 
 	// The summaries of ended flood windows of refused sign-ins (authn#254).
 	go auditRec.Run(ctx)
+
+	// Whether another installation has come, for the log and the metric.
+	go installationGuard.Run(ctx)
 
 	// Every replica serves ServiceAccount logins, so each has its own index.
 	go mappingIndex.Run(ctx, cfg)

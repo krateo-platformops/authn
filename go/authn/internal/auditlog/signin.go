@@ -194,9 +194,15 @@ func (r *Recorder) Refused(req *http.Request, a Attempt) {
 	}
 	r.request(req, &ev, keep)
 
-	// The same cheap work on every path; what is left (the flood limit and the
-	// emit) runs independently of the handler, which does not wait for it, so
-	// nothing of it delays the answer. Nothing of req is read from here on.
+	r.handOff(ctx, ev, reason)
+}
+
+// handOff writes ev, or counts it when the flood limit applies to reason.
+//
+// The same cheap work on every path; what is left (the flood limit and the
+// emit) runs independently of the handler, which does not wait for it, so
+// nothing of it delays the answer.
+func (r *Recorder) handOff(ctx context.Context, ev audit.Event, reason string) {
 	at := r.lim.now()
 	limit := limited(reason) && r.lim != nil
 	r.wg.Add(1)

@@ -51,6 +51,8 @@ func TestEverySignInIsRecordedOnThePerson(t *testing.T) {
 			l := &personLog{}
 			issued, err := withPeople(t, l).Generate(strategy, person("alice", strategy))
 			require.NoError(t, err)
+			assert.Empty(t, l.events, "recorded once the token is signed")
+			issued.Record()
 			require.Len(t, l.events, 1)
 			assert.Equal(t, personEvent{"sign-in", "alice", string(strategy), "human", issued.NotAfter, []string{"devs", userinfo.HumanGroup}}, l.events[0])
 			assert.False(t, issued.NotAfter.IsZero())
@@ -63,6 +65,8 @@ func TestStepUpIsRecordedOnThePerson(t *testing.T) {
 	l := &personLog{}
 	issued, err := withPeople(t, l).GenerateStepUp(storage.StrategyOIDC, userinfo.NewStepUpUser(person("alice", storage.StrategyOIDC), 2), 15*time.Minute)
 	require.NoError(t, err)
+	assert.Empty(t, l.events, "recorded once the token is signed")
+	issued.Record()
 	require.Len(t, l.events, 1)
 	assert.Equal(t, personEvent{"step-up", "alice", "oidc", "human", issued.NotAfter, nil}, l.events[0])
 }
@@ -75,17 +79,21 @@ func TestOnlyASuccessfulSignInOfAPersonIsRecorded(t *testing.T) {
 
 	svc := userinfo.NewDefaultUser("svc", "random", []string{"devs"}, nil)
 	svc.Subject = userinfo.Subject{Issuer: "idp", ID: "svc-sub"}
-	_, err := gen.Generate(storage.StrategyServiceAccount, svc)
+	issued, err := gen.Generate(storage.StrategyServiceAccount, svc)
 	require.NoError(t, err)
+	issued.Record()
 	assert.Empty(t, l.events, "a service identity is not a person")
 
-	_, err = gen.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC), Admit(func(userinfo.Info) error { return errors.New("no") }))
+	issued, err = gen.Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC), Admit(func(userinfo.Info) error { return errors.New("no") }))
 	require.Error(t, err)
-	_, err = gen.GenerateStepUp(storage.StrategyOIDC, userinfo.NewStepUpUser(person("alice", storage.StrategyOIDC), 2), 15*time.Minute,
+	assert.Nil(t, issued.Record)
+	issued, err = gen.GenerateStepUp(storage.StrategyOIDC, userinfo.NewStepUpUser(person("alice", storage.StrategyOIDC), 2), 15*time.Minute,
 		Admit(func(userinfo.Info) error { return errors.New("no") }))
 	require.Error(t, err)
+	assert.Nil(t, issued.Record)
 	assert.Empty(t, l.events, "a refusal records nothing")
 
-	_, err = withPeople(t, nil).Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC))
+	issued, err = withPeople(t, nil).Generate(storage.StrategyOIDC, person("alice", storage.StrategyOIDC))
 	require.NoError(t, err)
+	issued.Record()
 }

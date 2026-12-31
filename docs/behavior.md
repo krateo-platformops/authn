@@ -102,7 +102,7 @@ sign-in never has one: authn makes no address up, and the portal draws the perso
 - `previousLogin` is the `authn.krateo.io/issued-at` of the session credential that this sign-in replaced, read
   when the Secret is written, so it needs no object and no right of the person's. A replaced credential of another strategy
   is left out: the name moved to a new identity. A name that
-  [moved within one strategy](#moving-a-name-to-a-new-identity) answers the former identity's time once. The first sign-in after `exactUsernames` gives the Secret a new name has none.
+  [moved by hand within one strategy](#moving-a-name-to-a-new-identity) answers the former identity's time once. The first sign-in after `exactUsernames` gives the Secret a new name has none.
 - `data`, the per-user kubeconfig minted by the generator, is only there with the chart value `signIn.returnKubeconfig: true`
   (`AUTHN_RETURN_KUBECONFIG`, `encode.Extras.ReturnKubeconfig`; default `false`).
   Its `client-key-data` is a private key ([gotchas](./gotchas.md)).
@@ -605,13 +605,13 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   session certificate carried the groups of their last sign-in (the ID token, after the
   RESTAction) and lived 24h, renewed only by a sign-in, so the two could disagree and an
   agent's calls failed a day after the person's last visit. Now `/delegate` mints, once
-  every check has passed, a certificate for exactly the token's username (CN) and groups
+  every check has passed and unless the stored one covers the token (below), a certificate for exactly the token's username (CN) and groups
   (O), bound once in the handler so the claim and the certificate can't differ. The
   generator refuses a reserved group rather than dropping it. The certificate is requested
   for the token's lifetime (at least `config.MinCertDuration`, 10 minutes, the CSR API's
   minimum), and the token is clamped to its granted `NotAfter`. It is stored as
   `endpoints.DelegatedSecretName(username, act.sub, groups)`: one Secret per person, actor
-  and set of groups, replaced on each exchange (conditionally on the version read). The
+  and set of groups, replaced by each new certificate (conditionally on the version read). The
   groups are the certificate's, which the reader's check compares with the token's. With
   one Secret per person and actor, a token a client still held was refused as soon as
   another sign-in of the person, with other groups, was exchanged through the same actor
@@ -630,6 +630,32 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   that fails is `500 IssuanceFailed`, and no token is issued. Its write is its own audit
   record, `authn.delegate.credential`, next to the `authn.delegate` decision. The sweep
   deletes it once expired (`authn.delegate.expired`), as it does a step-up credential.
+  **The stored credential is used again when it covers the token** (authn#321,
+  `config.storedDelegated`): no certificate is requested and nothing is written. It must be
+  valid now and last at least as long as the token to be issued, not as long as a new
+  certificate would. It must be exactly this credential: the username, the actor, the set of
+  groups with authn's marker, the strategy, the claim, the CA, the server address and the
+  proxy are the same, and the key is the certificate's. And it must say when it was issued
+  (`authn.krateo.io/issued-at`), which is not before the person's valid-after. In every other
+  case, a read that fails included, a new certificate is requested. The write still never
+  shortens a stored credential, with one exception: one that no token may be served by (ended,
+  without an issue time, taken out, or with a certificate or key that isn't the token's) is
+  replaced however long it lasts. A namespace-scoped identity gets a new certificate at each
+  grant. What the caller gets is the same either way: the same groups, and a token that never
+  outlives its credential. The saving depends on the subject token's life: tokens of 15 minutes
+  or more each end later than the certificate before, so each gets its own.
+  authn's own checks run on every exchange. **A cluster's admission policy on certificate
+  requests is met only when a certificate is requested**, and one on Secrets only when the
+  Secret is written: a policy that starts to refuse a person doesn't stop exchanges the stored
+  credential covers, until its certificate ends. To stop them at once, end the person's sign-in
+  or block the person.
+  Right before the token is signed, a stored credential is held to the person's valid-after
+  again, with its own issue time. If only the credential was ended meanwhile (an "end" with a
+  `before` between the two), the exchange asks for another, up to 3 times in all, then answers
+  `503 IssuanceFailed`.
+  **Audit:** a stored credential used again writes no `authn.delegate.credential` record, since
+  nothing was issued. The exchange has its `authn.delegate` record as always. The person's
+  groups are in the record of the credential's issuance.
   **`tokenOnlyAudiences[]`** lists those of `audiences[]` whose tokens are issued without a
   delegated credential, for a target that makes no Kubernetes call for the person: such a
   call may find no certificate. It is no restriction: the same service's credential for the
@@ -888,6 +914,46 @@ attribute `kind`: `people` or `services`) counts them, and the log has one line 
 ```json
 {"level":"warn","service":"authn","cause":"SignInLimitReached","people":12,"services":0,"time":1798300800,"message":"sign-ins refused: the limit at a time is reached"}
 ```
+
+### One authn per cluster
+
+`oneInstallation.mode` (`off` by default) says what authn does when the cluster has another authn installation
+(`internal/installations`). One authn per cluster: a second installation reports it and doesn't issue.
+
+- **An installation is a namespace.** Its replicas, the old and the new pod of an update, and a release under another name in the
+  same namespace are one installation.
+- **The first is the oldest.** authn reads the ClusterRoleBindings that the authn chart creates (label `helm.sh/chart`, of any
+  version, also where this check is off) and compares their dates; at the same second, the namespace that sorts first is the first.
+  It writes nothing, and needs no more rights than it has.
+- **`report`:** a second installation says so and issues. **`refuse`:** it exits at start, before it issues anything. Its pod isn't
+  Ready, `kubectl describe pod` shows the reason, and an update keeps the old pods. It starts by itself once it is the only one or the first.
+- **An authn that runs is never stopped.** It checks again every 5 minutes, and only reports.
+- **When it can't be told, authn starts**, and says so: the ClusterRoleBindings can't be read (3 tries), or its own isn't there. The
+  check is never the reason why nobody can sign in.
+- An installation younger than 10 seconds waits until it is that old, and reads again, so that of two installed at once one starts.
+
+The log has a line at the start and whenever something changes; its field `installation` is the state, `first` the namespace of the
+first one and `others` those of the others. The gauge `authn.installation.state` (attribute `state`) is 1 for the state of now and 0
+for the others. A second one that doesn't start with `refuse` sends no metric.
+
+| State | Meaning | Level |
+|---|---|---|
+| `only` | No other installation | info |
+| `first` | There is another one; this is the first | warn |
+| `second` | Another one is the first | error |
+| `unknown` | It can't be told | warn |
+
+**Turning it on.** Set `report` and read the log line. Set `refuse` once it says `only` or `first`: with `second`, the update doesn't
+complete, and the old pods stay until something else stops them.
+
+**Handing over.** Install the new one with `oneInstallation.takeOverFrom: <namespace of the old one>`, then scale the old one to zero or
+uninstall it: it isn't stopped by itself, and with `refuse` it doesn't start again. Remove the setting once the old one is uninstalled. If the old one
+is uninstalled first, the new one needs no setting. Two that name each other don't take over: the older one is the first.
+
+**Limits.** A second installation with the mode `off` issues; the first one reports it, if its own mode isn't `off`. An authn installed
+without this chart isn't seen. The date is the ClusterRoleBinding's: while a second installation is still there, renaming or reinstalling the
+first one, or restoring both from a backup, can make the other one the older. Uninstall it, or set `takeOverFrom` on the one that is
+to be the first.
 
 ### Kubernetes TokenReview API (intra-service auth)
 The `/serviceaccount/login` strategy validates the caller's projected ServiceAccount
@@ -1295,7 +1361,7 @@ or a log line.
 | basic, LDAP, OAuth, OIDC, ServiceAccount login | `authn.login.<strategy>` | the `<username>-clientconfig` Secret | `create` or `update`, as sent |
 | OIDC step-up | `authn.stepup.oidc` | the `<username>-clientconfig-stepup` Secret | `create` or `update` |
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
-| `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent |
+| `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent; `kept` when a certificate was issued and the stored one, which ends later, stays. No record when the stored credential is used without a new certificate |
 | `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
 | `/usernames/lookup` | `authn.username.lookup` | the Secrets of authn's namespace, no name | `list` (a read; no status code unless a failed one was answered) |
 | `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create`, method `POST` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with `krateo.audit.no_change` and none of them) |
@@ -1955,8 +2021,63 @@ username is `system:anonymous` (snowplow#1342). `TestNoStrategyIsIssuedASystemId
 ### Moving a name to a new identity
 An existing username can move to a new identity, for example a person's sign-in
 moving from a retired GitHub OAuthConfig to a Keycloak OIDC login with the same
-username. The supported way is an **administrator-written claim on the existing
-Secret**:
+username, or an account that was created again at the identity provider.
+
+**Only for the same person.** Whoever signs in with the new identity gets everything the username has. authn can't check
+that it is the same person: the administrator does.
+
+**The new account has to sign in with the same username** (OIDC: its `preferred_username`). Moving a name says which account may use it;
+it doesn't map an account to a name.
+
+There are two ways: `POST /usernames/move`, and by hand. The first needs `usernames.move.enabled` and a Secret that has a claim.
+
+#### With `POST /usernames/move` (authn#330)
+
+Off by default (`usernames.move.enabled`), on the public listener. An administrator calls it with their own step-up token:
+
+```sh
+curl -X POST https://<authn>/usernames/move -H "Authorization: Bearer <step-up token>" -H 'Content-Type: application/json' -d '{
+  "username": "jane.doe",
+  "from": {"strategy": "oidc", "issuer": "https://keycloak.example/realms/krateo", "subject": "<old sub>"},
+  "to":   {"strategy": "oidc", "issuer": "https://keycloak.example/realms/krateo", "subject": "<new sub>"},
+  "reason": "account_recreated",
+  "reference": "OPS-1234",
+  "dryRun": true
+}'
+```
+
+- `from` is the identity that holds the name today, `to` the person's new one (oidc, ldap or oauth). `reason` is `account_recreated`,
+  `provider_changed` or `other`. `reference` is optional: your own ticket number, 1 to 64 of `A-Z a-z 0-9 . _ / # -`. There is no field for a text.
+  Control and format characters (zero width, writing direction) are refused, and so are blanks at either end. `dryRun` is `true` or `false`, never `null`.
+- **Start with `dryRun: true`.** It makes every check, writes nothing and says what comes with the name: the RoleBindings and
+  ClusterRoleBindings that name it (how many, and the first 100), and whether a sign-in is open. Rights given to a group don't come along: the
+  new account has the groups its identity provider gives it. What the platform ties to the name, such as a workspace, stays with it; authn can't list that.
+- **Who may:** a person with a step-up no older than `usernames.move.stepUpMaxAge`, whom Kubernetes gives the verb `move` on this person's
+  `people.person.authn.krateo.io` ([RBAC](./rbac.md#who-may-move-a-username)). authn asks with a SubjectAccessReview before it looks anything
+  up about the name, so nobody without the right learns whether it exists. No answer refuses. Nobody moves their own name, or a name to their own identity.
+- **Refused, with nothing written:** `from` isn't the identity on the name's Secrets; a Secret has no claim; nobody holds the name or it is only reserved;
+  `to` has another name, or authn can't tell; authn has no configuration with `to`'s issuer; the person is blocked (a move never lifts a block); the name is a
+  service identity's, a reserved or a `system:` one ([causes](./api.md#usernamesmove-failures)).
+- **What it does:** each session Secret of the name (exact and legacy) gets the new claim and a new `authn.krateo.io/valid-after` in the same update that takes the
+  credential out, with the resourceVersion that was read; then the step-up Secret the same way; then the delegated Secrets are deleted. Tokens of
+  the old identity count for nothing from the first update on. The new account signs in from one to two seconds later.
+  **A client certificate the old account already has works until it expires**, as after a sign-out: the Kubernetes API server can't take one back.
+- **`200 {"moved": true}`** is a finished move. **`503` means that it may have stopped part of the way: repeat the same call.** Between two session Secrets the name
+  guard lets neither identity in. The repeat finishes what is left and never ends a sign-in the new identity has made since; `{"moved": false}` says that the name
+  was the new identity's already.
+- **`"otherName": true` in the answer:** the move is done, and the new account has another username too, because something else gave it one at the same time (a
+  second move, a first sign-in). `note` says so. Decide which one it keeps; a repeat is refused with `MoveToHasName` until then.
+- **Back again:** the same call with `from` and `to` exchanged. A name that came from a local account (`basic`) can't go back this way, because `to` can't be a
+  local account: do it [by hand](#by-hand).
+- It happens only with this call, never as part of another one. Every call is recorded: who, for whom, the result, the reason and the reference.
+  A log line names nobody. A pod that is killed between the writes and the record leaves no record, only the log line `username move starts` with no line about the
+  result after it: repeat the call, which finishes the move and records that.
+
+**This version of authn can't record a move yet, so it refuses to start with `usernames.move.enabled: true`.**
+
+#### By hand
+
+For a Secret without a claim, or with the call off, an administrator writes the **claim on the existing Secret**:
 
 1. Create the new identity first, so its stable id is known: for OIDC, the `sub`
    (Keycloak: the user's id) and the issuer (`iss`, the realm URL exactly as the ID
@@ -1993,7 +2114,7 @@ the SHA-256 of the username:
 - `data.previousLogin`: the `lastLogin` before it; `""` at a person's first sign-in.
 
 Only a person's sign-in counts (the credential carries the human marker): a service identity's, a step-up and a
-delegated credential don't. A sign-in that is refused or fails records nothing.
+delegated credential don't. A sign-in that is refused or fails records nothing: the times are written once the token is signed, before the answer.
 
 authn writes the ConfigMap as itself and, at the same sign-in, makes sure the person holds a Role and a RoleBinding of
 the same name in that namespace: `get` on that one ConfigMap (`resourceNames`), nothing else. They can read their own
@@ -2144,8 +2265,12 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   person's Secrets a second time at the end, for one a sign-in created meanwhile. A person's very first sign-in that
   is under way and writes after that has no Secret with a limit to read: with `block: false` it completes, and
   `block: true` refuses it.
+- A sign-in or step-up that was ended while it was running gets no token, also when its credential was stored already: the
+  person's block and Secrets are read again after the write, right before the token is signed. The answer is the same `401 SessionEnded`
+  (`403 AccountBlocked` for a block), and no credential stays. If they can't be read it is `503`, and the credential is taken out.
 - An exchange that was under way is checked again once its credential is issued, before a token is answered: at
-  `/delegate` the delegated Secret just written is deleted (`401 SessionEnded`, or `403 AccountBlocked`), at
+  `/delegate` the delegated Secret just written is deleted (`401 SessionEnded`, or `403 AccountBlocked`; a stored one that was
+  used again is deleted too, unless it was issued after the "end", for a newer sign-in), at
   `/pam/exchange` no token is answered (the Secret is the Grant's and ends with it).
 - A person can have two session Secrets, a legacy and an exact one. The later valid-after of both counts, and a block
   on either; the first write under the exact name takes both over. Only Secrets that are provably the person's count

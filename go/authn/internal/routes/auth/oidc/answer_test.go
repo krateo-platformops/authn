@@ -12,11 +12,12 @@ import (
 )
 
 func TestAnswerHasTheKubeconfigOnlyWhenSwitchedOn(t *testing.T) {
-	gentest.CheckAnswer(t, &stepUpGenerator{notAfter: time.Now().Add(time.Hour)}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
+	key := failureKey(t)
+	gentest.CheckAnswer(t, key, &stepUpGenerator{notAfter: time.Now().Add(time.Hour)}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
 		req := httptest.NewRequest(http.MethodGet, Path+"?name=kc", nil)
 		req.Header.Set("X-Auth-Code", "code")
 		req.Header.Set("X-Code-Verifier", testCodeVerifier)
 		return Login(t.Context(), oidcEnv(t, "", sentinelClaims(nil)), LoginOptions{KubeconfigGenerator: gen, Audit: rec, JwtDuration: time.Hour,
-			JwtPrivateKey: failureKey(t), JwtKeyID: "k", ReturnKubeconfig: on}).Handler(), req
+			JwtPrivateKey: key, JwtKeyID: "k", ReturnKubeconfig: on}).Handler(), req
 	})
 }
