@@ -1,0 +1,136 @@
+{{- /*
+Kubernetes refuses the changes of blocked people (people.blockedPolicy; see values.yaml). authn writes the names of the
+blocked people into one object, "blocked" of the kind BlockedPeople in people.namespace, and a ValidatingAdmissionPolicy
+compares every change by a person with it. The object is a copy for this policy: the Person object and the person's Secret
+stay the record. Off, nothing here is rendered. people.yaml checks the Kubernetes version.
+*/}}
+{{- $mode := ((.Values.people).blockedPolicy).mode | default "off" }}
+{{- if ne $mode "off" }}
+{{- $ns := .Values.people.namespace }}
+{{- if not $ns }}
+{{- fail "people.blockedPolicy.mode is set and people.namespace is empty: the list of blocked people is kept in that namespace. Set people.namespace too" }}
+{{- end }}
+{{- $authn := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "authn.serviceAccountName" .) }}
+{{- $name := printf "%s-blocked-people" (include "authn.fullname" .) }}
+{{- $guard := printf "%s-writers" $name }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+rules:
+# RBAC can't limit create to a name. authn never deletes the list.
+- apiGroups: ["person.authn.krateo.io"]
+  resources: ["blockedpeople"]
+  verbs: ["create"]
+- apiGroups: ["person.authn.krateo.io"]
+  resources: ["blockedpeople"]
+  resourceNames: ["blocked"]
+  verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name | quote }}
+subjects:
+- kind: ServiceAccount
+  name: {{ include "authn.serviceAccountName" . | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+---
+# Only authn's ServiceAccount creates or updates the list, and nobody deletes it. The namespace controller is the one
+# exception, so that deleting the whole namespace does not hang. A policy of its own: the one for the Person objects
+# decides by their status, which the list doesn't have.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $guard | quote }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["person.authn.krateo.io"]
+      apiVersions: ["v1alpha1"]
+      operations: ["CREATE", "UPDATE", "DELETE"]
+      resources: ["blockedpeople"]
+  validations:
+  - expression: >-
+      request.operation == 'DELETE'
+      ? request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'
+      : request.userInfo.username == {{ $authn | quote }}
+    message: "The list of blocked people is written by authn only, and nobody deletes it."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $guard | quote }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $guard | quote }}
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  # Not Fail: this policy sees every change in the cluster, and an error in it (the kind is missing, say) must not refuse
+  # them all. A name on the list is refused all the same.
+  failurePolicy: Ignore
+  paramKind:
+    apiVersion: person.authn.krateo.io/v1alpha1
+    kind: BlockedPeople
+  matchConstraints:
+    resourceRules:
+    # "*/*" is all resources and their subresources; "*" would leave the subresources out.
+    - apiGroups: ["*"]
+      apiVersions: ["*"]
+      operations: ["CREATE", "UPDATE", "DELETE", "CONNECT"]
+      resources: ["*/*"]
+  # Only a certificate authn issued for a person, or for an agent that acts as the person, has one of these groups. So no
+  # component, no node and no certificate of the cluster's own can be refused, whatever is on the list.
+  matchConditions:
+  - name: issued-by-authn-for-a-person
+    expression: >-
+      has(request.userInfo.groups)
+      && ('krateo:principal:human' in request.userInfo.groups || 'krateo:principal:delegated' in request.userInfo.groups)
+  validations:
+  # The names are the keys of a map: this compares the whole name, in the same case. A list without names refuses nobody.
+  - expression: >-
+      !(has(params.spec) && has(params.spec.usernames) && request.userInfo.username in params.spec.usernames)
+    reason: Forbidden
+    message: "AccountBlocked: this account is blocked on this installation; ask an administrator"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "authn.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name | quote }}
+  paramRef:
+    name: blocked
+    namespace: {{ $ns | quote }}
+    # No list yet: nobody is blocked.
+    parameterNotFoundAction: Allow
+  # report: the person gets a warning, the API server's audit log an entry, and the change goes through.
+  validationActions: {{ ternary (list "Deny") (list "Warn" "Audit") (eq $mode "refuse") | toJson }}
+{{- end }}

@@ -46,17 +46,14 @@ const (
 // invalid_request for a body authn couldn't read.
 //
 // The actor is the caller's mapping, of its declared class, as on /delegate.
-// The record is a read, verb get, of the checked name's <username>-clientconfig
-// Secret in authn's namespace: what a sign-in under that name would write, and
-// what its refusals name, so one object_ref query joins a name's checks,
-// refusals and logins. The verb is get on every record, since the check is a
-// read whatever the name. A name whose Secret isn't its own (checkedSecret)
-// names the resource without a name, as a name_missing login record does.
+// The record is a read, verb get, of the Secret resource in authn's namespace,
+// and never says which name was checked: whoever fills in a form hasn't asked for
+// anything yet. A name is recorded when it is reserved (UsernameReservation).
 //
 // result is the check's answer (audit.CheckResult*), on a success only.
 // statusCode is the apiserver's answer to a failed lookup, 0 when none came;
 // it is written on a failure only. why is the reason on a denied record.
-func (r *Recorder) UsernameCheck(req *http.Request, caller *sav1alpha1.ServiceAccount, principal jwtutil.Principal, username, outcome, result string, why CheckDenial, statusCode int) {
+func (r *Recorder) UsernameCheck(req *http.Request, caller *sav1alpha1.ServiceAccount, principal jwtutil.Principal, outcome, result string, why CheckDenial, statusCode int) {
 	if r == nil || r.req == nil || caller == nil {
 		return
 	}
@@ -76,7 +73,6 @@ func (r *Recorder) UsernameCheck(req *http.Request, caller *sav1alpha1.ServiceAc
 	// The check is a read whatever the name: unlike a nameless login, which
 	// can't know whether it would have created or updated, its verb is known.
 	ev.Verb, ev.HTTPMethod = "get", methodOf("get")
-	ev.ObjectName = r.checkedSecret(username)
 	if c, ok := audit.ParseClaim(string(principal)); ok {
 		ev.ActorClass = c
 	}
@@ -94,7 +90,7 @@ func (r *Recorder) UsernameCheck(req *http.Request, caller *sav1alpha1.ServiceAc
 		}
 	}
 	ev.Preview = r.previewOf(ctx, ev.Namespace)
-	r.request(req, &ev, nil) // the username comes in the body only
+	r.request(req, &ev, nil) // the username comes in the body only, and stays out
 	r.req.Emit(ctx, ev)
 }
 
@@ -104,10 +100,9 @@ func (r *Recorder) UsernameCheck(req *http.Request, caller *sav1alpha1.ServiceAc
 // derivation (endpoints.SecretName) lowercases, strips what an object name
 // can't hold and truncates, so Alice@Example would land on
 // aliceexample-clientconfig, which can be a real user's Secret, and a query for
-// that user would show checks for names that were never theirs. The condition
+// that user would show records of names that were never theirs. The condition
 // is the derivation's own transform, so the two can't drift (snowplow,
-// 2026-11-12). A reserved but well-formed name, such as admin, is named, so its
-// checks join its sign-in refusals.
+// 2026-11-12).
 //
 // With exact naming (authn#140) the Secret is the name's exact one, and a name
 // with none (endpoints.ExactSecretName) names the resource without a name.

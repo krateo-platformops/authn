@@ -68,7 +68,13 @@ func (m *memStore) DeleteReserved(_ context.Context, u string) (bool, error) {
 	return false, nil
 }
 
-func (m *memStore) List(context.Context) ([]people.Person, error) { return nil, nil }
+func (m *memStore) List(context.Context) ([]people.Person, error) {
+	var out []people.Person
+	for _, p := range m.objs {
+		out = append(out, *p)
+	}
+	return out, nil
+}
 
 func cert(t *testing.T, cn string) []byte {
 	t.Helper()

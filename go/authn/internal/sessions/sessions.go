@@ -73,7 +73,9 @@ type Options struct {
 	Naming    storage.Naming
 	// People records the block on the Person object; nil when people.namespace is empty.
 	People people.Store
-	Log    zerolog.Logger
+	// BlockedList is the list of blocked people; nil when it is off. Not without People.
+	BlockedList *people.BlockedList
+	Log         zerolog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// PageSize is the Secret list's page for the delegated Secrets; 0 is 500.
@@ -271,11 +273,14 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 	blockedAt := now.UTC().Format(time.RFC3339)
 
 	// The block first: from here a sign-in is refused, so the work below only
-	// has to catch up with what is already stored.
+	// has to catch up with what is already stored. A list that can't be written
+	// doesn't keep the sign-in from being ended: it fails the call at the end.
+	var listErr error
 	if req.Block && o.People != nil {
 		if _, err := people.Block(ctx, o.People, req.Username, validAfter); err != nil {
 			return res, partial(err)
 		}
+		listErr = o.follow(ctx, req.Username)
 	}
 
 	var failure error
@@ -331,6 +336,9 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 	if failure != nil {
 		return res, partial(failure)
 	}
+	if listErr != nil {
+		return res, partial(listErr)
+	}
 	if !req.Block && o.People != nil {
 		// A person without an object stays without one: nothing ahead of the person.
 		if err := people.NoteValidAfter(ctx, o.People, req.Username, validAfter); err != nil {
@@ -341,6 +349,24 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 }
 
 func partial(err error) error { return fmt.Errorf("%w: %w", ErrPartial, err) }
+
+// follow makes the list of blocked people say what username's Person says.
+func (o Options) follow(ctx context.Context, username string) error {
+	if o.BlockedList == nil {
+		return nil
+	}
+	return o.listFailure(o.BlockedList.Follow(ctx, username, o.now()))
+}
+
+// listFailure is err when the list is needed. Else it is logged, and the
+// leader's next comparison puts the list right.
+func (o Options) listFailure(err error) error {
+	if err == nil || o.BlockedList.Mode == people.ListRefuse {
+		return err
+	}
+	o.Log.Warn().Err(err).Msg("the list of blocked people doesn't follow this call; the leader's next comparison tries again")
+	return nil
+}
 
 // endOne is one Secret's end: valid-after, the block's annotation, the strip,
 // in one update that names the resourceVersion read, read again after a
@@ -493,9 +519,10 @@ type UnblockResult struct {
 
 // Unblock lifts username's block: the annotation on its Secrets first, then
 // the Person object (Active with a session, Reserved with only a reservation,
-// gone for a name nobody used). It restores nothing: valid-after stays, and a
-// credential taken out stays out. It reports whether anything changed. A
-// failure part of the way is an ErrPartial: repeat it.
+// gone for a name nobody used), and last the list of blocked people. It
+// restores nothing: valid-after stays, and a credential taken out stays out. It
+// reports whether anything changed. A failure part of the way is an ErrPartial:
+// repeat it.
 func Unblock(ctx context.Context, o Options, req UnblockRequest) (UnblockResult, error) {
 	var res UnblockResult
 	found, err := o.find(ctx, req.Username, req.Claimant)
@@ -520,6 +547,14 @@ func Unblock(ctx context.Context, o Options, req UnblockRequest) (UnblockResult,
 			return res, partial(err)
 		}
 		marked = p != nil && p.State == people.Blocked
+	}
+	if o.BlockedList != nil && !marked {
+		// Only the list still has the name: an unblock that stopped before its last step.
+		listed, err := o.BlockedList.Has(ctx, req.Username)
+		if err := o.listFailure(err); err != nil {
+			return res, partial(err)
+		}
+		marked = listed
 	}
 	if !marked {
 		return res, nil
@@ -550,6 +585,9 @@ func Unblock(ctx context.Context, o Options, req UnblockRequest) (UnblockResult,
 		if err := lift(); err != nil {
 			return res, partial(err)
 		}
+	}
+	if err := o.follow(ctx, req.Username); err != nil {
+		return res, partial(err)
 	}
 	return res, nil
 }

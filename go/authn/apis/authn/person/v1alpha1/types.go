@@ -100,3 +100,34 @@ type PersonList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []Person `json:"items"`
 }
+
+// BlockedPeopleSpec lists the blocked people.
+type BlockedPeopleSpec struct {
+	// Usernames has one entry for each blocked person: the exact username, and
+	// when the block was recorded (RFC 3339).
+	// +mapType=atomic
+	Usernames map[string]string `json:"usernames"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:path=blockedpeople,scope=Namespaced,categories={krateo,authn}
+// +kubebuilder:metadata:annotations="helm.sh/resource-policy=keep"
+
+// BlockedPeople lists the usernames of the blocked people in one object, so that
+// an admission policy can read it by a fixed name: there is one, named "blocked".
+// It is a copy, written by authn alone: the Person objects say who is blocked.
+type BlockedPeople struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec BlockedPeopleSpec `json:"spec"`
+}
+
+// +kubebuilder:object:root=true
+
+// BlockedPeopleList contains a list of BlockedPeople.
+type BlockedPeopleList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []BlockedPeople `json:"items"`
+}

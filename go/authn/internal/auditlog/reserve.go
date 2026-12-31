@@ -83,8 +83,7 @@ func ReservationDenialOf(err error) ReservationDenial {
 // other identity: the username shows in the Secret's name.
 // res carries the Secret the request was about; a record with no Secret named
 // by the username (a refusal before any lookup, a name that doesn't derive its
-// Secret's) names the resource without a name, as /usernames/check does
-// (checkedSecret).
+// Secret's) names the resource without a name (checkedSecret).
 func (r *Recorder) UsernameReservation(req *http.Request, action string, caller *sav1alpha1.ServiceAccount, principal jwtutil.Principal, username, outcome string, res config.Reservation, why ReservationDenial, claim string) {
 	if r == nil || r.req == nil || caller == nil {
 		return

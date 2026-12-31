@@ -171,15 +171,11 @@ func (r *route) Handler() http.HandlerFunc {
 			return
 		}
 		principal := serviceaccount.Principal(caller)
-		record := func(username, outcome, result string, why auditlog.CheckDenial, code int) {
-			r.opts.Audit.UsernameCheck(req, caller, principal, username, outcome, result, why, code)
+		record := func(outcome, result string, why auditlog.CheckDenial, code int) {
+			r.opts.Audit.UsernameCheck(req, caller, principal, outcome, result, why, code)
 		}
 		if !allowed(caller) {
-			// The record names the name asked about, when the body says it, so
-			// a refused check joins that name's other records; the check
-			// itself never runs.
-			username, _ := readUsername(req)
-			record(username, audit.OutcomeDenied, "", auditlog.CheckNotAllowed, 0)
+			record(audit.OutcomeDenied, "", auditlog.CheckNotAllowed, 0)
 			fail(status.Refused(CauseUsernameCheckNotAllowed,
 				errors.New("the caller's ServiceAccount mapping doesn't set spec.usernameCheck.allowed")),
 				"username check refused")
@@ -188,7 +184,7 @@ func (r *route) Handler() http.HandlerFunc {
 
 		username, expected, err := readRequest(req)
 		if err != nil {
-			record("", audit.OutcomeDenied, "", auditlog.CheckInvalidRequest, 0)
+			record(audit.OutcomeDenied, "", auditlog.CheckInvalidRequest, 0)
 			fail(err, "username check request refused")
 			return
 		}
@@ -196,7 +192,7 @@ func (r *route) Handler() http.HandlerFunc {
 		lookup := r.opts.Lookup
 		if lookup == nil {
 			if lookup, err = kubeconfig.NewNameLookup(r.rc); err != nil {
-				record(username, audit.OutcomeFailure, "", auditlog.NoCheckDenial, 0)
+				record(audit.OutcomeFailure, "", auditlog.NoCheckDenial, 0)
 				fail(checkFailed(kerr.Wrap("building the name lookup", err)), "username check failed")
 				return
 			}
@@ -206,16 +202,16 @@ func (r *route) Handler() http.HandlerFunc {
 		if err != nil {
 			// Fail closed: the caller can't know, so it treats the name as
 			// unavailable and retries.
-			record(username, audit.OutcomeFailure, "", auditlog.NoCheckDenial, answeredCode(err))
+			record(audit.OutcomeFailure, "", auditlog.NoCheckDenial, answeredCode(err))
 			// kerr keeps only the error's identity-free class, whatever the
 			// lookup wrote: no log line carries the name asked about.
 			fail(checkFailed(kerr.Wrap("checking the username", err)), "username check failed")
 			return
 		}
-		record(username, audit.OutcomeSuccess, checkResult(why, claimedBy), auditlog.NoCheckDenial, 0)
+		record(audit.OutcomeSuccess, checkResult(why, claimedBy), auditlog.NoCheckDenial, 0)
 
-		// No identity in the log line, the caller's or the name's: the audit
-		// record carries both (Diego, 2026-11-12).
+		// No identity in the log line, the caller's or the name's. The audit
+		// record says who asked, never which name.
 		log.Info().Bool("available", why == "").Str("reason", string(why)).Msg("username checked")
 		wri.Header().Set("Content-Type", "application/json")
 		wri.Header().Set("Cache-Control", "no-store")
@@ -277,17 +273,9 @@ func allowed(m *sav1alpha1.ServiceAccount) bool {
 	return m != nil && m.Spec.UsernameCheck != nil && m.Spec.UsernameCheck.Allowed
 }
 
-// readUsername reads the request's username, for a record that names it;
-// see readRequest.
-func readUsername(req *http.Request) (string, error) {
-	username, _, err := readRequest(req)
-	return username, err
-}
-
 // readRequest reads the request's username and, when it carries a claimant,
 // that claimant's claim ("" for none): a JSON body with the username present,
 // possibly empty, and a claimant that names an identity.
-// present, possibly empty.
 func readRequest(req *http.Request) (string, string, error) {
 	body, err := io.ReadAll(io.LimitReader(req.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {

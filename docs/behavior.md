@@ -1362,7 +1362,7 @@ or a log line.
 | OIDC step-up | `authn.stepup.oidc` | the `<username>-clientconfig-stepup` Secret | `create` or `update` |
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
 | `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent; `kept` when a certificate was issued and the stored one, which ends later, stays. No record when the stored credential is used without a new certificate |
-| `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
+| `/usernames/check` | `authn.username.check` | the Secret resource in authn's namespace, without the name that was checked | `get` (a read; no status code unless a failed lookup was answered) |
 | `/usernames/lookup` | `authn.username.lookup` | the Secrets of authn's namespace, no name | `list` (a read; no status code unless a failed one was answered) |
 | `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create`, method `POST` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with `krateo.audit.no_change` and none of them) |
 | `/usernames/release` | `authn.username.release` | the same Secret | `delete`, method `DELETE` (same) |
@@ -1488,7 +1488,7 @@ its short form), which authn records only when a trusted edge proxy established 
     Secret it would have written, with the verb it would have sent, and no status code,
     since authn refused before asking the apiserver. The Secret is named only when that
     name is the username's own: with legacy naming, when deriving it leaves the username
-    unchanged (`storage.OwnsDerivedName`, the same rule as `/usernames/check`; #138), so
+    unchanged (`storage.OwnsDerivedName`; #138), so
     `Alice@Example`, `alice:example` or `john.doe` never name `aliceexample-clientconfig`
     or `johndoe-clientconfig`, which may be another user's; with exact naming, when the
     name can be exact. Otherwise, and for an identity with no username, the record names
@@ -1566,19 +1566,15 @@ its short form), which authn records only when a trusted edge proxy established 
   its mapping lookup is recorded as on ServiceAccount login (above), under
   `authn.delegate`.
 - **`/usernames/check`** (audit v0.10.0). The actor is the caller's mapping, of its declared
-  class, as on `/delegate`. The target is the checked name's `<username>-clientconfig`
-  Secret, the one a sign-in under that name would write and its refusals name, so one
-  `object_ref` query joins a name's checks, refusals and logins. The verb is `get` on every
-  record. The Secret is named only when deriving its name leaves the username unchanged
-  (`kubeutil.MakeDNS1123Compatible`): `Alice@Example` would otherwise land on
-  `aliceexample-clientconfig`, another user's Secret. An empty or rewritten name, or a body
-  that names none, gets the resource without a name.
+  class, as on `/delegate`. The target is the Secret resource in authn's namespace, with the verb `get` on every record,
+  **without the name that was checked**: whoever fills in a form hasn't asked for anything yet. The name is recorded when it is
+  reserved (`/usernames/reserve`), and a sign-in's refusal names its own.
   - `success` whenever the check completed, available or not, with
     `krateo.audit.check_result`: `available`, `reserved`, `name_claimed`,
     `name_held_legacy`, `name_provisioned`, `name_bound` or `invalid`. That isn't a denial,
     since the caller wasn't refused;
   - `denied` for a mapping without `spec.usernameCheck.allowed`
-    (`username_check_not_allowed`, naming the name the body asked about), and for a body
+    (`username_check_not_allowed`), and for a body
     that names no username or isn't JSON (`invalid_request`, audit v0.10.0). No check ran,
     so there's no `check_result`;
   - `failure` when a lookup fails (the caller gets `503`), with the apiserver's code only
@@ -1658,7 +1654,8 @@ with `5xx` also in `http.server.error.count` (`internal/telemetry/metrics_middle
 | `http.response.status_code` | The status answered. `499` when the caller closed the connection before a `5xx` answer: nobody received it, and it isn't in `http.server.error.count` |
 
 With `OTEL_TRACING_ENABLED`, a request's server span has the same `http.route` and status code, and `499` is no error there. The span is named
-after the address, or after the method when the path isn't one of authn's own; `url.path` has the path as it was sent. `/health` has no span.
+after the address, or after the method when the path isn't one of authn's own; `url.path` has the path as it was sent. `/health` has no span. A server span doesn't carry the caller's address from
+`X-Forwarded-For`: its `client.address`, like `network.peer.address`, is the nearest hop (the last proxy, when there is one).
 
 ### Checking a username for a new identity
 
@@ -2296,6 +2293,24 @@ first (each one changes, `authn.krateo.io/unblocked-at`, also one without the bl
 once more, so that a reconcile under way can't write the block back. The object becomes what it was (`Active` when a session Secret exists, `Reserved` for only a reservation, deleted for a name
 nobody used: it is made `Reserved` and then deleted, the one deletion the policy allows). It restores nothing:
 valid-after stays and a credential taken out stays out. `200 {"changed": …}`; a failure is `503` and repeatable.
+
+**The list of blocked people.** With `AUTHN_PEOPLE_BLOCKED_LIST` set to `report` or `refuse` (default `off`: the list is neither read nor
+written), authn keeps the usernames of all blocked people in one object too, so that an admission policy can read it by a fixed name: the
+`BlockedPeople` (`person.authn.krateo.io/v1alpha1`) named `blocked`, in `people.namespace`. `spec.usernames` has one entry for each: the exact
+username, and when it was blocked (RFC 3339; for an entry the comparison below adds, the person's `validAfter`). It is a copy: the `Person` objects
+say who is blocked. Any other value, or no `people.namespace`, stops the start.
+- A block writes the `Person`, then the list, then the Secrets. An unblock takes the name off the list last.
+- With `refuse` a list that can't be read or written is `503 SessionEndFailed`: repeat the call, as for every other step. The sign-in is ended all the
+  same. With `report` the call goes on, and the log says so.
+- The leader compares the list with the `Person` objects at start and about every 5 minutes, after its reconcile, and corrects it in both
+  directions. When that is complete the log says `list of blocked people compared`, with `entries`, `added` and `removed`, and never a name.
+  After switching the list on it can be old, or empty, until that line. After a reconcile that wasn't complete it only adds.
+- **The list holds at most 1 MiB**, about 15,000 names of 40 characters. When a block finds it full, the person is blocked and the sign-in
+  ended, but the name isn't in the list: with `refuse` the answer is `507 BlockedListFull` (a repeat doesn't help until somebody is unblocked), with
+  `report` the log says so. The leader's log has an error with the number `leftOut` as long as somebody is missing.
+- Two gauges, from the leader's comparison: `authn.people.blocked.entries` (unit `{person}`), the names in the list, and
+  `authn.people.blocked.compared` (unit `s`), the Unix time of the last complete comparison. A replica that was the leader before goes on
+  sending its last values: the one with the latest time counts.
 
 **`POST /logout`** is the same end, asked by the person, on the public listener (authn#192): their own token says whose sign-ins end, all of them, and
 nobody is blocked.

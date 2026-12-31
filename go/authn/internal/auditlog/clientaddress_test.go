@@ -38,7 +38,7 @@ var recordKinds = map[string]func(r *Recorder, req *http.Request){
 		r.Delegation(req, agentMapping(), "agent", nil, nil, audit.OutcomeDenied, DelegationNotAllowed, "")
 	},
 	"username check": func(r *Recorder, req *http.Request) {
-		r.UsernameCheck(req, agentMapping(), "agent", "bob", audit.OutcomeSuccess, audit.CheckResultAvailable, NoCheckDenial, 0)
+		r.UsernameCheck(req, agentMapping(), "agent", audit.OutcomeSuccess, audit.CheckResultAvailable, NoCheckDenial, 0)
 	},
 }
 
