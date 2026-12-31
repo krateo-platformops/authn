@@ -1657,7 +1657,8 @@ with `5xx` also in `http.server.error.count` (`internal/telemetry/metrics_middle
 | `http.response.status_code` | The status answered. `499` when the caller closed the connection before a `5xx` answer: nobody received it, and it isn't in `http.server.error.count` |
 
 With `OTEL_TRACING_ENABLED`, a request's server span has the same `http.route` and status code, and `499` is no error there. The span is named
-after the address, or after the method when the path isn't one of authn's own; `url.path` has the path as it was sent. `/health` has no span.
+after the address, or after the method when the path isn't one of authn's own; `url.path` has the path as it was sent. `/health` has no span. A server span doesn't carry the caller's address from
+`X-Forwarded-For`: its `client.address`, like `network.peer.address`, is the nearest hop (the last proxy, when there is one).
 
 ### Checking a username for a new identity
 
