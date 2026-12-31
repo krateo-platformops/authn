@@ -1361,7 +1361,7 @@ or a log line.
 | OIDC step-up | `authn.stepup.oidc` | the `<username>-clientconfig-stepup` Secret | `create` or `update` |
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
 | `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent; `kept` when a certificate was issued and the stored one, which ends later, stays. No record when the stored credential is used without a new certificate |
-| `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
+| `/usernames/check` | `authn.username.check` | the Secret resource in authn's namespace, without the name that was checked | `get` (a read; no status code unless a failed lookup was answered) |
 | `/usernames/lookup` | `authn.username.lookup` | the Secrets of authn's namespace, no name | `list` (a read; no status code unless a failed one was answered) |
 | `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create`, method `POST` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with `krateo.audit.no_change` and none of them) |
 | `/usernames/release` | `authn.username.release` | the same Secret | `delete`, method `DELETE` (same) |
@@ -1487,7 +1487,7 @@ its short form), which authn records only when a trusted edge proxy established 
     Secret it would have written, with the verb it would have sent, and no status code,
     since authn refused before asking the apiserver. The Secret is named only when that
     name is the username's own: with legacy naming, when deriving it leaves the username
-    unchanged (`storage.OwnsDerivedName`, the same rule as `/usernames/check`; #138), so
+    unchanged (`storage.OwnsDerivedName`; #138), so
     `Alice@Example`, `alice:example` or `john.doe` never name `aliceexample-clientconfig`
     or `johndoe-clientconfig`, which may be another user's; with exact naming, when the
     name can be exact. Otherwise, and for an identity with no username, the record names
@@ -1565,19 +1565,15 @@ its short form), which authn records only when a trusted edge proxy established 
   its mapping lookup is recorded as on ServiceAccount login (above), under
   `authn.delegate`.
 - **`/usernames/check`** (audit v0.10.0). The actor is the caller's mapping, of its declared
-  class, as on `/delegate`. The target is the checked name's `<username>-clientconfig`
-  Secret, the one a sign-in under that name would write and its refusals name, so one
-  `object_ref` query joins a name's checks, refusals and logins. The verb is `get` on every
-  record. The Secret is named only when deriving its name leaves the username unchanged
-  (`kubeutil.MakeDNS1123Compatible`): `Alice@Example` would otherwise land on
-  `aliceexample-clientconfig`, another user's Secret. An empty or rewritten name, or a body
-  that names none, gets the resource without a name.
+  class, as on `/delegate`. The target is the Secret resource in authn's namespace, with the verb `get` on every record,
+  **without the name that was checked**: whoever fills in a form hasn't asked for anything yet. The name is recorded when it is
+  reserved (`/usernames/reserve`), and a sign-in's refusal names its own.
   - `success` whenever the check completed, available or not, with
     `krateo.audit.check_result`: `available`, `reserved`, `name_claimed`,
     `name_held_legacy`, `name_provisioned`, `name_bound` or `invalid`. That isn't a denial,
     since the caller wasn't refused;
   - `denied` for a mapping without `spec.usernameCheck.allowed`
-    (`username_check_not_allowed`, naming the name the body asked about), and for a body
+    (`username_check_not_allowed`), and for a body
     that names no username or isn't JSON (`invalid_request`, audit v0.10.0). No check ran,
     so there's no `check_result`;
   - `failure` when a lookup fails (the caller gets `503`), with the apiserver's code only
