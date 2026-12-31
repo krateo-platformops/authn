@@ -69,6 +69,19 @@ func has(r sdklog.Record, key string) bool {
 	return false
 }
 
+// assertNotNamed: the record doesn't say which name was checked, in any field.
+func assertNotNamed(t *testing.T, r sdklog.Record, username string) {
+	t.Helper()
+	assert.False(t, has(r, "krateo.audit.object_ref.name"))
+	if username == "" {
+		return
+	}
+	assert.NotContains(t, r.Body().String(), username)
+	for _, kv := range audittest.Attributes(r) {
+		assert.NotContains(t, kv.Value.String(), username, "%s", kv.Key)
+	}
+}
+
 func statusCode(r sdklog.Record) (int64, bool) {
 	for _, kv := range audittest.Attributes(r) {
 		if string(kv.Key) == "http.response.status_code" {
@@ -79,8 +92,8 @@ func statusCode(r sdklog.Record) (int64, bool) {
 }
 
 // Every completed check is one conformant success record: the caller's
-// mapping as actor, a read (get, GET) of the checked name's clientconfig
-// Secret, and the answer as check_result, never as a denial.
+// mapping as actor, a read (get, GET) of the Secret resource, without the name
+// that was checked, and the answer as check_result, never as a denial.
 func TestCheckRecords(t *testing.T) {
 	rc := apiserver(t, review(caller), mappings(optedIn))
 	claimed := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{storage.ClaimAnnotation: `["oidc","kc","9"]`}}}
@@ -114,14 +127,7 @@ func TestCheckRecords(t *testing.T) {
 			assert.Equal(t, "service", auditlogtest.String(r, "krateo.audit.actor_class"))
 			assert.Equal(t, "secrets", auditlogtest.String(r, "krateo.audit.object_ref.resource"))
 			assert.Equal(t, "krateo-system", auditlogtest.String(r, "k8s.namespace.name"))
-			switch tc.user {
-			case "", "Alice@Example", strings.Repeat("a", 300), "system:admin":
-				assert.False(t, has(r, "krateo.audit.object_ref.name"),
-					"the derived Secret isn't this name's own: naming it could land on another user's")
-			default:
-				assert.Equal(t, storage.ClientConfigSecretName(tc.user), auditlogtest.String(r, "krateo.audit.object_ref.name"),
-					"the Secret a sign-in under that name writes, so the check joins its refusals and logins")
-			}
+			assertNotNamed(t, r, tc.user)
 			assert.Equal(t, "get", auditlogtest.String(r, "krateo.audit.verb"), "a read, whatever the name")
 			assert.Equal(t, http.MethodGet, auditlogtest.String(r, "http.request.method"),
 				"the method follows the verb, not the inbound POST")
@@ -149,7 +155,6 @@ func TestCheckRefusalRecords(t *testing.T) {
 		outcome string
 		reason  string
 		user    string // the record's user.name
-		object  string // the record's object_ref.name, "" for none
 		code    int64  // the record's status code, 0 for none
 	}{
 		{name: "no bearer", review: review(caller), mappings: mappings(optedIn), body: `{"username":"alice"}`},
@@ -161,7 +166,7 @@ func TestCheckRefusalRecords(t *testing.T) {
 			record: true, outcome: audit.OutcomeDenied, reason: audit.DenialReasonNoMapping, user: caller},
 		{name: "a mapping that didn't opt in", review: review(caller), mappings: mappings(`,"delegation":{"allowed":true}`), bearer: "t",
 			body: `{"username":"alice"}`, record: true, outcome: audit.OutcomeDenied, reason: audit.DenialReasonUsernameCheckNotAllowed,
-			user: "identity-lifecycle-controller", object: "alice-clientconfig"},
+			user: "identity-lifecycle-controller"},
 		{name: "not opted in, and no username", review: review(caller), mappings: mappings(`,"usernameCheck":{"allowed":false}`), bearer: "t",
 			body: `{}`, record: true, outcome: audit.OutcomeDenied, reason: audit.DenialReasonUsernameCheckNotAllowed,
 			user: "identity-lifecycle-controller"},
@@ -171,10 +176,10 @@ func TestCheckRefusalRecords(t *testing.T) {
 			record: true, outcome: audit.OutcomeDenied, reason: audit.DenialReasonInvalidRequest, user: "identity-lifecycle-controller"},
 		{name: "a lookup fails, nothing answered", review: review(caller), mappings: mappings(optedIn), bearer: "t", body: `{"username":"alice"}`,
 			l: lookup{err: errors.New("connection refused")}, record: true, outcome: audit.OutcomeFailure,
-			user: "identity-lifecycle-controller", object: "alice-clientconfig"},
+			user: "identity-lifecycle-controller"},
 		{name: "a lookup fails, the apiserver answered", review: review(caller), mappings: mappings(optedIn), bearer: "t", body: `{"username":"alice"}`,
 			l: lookup{err: forbidden}, record: true, outcome: audit.OutcomeFailure,
-			user: "identity-lifecycle-controller", object: "alice-clientconfig", code: http.StatusForbidden},
+			user: "identity-lifecycle-controller", code: http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, rec := checkAudited(t, apiserver(t, tc.review, tc.mappings), &tc.l, tc.bearer, tc.body)
@@ -193,7 +198,11 @@ func TestCheckRefusalRecords(t *testing.T) {
 			assert.Equal(t, tc.reason, auditlogtest.String(r, audit.KeyDenialReason))
 			assert.Equal(t, tc.reason != "", has(r, audit.KeyDenialReason))
 			assert.Equal(t, tc.user, auditlogtest.String(r, "user.name"))
-			assert.Equal(t, tc.object, auditlogtest.String(r, "krateo.audit.object_ref.name"))
+			checked := "alice"
+			if tc.user == "alice" {
+				checked = "bob"
+			}
+			assertNotNamed(t, r, checked)
 			assert.False(t, has(r, audit.KeyCheckResult), "the check never completed: no result")
 			code, ok := statusCode(r)
 			assert.Equal(t, tc.code != 0, ok, "a status code only when the apiserver answered")
@@ -223,26 +232,6 @@ func TestEveryAnswerHasACheckResult(t *testing.T) {
 		seen[got] = true
 	}
 	assert.Len(t, claimedResults, 2, "claimedResults maps a ClaimedBy CheckUsernameFor never gives")
-}
-
-// Two names the Secret derivation rewrites to the same Secret, which a
-// well-formed user may own, name neither it nor any other: a query for that
-// user's Secret never shows checks for names that were never theirs. The
-// well-formed name itself is named.
-func TestARewrittenNameNeverNamesAnotherUsersSecret(t *testing.T) {
-	rc := apiserver(t, review(caller), mappings(optedIn))
-	owner := storage.ClientConfigSecretName("aliceexample")
-	for _, user := range []string{"Alice@Example", "alice:example"} {
-		require.Equal(t, owner, storage.ClientConfigSecretName(user), "the premise: %q aliases aliceexample's Secret", user)
-		body, _ := json.Marshal(map[string]string{"username": user})
-		resp, rec := checkAudited(t, rc, &lookup{}, "t", string(body))
-		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-		r := only(t, rec)
-		assert.False(t, has(r, "krateo.audit.object_ref.name"), "%q names a Secret", user)
-	}
-	body, _ := json.Marshal(map[string]string{"username": "aliceexample"})
-	_, rec := checkAudited(t, rc, &lookup{}, "t", string(body))
-	assert.Equal(t, owner, auditlogtest.String(only(t, rec), "krateo.audit.object_ref.name"))
 }
 
 // apiserverAnswering is apiserver whose mapping list answers code with body.
