@@ -161,3 +161,33 @@ jobs:
         env:
           KIND_NODE_IMAGE: ${{ matrix.image }}
         run: go/authn/hack/blocked-people/blocked-people.sh
+
+  # groups.writers.recordLastRefused on a real apiserver, with ServiceAccount tokens: which writes leave the account's name, that
+  # it stays, that no writer sets it, and that an object nobody changes isn't written. Only on Kubernetes 1.36, the first that
+  # serves MutatingAdmissionPolicy as v1; the image is the one kind's release names. The planted mistakes (last-refused.sh
+  # all-plants) are run by hand.
+  last-refused:
+    name: groups.writers.recordLastRefused (kind, v1.36)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Install kind
+        env:
+          KIND_VERSION: v0.33.0
+          KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kind" "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  $RUNNER_TEMP/kind" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          kind version
+      - name: shellcheck
+        run: shellcheck -x -P SCRIPTDIR go/authn/hack/group-writers/last-refused.sh
+      - name: groups.writers.recordLastRefused on kind
+        env:
+          KIND_NODE_IMAGE: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+        run: go/authn/hack/group-writers/last-refused.sh

@@ -7,6 +7,74 @@ needs a writer who may give what the object had before, too: who changes whom an
 change goes through, disabling a User included, and nothing is checked at a delete.
 Every value that reaches an expression is a string of the values, limited by the schema and quoted with toJson.
 */}}
+{{- /* The variables and the validations are here once: the policy that decides has them, and so has the one that records
+(recordLastRefused), which takes its decision from the text of these validations. */}}
+{{- define "authn.groupWriters.variables" }}
+  variables:
+  - name: writers
+    expression: {{ .rules | toJson | quote }}
+  - name: protected
+    expression: {{ .protected | quote }}
+  - name: groups
+    expression: "has(object.spec.groups) ? object.spec.groups : []"
+  - name: before
+    expression: "oldObject != null && has(oldObject.spec.groups) ? oldObject.spec.groups : []"
+  # The API server fills in a generated name (generateName) before this check. Without a name only "*" would cover the object.
+  - name: name
+    expression: {{ printf "has(object.metadata.name) ? object.metadata.name : %s" .unnamed | quote }}
+  - name: unchanged
+    expression: {{ printf "oldObject != null && %s" $.kind.unchanged | quote }}
+  - name: entries
+    expression: >-
+      variables.writers.filter(w, request.userInfo.username in w.users ||
+        w.userPrefixes.exists(p, request.userInfo.username.startsWith(p)) ||
+        (has(request.userInfo.groups) && request.userInfo.groups.exists(g, g in w.userGroups)))
+  - name: mine
+    expression: >-
+      variables.entries.filter(w, w.names.exists(n, n == variables.name ||
+        (n.endsWith('*') && variables.name.startsWith(n.substring(0, size(n) - 1)))))
+  # Not a plain path: an empty, "." or ".." part, a "/" at the end, or a percent-encoded dot or slash. No writer may use one.
+  - name: notPlain
+    expression: "variables.groups.filter(g, g.contains('//') || g.endsWith('/') || g.matches('(^|/)[.]{1,2}(/|$)|%2[eEfF]'))"
+  # The groups, new and old, that no entry of this writer covers. A protected group is the entry itself, with or without the "/" in front, in
+  # any case, everything below it, and a name without a "/" in front that is the last part of its path: a beginning never covers
+  # one, only its exact name does.
+  - name: refused
+    expression: >-
+      (variables.groups + variables.before).filter(g, !variables.mine.exists(w, g in w.groups ||
+        (w.groupPrefixes.exists(p, g.startsWith(p)) &&
+         !variables.protected.exists(p, ((g.startsWith('/') ? g : '/' + g).lowerAscii() + '/').startsWith(p + '/') ||
+           (!g.startsWith('/') && p.endsWith('/' + g.lowerAscii()))))))
+  {{- if $.kind.rights }}
+  - name: refusedRights
+    expression: {{ printf "(%s).filter(r, !variables.mine.exists(w, r in w.mappingRights))" $.kind.rights | quote }}
+  {{- end }}
+{{- end }}
+{{- define "authn.groupWriters.validations" }}
+  validations:
+  - expression: "variables.unchanged || size(variables.entries) > 0"
+    reason: Forbidden
+    messageExpression: >-
+      'GroupWriterNotAllowed: "' + request.userInfo.username + '" may not write a {{ $.kind.kind }} of authn; to allow it, add a writer to groups.writers.allowed of the authn release {{ $.release.Release.Name }} (namespace {{ $.release.Release.Namespace }})'
+  - expression: "variables.unchanged || size(variables.entries) == 0 || size(variables.mine) > 0"
+    reason: Forbidden
+    messageExpression: >-
+      'GroupWriterNotAllowed: "' + request.userInfo.username + '" may not write a {{ $.kind.kind }} of authn with the name "' + variables.name + '"; to allow it, add the name to this writer in groups.writers.allowed of the authn release {{ $.release.Release.Name }} (namespace {{ $.release.Release.Namespace }})'
+  - expression: "variables.unchanged || size(variables.notPlain) == 0"
+    reason: Forbidden
+    messageExpression: >-
+      'GroupNotPlain: "' + variables.notPlain[0] + '" is not a plain group name: write it without empty, "." and ".." parts, without a "/" at the end and without %2e or %2f'
+  - expression: "variables.unchanged || size(variables.mine) == 0 || size(variables.refused) == 0"
+    reason: Forbidden
+    messageExpression: >-
+      'GroupWriterNotAllowed: "' + request.userInfo.username + '" may not write a {{ $.kind.kind }} that has, or had, the group "' + variables.refused[0] + '" (a protected group must be named exactly); to allow it, add the group to this writer in groups.writers.allowed of the authn release {{ $.release.Release.Name }} (namespace {{ $.release.Release.Namespace }})'
+  {{- if $.kind.rights }}
+  - expression: "variables.unchanged || size(variables.mine) == 0 || size(variables.refusedRights) == 0"
+    reason: Forbidden
+    messageExpression: >-
+      'GroupWriterNotAllowed: "' + request.userInfo.username + '" may not write a {{ $.kind.kind }} that has, or had, "' + variables.refusedRights[0] + '"; to allow it, add it to mappingRights of this writer in groups.writers.allowed of the authn release {{ $.release.Release.Name }} (namespace {{ $.release.Release.Namespace }})'
+  {{- end }}
+{{- end }}
 {{- $w := ((.Values.groups).writers) | default dict }}
 {{- $mode := $w.mode | default "off" }}
 {{- if ne $mode "off" }}
@@ -29,6 +97,10 @@ Every value that reaches an expression is a string of the values, limited by the
 {{- /* Put in lower case by the expression, like the groups it is compared with: Helm's lower also changes letters beyond ASCII. */}}
 {{- $protected := printf "%s.map(p, p.lowerAscii())" ($w.protected | default list | uniq | toJson) }}
 {{- $release := . }}
+{{- /* A failure and not a note: helm template doesn't print notes, and an administrator would wait for a record nobody writes. */}}
+{{- if and $w.recordLastRefused (not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/MutatingAdmissionPolicy")) }}
+{{- fail "groups.writers.recordLastRefused needs a cluster that serves MutatingAdmissionPolicy as admissionregistration.k8s.io/v1 (Kubernetes 1.36 or later): set it to false, or, where the chart is rendered without the cluster (helm template) and the cluster serves it, add --api-versions admissionregistration.k8s.io/v1/MutatingAdmissionPolicy" }}
+{{- end }}
 {{- $same := "variables.groups == (has(oldObject.spec.groups) ? oldObject.spec.groups : [])" }}
 {{- $users := dict "name" "users" "group" "basic.authn.krateo.io" "resource" "users" "kind" "User"
   "unchanged" (printf "%s && object.spec.passwordRef == oldObject.spec.passwordRef && !(has(oldObject.spec.disabled) && oldObject.spec.disabled && !(has(object.spec.disabled) && object.spec.disabled))" $same) }}
@@ -46,6 +118,7 @@ Every value that reaches an expression is a string of the values, limited by the
 {{- $mappings := dict "name" "mappings" "group" "serviceaccount.authn.krateo.io" "resource" "serviceaccounts" "kind" "ServiceAccount mapping" "unchanged" (join " && " $eq) "rights" (join " + " $rights) }}
 {{- range $k := list $users $mappings }}
 {{- $name := printf "%s-%s-%s-writers" (include "authn.fullname" $release) $release.Release.Namespace $k.name }}
+{{- $validations := include "authn.groupWriters.validations" (dict "kind" $k "release" $release) }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -61,68 +134,8 @@ spec:
       apiVersions: ["v1alpha1"]
       operations: ["CREATE", "UPDATE"]
       resources: [{{ $k.resource | quote }}]
-  variables:
-  - name: writers
-    expression: {{ $rules | toJson | quote }}
-  - name: protected
-    expression: {{ $protected | quote }}
-  - name: groups
-    expression: "has(object.spec.groups) ? object.spec.groups : []"
-  - name: before
-    expression: "oldObject != null && has(oldObject.spec.groups) ? oldObject.spec.groups : []"
-  # The API server fills in a generated name (generateName) before this check. Without a name only "*" would cover the object.
-  - name: name
-    expression: "has(object.metadata.name) ? object.metadata.name : ''"
-  - name: unchanged
-    expression: {{ printf "oldObject != null && %s" $k.unchanged | quote }}
-  - name: entries
-    expression: >-
-      variables.writers.filter(w, request.userInfo.username in w.users ||
-        w.userPrefixes.exists(p, request.userInfo.username.startsWith(p)) ||
-        (has(request.userInfo.groups) && request.userInfo.groups.exists(g, g in w.userGroups)))
-  - name: mine
-    expression: >-
-      variables.entries.filter(w, w.names.exists(n, n == variables.name ||
-        (n.endsWith('*') && variables.name.startsWith(n.substring(0, size(n) - 1)))))
-  # Not a plain path: an empty, "." or ".." part, a "/" at the end, or a percent-encoded dot or slash. No writer may use one.
-  - name: notPlain
-    expression: "variables.groups.filter(g, g.contains('//') || g.endsWith('/') || g.matches('(^|/)[.]{1,2}(/|$)|%2[eEfF]'))"
-  # The groups, new and old, that no entry of this writer covers. A protected group is the entry itself, with or without the "/" in front, in
-  # any case, everything below it, and a name without a "/" in front that is the last part of its path: a beginning never covers
-  # one, only its exact name does.
-  - name: refused
-    expression: >-
-      (variables.groups + variables.before).filter(g, !variables.mine.exists(w, g in w.groups ||
-        (w.groupPrefixes.exists(p, g.startsWith(p)) &&
-         !variables.protected.exists(p, ((g.startsWith('/') ? g : '/' + g).lowerAscii() + '/').startsWith(p + '/') ||
-           (!g.startsWith('/') && p.endsWith('/' + g.lowerAscii()))))))
-  {{- if $k.rights }}
-  - name: refusedRights
-    expression: {{ printf "(%s).filter(r, !variables.mine.exists(w, r in w.mappingRights))" $k.rights | quote }}
-  {{- end }}
-  validations:
-  - expression: "variables.unchanged || size(variables.entries) > 0"
-    reason: Forbidden
-    messageExpression: >-
-      'GroupWriterNotAllowed: "' + request.userInfo.username + '" may not write a {{ $k.kind }} of authn; to allow it, add a writer to groups.writers.allowed of the authn release {{ $release.Release.Name }} (namespace {{ $release.Release.Namespace }})'
-  - expression: "variables.unchanged || size(variables.entries) == 0 || size(variables.mine) > 0"
-    reason: Forbidden
-    messageExpression: >-
-      'GroupWriterNotAllowed: "' + request.userInfo.username + '" may not write a {{ $k.kind }} of authn with the name "' + variables.name + '"; to allow it, add the name to this writer in groups.writers.allowed of the authn release {{ $release.Release.Name }} (namespace {{ $release.Release.Namespace }})'
-  - expression: "variables.unchanged || size(variables.notPlain) == 0"
-    reason: Forbidden
-    messageExpression: >-
-      'GroupNotPlain: "' + variables.notPlain[0] + '" is not a plain group name: write it without empty, "." and ".." parts, without a "/" at the end and without %2e or %2f'
-  - expression: "variables.unchanged || size(variables.mine) == 0 || size(variables.refused) == 0"
-    reason: Forbidden
-    messageExpression: >-
-      'GroupWriterNotAllowed: "' + request.userInfo.username + '" may not write a {{ $k.kind }} that has, or had, the group "' + variables.refused[0] + '" (a protected group must be named exactly); to allow it, add the group to this writer in groups.writers.allowed of the authn release {{ $release.Release.Name }} (namespace {{ $release.Release.Namespace }})'
-  {{- if $k.rights }}
-  - expression: "variables.unchanged || size(variables.mine) == 0 || size(variables.refusedRights) == 0"
-    reason: Forbidden
-    messageExpression: >-
-      'GroupWriterNotAllowed: "' + request.userInfo.username + '" may not write a {{ $k.kind }} that has, or had, "' + variables.refusedRights[0] + '"; to allow it, add it to mappingRights of this writer in groups.writers.allowed of the authn release {{ $release.Release.Name }} (namespace {{ $release.Release.Namespace }})'
-  {{- end }}
+  {{- include "authn.groupWriters.variables" (dict "kind" $k "rules" $rules "protected" $protected "unnamed" "''") }}
+  {{- $validations }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -138,5 +151,83 @@ spec:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: {{ $release.Release.Namespace | quote }}
+{{- if $w.recordLastRefused }}
+{{- /* The write is allowed when every validation above says so. */}}
+{{- $allowed := list }}
+{{- range ($validations | fromYaml).validations }}
+{{- $allowed = append $allowed (printf "(%s)" .expression) }}
+{{- end }}
+{{- if not $allowed }}
+{{- fail "groups.writers.recordLastRefused: the chart can't read its own validations" }}
+{{- end }}
+---
+# groups.writers.recordLastRefused: two annotations with the last write that the policy {{ $name }} refuses, or would refuse
+# in mode report. Only this policy sets them: what a writer sends there is put back to what is stored.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ printf "%s-record" $name | quote }}
+  labels:
+    {{- include "authn.labels" $release | nindent 4 }}
+spec:
+  # Without an answer from this policy the write goes on as it is; the other policy decides about it on its own.
+  failurePolicy: Ignore
+  # Once more after another policy or webhook has changed the object. The result doesn't depend on how often it runs.
+  reinvocationPolicy: IfNeeded
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [{{ $k.group | quote }}]
+      apiVersions: ["v1alpha1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: [{{ $k.resource | quote }}]
+  {{- /* A generated name (generateName) isn't there yet when this policy runs: its beginning stands for it, and the "?", which no name has,
+  keeps it from being the exact name of an entry. */}}
+  {{- include "authn.groupWriters.variables" (dict "kind" $k "rules" $rules "protected" $protected "unnamed" "(has(object.metadata.generateName) ? object.metadata.generateName : '') + '?'") }}
+  # From here on only this policy's. allowed: every validation of the other policy.
+  - name: allowed
+    expression: {{ join " && " $allowed | quote }}
+  - name: keys
+    expression: "['authn.krateo.io/last-refused-writer', 'authn.krateo.io/last-refused-generation']"
+  - name: sent
+    expression: "has(object.metadata.annotations) ? dyn(object.metadata.annotations) : dyn({})"
+  - name: stored
+    expression: "oldObject != null && has(oldObject.metadata.annotations) ? dyn(oldObject.metadata.annotations) : dyn({})"
+  # At most 512 characters; a ServiceAccount's username is never longer than 339.
+  - name: writer
+    expression: "size(request.userInfo.username) > 512 ? request.userInfo.username.substring(0, 509) + '...' : request.userInfo.username"
+  # What this write makes metadata.generation: it changes the spec, or it would be allowed. There is no clock in these expressions.
+  - name: generation
+    expression: "oldObject != null && has(oldObject.metadata.generation) ? string(int(oldObject.metadata.generation) + 1) : '1'"
+  - name: wanted
+    expression: >-
+      variables.allowed ? variables.stored :
+      dyn({'authn.krateo.io/last-refused-writer': variables.writer, 'authn.krateo.io/last-refused-generation': variables.generation})
+  mutations:
+  # Only what differs, so that a write that changes nothing stays one. No empty map of annotations is left behind.
+  - patchType: JSONPatch
+    jsonPatch:
+      expression: >-
+        (!has(object.metadata.annotations) && variables.keys.exists(k, k in variables.wanted) ?
+          [JSONPatch{op: 'add', path: '/metadata/annotations', value: {}}] : []) +
+        variables.keys.filter(k, k in variables.wanted && !(k in variables.sent && variables.sent[k] == variables.wanted[k]))
+          .map(k, JSONPatch{op: 'add', path: '/metadata/annotations/' + jsonpatch.escapeKey(k), value: variables.wanted[k]}) +
+        variables.keys.filter(k, k in variables.sent && !(k in variables.wanted))
+          .map(k, JSONPatch{op: 'remove', path: '/metadata/annotations/' + jsonpatch.escapeKey(k)}) +
+        (size(variables.sent) > 0 && variables.sent.all(k, k in variables.keys) && !variables.keys.exists(k, k in variables.wanted) ?
+          [JSONPatch{op: 'remove', path: '/metadata/annotations'}] : [])
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ printf "%s-record" $name | quote }}
+  labels:
+    {{- include "authn.labels" $release | nindent 4 }}
+spec:
+  policyName: {{ printf "%s-record" $name | quote }}
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $release.Release.Namespace | quote }}
+{{- end }}
 {{- end }}
 {{- end }}
