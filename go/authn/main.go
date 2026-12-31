@@ -172,6 +172,8 @@ func main() {
 		"longest life of a break-glass token (never past its grant)")
 	requireFullPath := flag.Bool("require-full-path", env.Bool("AUTHN_REQUIRE_FULL_PATH", false),
 		"refuse an identity source's group that doesn't start with \"/\" (groups.requireFullPath)")
+	oneInstallation := flag.String("one-installation-mode", env.String(envOneInstallation, ""),
+		"what this authn does when another installation is the first on the cluster: off (nothing is checked), report, or refuse (it doesn't start)")
 	publicURL := flag.String("public-url", env.String("AUTHN_PUBLIC_URL", ""),
 		"the public URL authn is served at: the issuer and endpoints of GET /.well-known/oauth-authorization-server are absolute under it, and a client assertion must be addressed to <url>/token; https only; required when clients are declared")
 
@@ -266,6 +268,13 @@ func main() {
 	}
 	if err != nil {
 		log.Fatal().Err(err).Msg("resolving kubeconfig for rest client")
+	}
+
+	// One authn per cluster (oneInstallation.mode): before anything is issued or
+	// written, authn's own certificate included.
+	installationGuard, err := startOneInstallation(context.Background(), cfg, *oneInstallation, log)
+	if err != nil {
+		log.Fatal().Err(err).Msg("one authn installation per cluster")
 	}
 
 	// How session Secrets are named (authn#140). Off, authn behaves as it
@@ -501,6 +510,9 @@ func main() {
 
 	// The summaries of ended flood windows of refused sign-ins (authn#254).
 	go auditRec.Run(ctx)
+
+	// Whether another installation has come, for the log and the metric.
+	go installationGuard.Run(ctx)
 
 	// Every replica serves ServiceAccount logins, so each has its own index.
 	go mappingIndex.Run(ctx, cfg)

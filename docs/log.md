@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — one authn per cluster
+- **Added:** `oneInstallation.mode` (chart, `off` by default): with `report`, a second authn installation on a cluster reports it; with `refuse`, it
+  doesn't start and so doesn't issue. One that already runs is never stopped. `oneInstallation.takeOverFrom` hands over from one installation to
+  another. No new rights ([behavior](./behavior.md#one-authn-per-cluster)).
+- **Added:** the metric `authn.installation.state`, by `state` (`only`, `first`, `second`, `unknown`).
+
 ## 0.118.0 — delegated tokens without a credential, by audience
 - **Added:** `spec.delegation.tokenOnlyAudiences` on a `ServiceAccount` mapping: a delegated token for one of these audiences is issued without a client
   certificate and without a Secret, for a target that makes no Kubernetes call for the person. Every check of the exchange stays. Empty by default
