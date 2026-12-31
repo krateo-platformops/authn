@@ -277,7 +277,9 @@ The caller itself is refused with `401`/`403` exactly as on `/usernames/check`.
 | `NotAPerson` | 409 | The username is a reserved or system one, or one of its Secrets is a service identity's | Not for this route |
 | `NameClaimed` | 409 | A Secret of the username carries another identity's claim than the `claimant`'s; nothing was written | An administrator decides |
 | `PeopleNamespaceNotSet` | 409 | A block for a person with no Secret while `people.namespace` is empty: nowhere to record it | Set `people.namespace` |
+| `BlockedListFull` | 507 | The person is blocked and the sign-in ended, but the list of blocked people is full | Unblock somebody; a repeat doesn't help before |
 | `SessionEndFailed` | 503 | A read or write failed part of the way: what was done stays | Repeat the call |
+
 ### `/logout` failures
 
 | `details.causes[0].reason` | Status | Meaning | What the caller does |

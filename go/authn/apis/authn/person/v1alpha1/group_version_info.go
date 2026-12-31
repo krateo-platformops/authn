@@ -32,6 +32,14 @@ var (
 	PersonGroupVersionKind = SchemeGroupVersion.WithKind(PersonKind)
 )
 
+// BlockedPeople type metadata.
+var (
+	BlockedPeopleKind             = reflect.TypeOf(BlockedPeople{}).Name()
+	BlockedPeopleGroupKind        = schema.GroupKind{Group: Group, Kind: BlockedPeopleKind}.String()
+	BlockedPeopleKindAPIVersion   = BlockedPeopleKind + "." + SchemeGroupVersion.String()
+	BlockedPeopleGroupVersionKind = SchemeGroupVersion.WithKind(BlockedPeopleKind)
+)
+
 func init() {
-	SchemeBuilder.Register(&Person{}, &PersonList{})
+	SchemeBuilder.Register(&Person{}, &PersonList{}, &BlockedPeople{}, &BlockedPeopleList{})
 }

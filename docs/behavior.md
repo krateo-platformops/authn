@@ -2296,6 +2296,24 @@ once more, so that a reconcile under way can't write the block back. The object 
 nobody used: it is made `Reserved` and then deleted, the one deletion the policy allows). It restores nothing:
 valid-after stays and a credential taken out stays out. `200 {"changed": …}`; a failure is `503` and repeatable.
 
+**The list of blocked people.** With `AUTHN_PEOPLE_BLOCKED_LIST` set to `report` or `refuse` (default `off`: the list is neither read nor
+written), authn keeps the usernames of all blocked people in one object too, so that an admission policy can read it by a fixed name: the
+`BlockedPeople` (`person.authn.krateo.io/v1alpha1`) named `blocked`, in `people.namespace`. `spec.usernames` has one entry for each: the exact
+username, and when it was blocked (RFC 3339; for an entry the comparison below adds, the person's `validAfter`). It is a copy: the `Person` objects
+say who is blocked. Any other value, or no `people.namespace`, stops the start.
+- A block writes the `Person`, then the list, then the Secrets. An unblock takes the name off the list last.
+- With `refuse` a list that can't be read or written is `503 SessionEndFailed`: repeat the call, as for every other step. The sign-in is ended all the
+  same. With `report` the call goes on, and the log says so.
+- The leader compares the list with the `Person` objects at start and about every 5 minutes, after its reconcile, and corrects it in both
+  directions. When that is complete the log says `list of blocked people compared`, with `entries`, `added` and `removed`, and never a name.
+  After switching the list on it can be old, or empty, until that line. After a reconcile that wasn't complete it only adds.
+- **The list holds at most 1 MiB**, about 15,000 names of 40 characters. When a block finds it full, the person is blocked and the sign-in
+  ended, but the name isn't in the list: with `refuse` the answer is `507 BlockedListFull` (a repeat doesn't help until somebody is unblocked), with
+  `report` the log says so. The leader's log has an error with the number `leftOut` as long as somebody is missing.
+- Two gauges, from the leader's comparison: `authn.people.blocked.entries` (unit `{person}`), the names in the list, and
+  `authn.people.blocked.compared` (unit `s`), the Unix time of the last complete comparison. A replica that was the leader before goes on
+  sending its last values: the one with the latest time counts.
+
 **`POST /logout`** is the same end, asked by the person, on the public listener (authn#192): their own token says whose sign-ins end, all of them, and
 nobody is blocked.
 - The token must be the person's own (`principal` `human`, no `act`, no `aud`) and unexpired. A step-up token is one.

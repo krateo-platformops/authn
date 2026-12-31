@@ -357,6 +357,44 @@ chart refuses it. If the list shuts everybody out, a cluster administrator can s
 The policies don't cover who may write the Secret a User's password is in, request tokens for a mapped ServiceAccount, or write
 authn's sign-in configurations: give those rights only to administrators.
 
+### Refusing the changes of blocked people
+
+With `people.blockedPolicy.mode`, Kubernetes refuses the changes of a person who is
+[blocked](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260). It is off by default:
+
+```yaml
+people:
+  namespace: authn-people
+  blockedPolicy:
+    mode: report          # off | report | refuse
+```
+
+authn writes the names of the blocked people into one object, `blocked` of the kind `BlockedPeople`, in `people.namespace`. The
+`ValidatingAdmissionPolicy` `<fullname>-blocked-people` compares it with who asks, for create, update, delete and connect requests
+(`exec`, for example) on every resource in the cluster. The refusal is `403` with
+`AccountBlocked: this account is blocked on this installation; ask an administrator`.
+
+- **Who is compared:** only certificates with the group `krateo:principal:human` or `krateo:principal:delegated`, which authn alone
+  gives. ServiceAccounts, nodes and the cluster's own administrator certificate are never refused, whatever is on the list.
+- **A missing kind or an error in the policy refuses nobody**, so it can't stop the cluster.
+- **Who may write the list:** only authn's ServiceAccount, and nobody may delete it (a second policy,
+  `<fullname>-blocked-people-writers`). The one exception is the namespace controller, so that the whole namespace can be deleted.
+- **authn's rights**, only while the mode is not `off`, in that namespace: `create` on `blockedpeople.person.authn.krateo.io`, and
+  `get` and `update` on the one named `blocked`.
+- **Whoever installs the chart** needs `get` on `blockedpeople.person.authn.krateo.io` too: Kubernetes asks this of anybody who
+  creates a policy that reads an object. A cluster administrator has it.
+
+Switch it on in this order: upgrade the `authn-crds` chart, set `mode: report`, look at the warnings and at the API server's audit log
+(`validation.policy.admission.k8s.io/validation_failure`), then set `mode: refuse`. Wait each time for `list of blocked people compared` in
+the log of the leader: before it the list can be old. Right after the kind was installed for the first time, the API server can also need
+about half a minute to know it, and until then the policy refuses nobody.
+
+An admission policy sees changes and connections only: Kubernetes never asks it about reads (`get`, `list`, `watch`).
+
+To go back, set `mode: "off"`: both policies and authn's rights go, the object stays and does nothing. Before going back to a chart
+without this setting, take `people.blockedPolicy` out of the values: the older chart refuses it. If the list is wrong, a cluster
+administrator can delete the `ValidatingAdmissionPolicyBinding` `<fullname>-blocked-people`; the next Helm upgrade creates it again.
+
 ## See also
 
 - [behavior](./behavior.md) — the login/response contract and where each strategy sources

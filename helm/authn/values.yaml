@@ -310,6 +310,15 @@ people:
   # no answer to whether somebody may do something now. Off (the default): the list is not written, and an existing one is removed at the
   # next write. Needs people.namespace.
   includeGroups: false
+  # Kubernetes refuses the changes of a person blocked with POST /sessions/end: create, update, delete, and connections such as exec.
+  # authn writes the names into one object (kind BlockedPeople, named "blocked", in people.namespace), and a
+  # ValidatingAdmissionPolicy for the whole cluster compares them with who asks. It looks only at certificates authn issued for a
+  # person, or for an agent that acts as the person. Needs people.namespace, and the authn-crds chart with that kind first.
+  blockedPolicy:
+    # off: no list and no policy. report: a change that would be refused goes through, with a warning to the person and an entry in the
+    # API server's audit log. refuse: it is refused with AccountBlocked. Use report first. Set this value, never
+    # env.AUTHN_PEOPLE_BLOCKED_LIST: the chart refuses it.
+    mode: "off"
 
 # Basic sign-in on GET /strategies. true (default): basic is listed whenever a
 # User exists. false: it is never listed, so a login page shows only the other

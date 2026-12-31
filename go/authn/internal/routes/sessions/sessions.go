@@ -58,6 +58,7 @@ const (
 	CauseNotAPerson            status.CauseType = "NotAPerson"                   // 409
 	CauseNameClaimed           status.CauseType = "NameClaimed"                  // 409
 	CausePeopleNamespaceNotSet status.CauseType = "PeopleNamespaceNotSet"        // 409
+	CauseBlockedListFull       status.CauseType = "BlockedListFull"              // 507
 	CauseSessionEndFailed      status.CauseType = "SessionEndFailed"             // 503
 )
 
@@ -84,6 +85,8 @@ type Options struct {
 	Audit *auditlog.Recorder
 	// People is the Person store; nil when people.namespace is empty.
 	People people.Store
+	// BlockedList is the list of blocked people; nil when it is off.
+	BlockedList *people.BlockedList
 	// Client and Namespace are the Secrets' (the cluster's and the operator
 	// namespace when empty), for tests.
 	Client    kubernetes.Interface
@@ -323,7 +326,7 @@ func denial(err error) auditlog.SessionDenial {
 }
 
 func (r *route) options(log zerolog.Logger) (sessions.Options, error) {
-	o := sessions.Options{Client: r.opts.Client, Namespace: r.opts.Namespace, Naming: r.opts.Naming, People: r.opts.People, Log: log, Now: r.opts.Now}
+	o := sessions.Options{Client: r.opts.Client, Namespace: r.opts.Namespace, Naming: r.opts.Naming, People: r.opts.People, BlockedList: r.opts.BlockedList, Log: log, Now: r.opts.Now}
 	if o.Client == nil {
 		cli, err := kubernetes.NewForConfig(r.rc)
 		if err != nil {
@@ -355,6 +358,10 @@ func cause(err error) error {
 	case errors.Is(err, sessions.ErrPeopleNamespaceNotSet):
 		return status.CauseError{Code: http.StatusConflict, Cause: CausePeopleNamespaceNotSet,
 			Err: errors.New("people.namespace is not set and the person has no Secret to carry the block")}
+	case errors.Is(err, people.ErrListFull):
+		// Not the 503: a repeat doesn't help until somebody is unblocked.
+		return status.CauseError{Code: http.StatusInsufficientStorage, Cause: CauseBlockedListFull,
+			Err: errors.New("the person is blocked, but the list of blocked people is full"), Private: err}
 	case errors.Is(err, sessions.ErrBeforeTooFar):
 		return status.BadRequest(CauseBeforeTooFar, errors.New(`"before" is more than a minute in the future`))
 	}
