@@ -156,7 +156,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
           kind version
       - name: shellcheck
-        run: shellcheck -x go/authn/hack/blocked-people/blocked-people.sh
+        run: shellcheck -x -P SCRIPTDIR go/authn/hack/blocked-people/blocked-people.sh
       - name: people.blockedPolicy on kind
         env:
           KIND_NODE_IMAGE: ${{ matrix.image }}
