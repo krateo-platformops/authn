@@ -347,6 +347,10 @@ func (g *fakeGenerator) GenerateDelegated(storage.Strategy, userinfo.Info, strin
 	return kubeconfig.Issued{}, errors.New("a login never issues a delegated credential")
 }
 
+func (g *fakeGenerator) CheckDelegated(storage.Strategy, userinfo.Info, string, ...kubeconfig.IssueOption) error {
+	return errors.New("a login never issues a delegated credential")
+}
+
 // spec.disabled refuses new sign-ins, but only to the caller who proved the
 // password: a wrong password, like an unknown user, gets the ordinary
 // InvalidCredentials, so nobody can probe which users are disabled. Setting

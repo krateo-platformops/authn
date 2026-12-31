@@ -73,8 +73,10 @@ and that is correct, because the rotated-out CA stays in the bundle until it exp
 rebuilt from scratch (disaster recovery, a manual signer wipe). Certificates issued
 before that stop being accepted while their `NotAfter` is still in the future. This
 shows up as `x509: certificate signed by unknown authority`, not as an expiry. authn
-cannot detect it, because snowplow presents the certificate, not authn. To recover,
-restart the pod or `kubectl delete secret authn-clientconfig`.
+cannot detect it, because snowplow presents the certificate, not authn. To recover, do
+both, in this order: `kubectl delete secret authn-clientconfig`, then restart the pods. A
+restart alone keeps the stored certificate while its dates are good, and a deleted Secret
+is otherwise noticed only at the next scheduled re-issue.
 
 ## `authn-clientconfig` is renewed in the background
 
@@ -83,7 +85,7 @@ user's certificate, no login rewrites it. A pod that outlived its certificate fa
 every RESTAction call with `x509: certificate has expired or is not yet valid`.
 
 `go/authn/internal/certrenewal` (wired in `go/authn/main.go`) issues the certificate at
-startup. It re-issues it once the certificate passes `AUTHN_CRT_RENEWAL_THRESHOLD` of
+startup when none is stored or the stored one is due. It re-issues it once the certificate passes `AUTHN_CRT_RENEWAL_THRESHOLD` of
 its **granted** lifetime. Because the threshold is a fraction of what was granted, not
 of what was requested, one setting covers both cases:
 
@@ -107,8 +109,8 @@ All three are under `env` in the chart values.
   credential is gone.
 
 **Out-of-band changes:** since nothing polls, a Secret deleted or replaced out of band
-is noticed only at the next scheduled re-issue. Deleting it still forces a fresh
-certificate, but it takes effect immediately only after a pod restart.
+is noticed only at the next scheduled re-issue. To force a fresh certificate at once,
+delete the Secret and then restart the pods.
 
 **RBAC:** none added. The annotations are written with the `get` and `update` on
 `secrets` that authn already holds.

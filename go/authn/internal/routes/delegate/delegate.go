@@ -13,6 +13,7 @@ import (
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -124,9 +125,9 @@ type Options struct {
 	// Naming is how session Secrets are named (authn#140): the claim-first
 	// rule reads the Secrets a sign-in reads.
 	Naming storage.Naming
-	// Generator mints the credential issued with each delegated token
-	// (authn#167). Without one, every exchange fails: a delegated token is
-	// never issued without its credential.
+	// Generator mints the credential issued with a delegated token (authn#167),
+	// or only checks the identity, for one of the mapping's tokenOnlyAudiences.
+	// Without a Generator every exchange fails.
 	Generator kubeconfig.Generator
 	// GroupNames is the installation's rule about group names, which a person's
 	// exchange of an identity provider's token is checked against.
@@ -351,7 +352,15 @@ func (r *route) Handler() http.HandlerFunc {
 			fail(subjectInvalid(errors.New("the subject token has expired")), "delegation subject token refused")
 			return
 		}
-		credential, err := r.issueCredential(req, *log, strategy, subject, groups, actor.Name, claim, ttl)
+		// A token for one of the mapping's tokenOnlyAudiences has no credential:
+		// the same checks run, and nothing is minted or stored.
+		tokenOnly := audience != "" && slices.Contains(actor.Spec.Delegation.TokenOnlyAudiences, audience)
+		var credential kubeconfig.Issued
+		if tokenOnly {
+			err = r.checkCredential(*log, strategy, subject, groups, actor.Name)
+		} else {
+			credential, err = r.issueCredential(req, *log, strategy, subject, groups, actor.Name, claim, ttl)
+		}
 		if err != nil {
 			if why := kubeconfig.RefusalOf(err); why != "" {
 				r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeDenied, auditlog.DelegationRefusal(why), "")
@@ -359,6 +368,10 @@ func (r *route) Handler() http.HandlerFunc {
 				return
 			}
 			r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeFailure, auditlog.NoDelegationDenial, "")
+			if tokenOnly {
+				fail(status.IssueFailure("delegated token", err), "delegation failed checking its identity")
+				return
+			}
 			fail(status.IssueFailure("delegated credential", err), "delegation failed issuing its credential")
 			return
 		}
@@ -384,9 +397,11 @@ func (r *route) Handler() http.HandlerFunc {
 			fail(subjectInvalid(errors.New("the subject token has expired")), "delegation subject token refused")
 			return
 		}
-		// The token never outlives its credential: the signer may grant less
-		// than was asked.
-		ttl = min(ttl, time.Until(credential.NotAfter))
+		// The token never outlives its credential, when it has one: the signer
+		// may grant less than was asked.
+		if !tokenOnly {
+			ttl = min(ttl, time.Until(credential.NotAfter))
+		}
 		if ttl <= 0 {
 			// The credential was issued, and recorded, but the signer granted
 			// it no life: no token is minted for it, and CreateToken is not
@@ -415,7 +430,7 @@ func (r *route) Handler() http.HandlerFunc {
 
 		// Neither the actor nor the subject is logged: the delegation's audit
 		// record names both (session.id joins them).
-		log.Info().Str("principal", string(actorPrincipal)).Int("depth", depth).
+		log.Info().Str("principal", string(actorPrincipal)).Int("depth", depth).Bool("credential", !tokenOnly).
 			Msg("delegated token issued")
 		writeIssued(wri, issued, ttl)
 	}
@@ -450,6 +465,17 @@ func (r *route) issueCredential(req *http.Request, log zerolog.Logger, strategy 
 	return issued, err
 }
 
+// checkCredential runs the checks issueCredential's generator runs, for a token
+// issued without a credential. It writes nothing, so it records nothing: the
+// delegation's own record says how the exchange ended.
+func (r *route) checkCredential(log zerolog.Logger, strategy storage.Strategy, subject jwtutil.UserInfo, groups []string, actor string) error {
+	if r.opts.Generator == nil {
+		return status.Failed(CauseIssuanceFailed, errors.New("no credential generator is configured for delegated tokens"))
+	}
+	person := &userinfo.DefaultUser{Name: subject.Username, Groups: groups}
+	return r.opts.Generator.CheckDelegated(strategy, person, actor, kubeconfig.Logger(log))
+}
+
 // endedSince is nil when username's sign-in was not ended and the person not
 // blocked since arrived, read now. Otherwise it deletes the credential w just
 // written and returns the refusal (401 SessionEnded, 403 AccountBlocked), or a
@@ -461,11 +487,19 @@ func (r *route) endedSince(ctx context.Context, log zerolog.Logger, strategy sto
 	lookup, err := r.nameLookup()
 	if err != nil {
 		err = status.Failed(CauseIssuanceFailed, err)
-	} else if err = kubeconfig.CheckTokenEnded(ctx, lookup, r.opts.Naming, username, arrived); err == nil {
-		err = kubeconfig.RefuseIfBlocked(ctx, r.opts.Blocks, username, log)
+	} else if err = kubeconfig.RefuseIfBlocked(ctx, r.opts.Blocks, username, log); err == nil {
+		// Last, right before the token is signed: an "end" sets valid-after a
+		// second or two ahead, so a token signed at once after this read is older
+		// than an end the read just missed. A slow answer about the block, which
+		// writes valid-after too, must not come in between.
+		err = kubeconfig.CheckTokenEnded(ctx, lookup, r.opts.Naming, username, arrived)
 	}
 	if err == nil {
 		return nil
+	}
+	if w.Name == "" {
+		// The token has no credential: there is nothing to delete.
+		return err
 	}
 	if w.Verb == "kept" && kubeconfig.RefusalOf(err) == "" {
 		// Nothing was written, and nobody knows that the older credential the

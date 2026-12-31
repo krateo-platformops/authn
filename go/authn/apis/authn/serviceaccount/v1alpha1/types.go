@@ -117,6 +117,7 @@ type UsernameReserve struct {
 
 // Delegation is a service's opt-in to act for people.
 // +kubebuilder:validation:XValidation:rule="!has(self.audienceRequired) || !self.audienceRequired || (has(self.audiences) && size(self.audiences) > 0)",message="audienceRequired needs audiences: without one the service could obtain no token"
+// +kubebuilder:validation:XValidation:rule="!has(self.tokenOnlyAudiences) || self.tokenOnlyAudiences.all(a, has(self.audiences) && a in self.audiences)",message="tokenOnlyAudiences may only list values of audiences"
 type Delegation struct {
 	// Allowed opts the service in.
 	Allowed bool `json:"allowed"`
@@ -159,6 +160,21 @@ type Delegation struct {
 	// accepts.
 	// +optional
 	AudienceRequired bool `json:"audienceRequired,omitempty"`
+
+	// TokenOnlyAudiences lists those of Audiences whose tokens are issued
+	// without a delegated credential: no client certificate is requested and no
+	// Secret is written. Only for a target that makes no Kubernetes call for
+	// the person: it may find no certificate to make it with. A sign-out or a
+	// block doesn't take such a token back: the target compares the token's iat
+	// with the person's valid-after, or accepts it until it expires, 15 minutes
+	// at most. Every check of the exchange stays. Omitted: every token is issued
+	// with its credential.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=2048
+	TokenOnlyAudiences []string `json:"tokenOnlyAudiences,omitempty"`
 
 	// SubjectAudiences lists the audiences this service answers to: the names
 	// an authn token may be for and still be exchanged by it. A subject token

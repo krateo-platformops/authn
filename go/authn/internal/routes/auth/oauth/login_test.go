@@ -117,3 +117,7 @@ func TestLoginStopsWhenTheRESTActionAnswerIsUnusable(t *testing.T) {
 func (g *fakeGenerator) GenerateDelegated(storage.Strategy, userinfo.Info, string, string, time.Duration, ...kubeconfig.IssueOption) (kubeconfig.Issued, error) {
 	return kubeconfig.Issued{}, errors.New("a login never issues a delegated credential")
 }
+
+func (g *fakeGenerator) CheckDelegated(storage.Strategy, userinfo.Info, string, ...kubeconfig.IssueOption) error {
+	return errors.New("a login never issues a delegated credential")
+}

@@ -191,6 +191,10 @@ SessionCredentialMissing`.
    `endpoints.CheckDelegatedCredential` finds it held. Otherwise it answers `401`
    `DelegatedCredentialMissing` or `DelegatedCredentialMismatch`, and the client
    exchanges again (snowplow#1560).
+4. **An exception by audience.** A token for an audience that the actor's mapping lists in
+   `spec.delegation.tokenOnlyAudiences` is issued without a certificate and without a Secret
+   (2026-12-29). It is for a target that makes no Kubernetes call for the person.
+   Nothing is listed by default.
 
 Rejected:
 - snowplow impersonating the token's identity: it needs an any-user, any-group

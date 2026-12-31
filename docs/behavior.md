@@ -629,6 +629,22 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   that fails is `500 IssuanceFailed`, and no token is issued. Its write is its own audit
   record, `authn.delegate.credential`, next to the `authn.delegate` decision. The sweep
   deletes it once expired (`authn.delegate.expired`), as it does a step-up credential.
+  **`tokenOnlyAudiences[]`** lists those of `audiences[]` whose tokens are issued without a
+  delegated credential, for a target that makes no Kubernetes call for the person: such a
+  call may find no certificate. It is no restriction: the same service's credential for the
+  same person, issued with another token, serves this one too. No certificate is requested
+  and no Secret is written. `config.CheckDelegated` runs the checks that `GenerateDelegated`
+  runs before it mints, and an ended sign-in or a blocked person gets no token either. The
+  cluster's admission policies don't see the exchange, since there is no certificate request
+  and no Secret for them to refuse.
+  **A token already issued isn't taken back by a sign-out or a block:** there is no Secret to
+  delete. The target compares the token's `iat` with the person's valid-after
+  (`endpoints.CheckValidAfter`), or it accepts the token until its `exp`, 15 minutes at most.
+  **Audit:** the `authn.delegate` record is the same, with the person, the service and the
+  audience. The person's groups are only in `authn.delegate.credential`, which is not
+  recorded here. The setting is for a person's exchange, not for a namespace-scoped one,
+  whose token always has its credential. The CRD's CEL rule refuses an entry
+  that isn't in `audiences[]`, and an entry never allows an audience by itself.
 - `spec.principal` (optional, `agent` | `controller` | `service`) — the kind of identity
   this service is, signed into its tokens as the `principal` claim
   (`serviceaccount.Principal`). Omitted: `service`.
@@ -1843,7 +1859,7 @@ applies the rules of the strategy that signed the person in:
   (`userinfo.IsReserved`) are authn's own, added after the identity source spoke: no entry and no
   switch counts them.
 - **`/delegate`.** An exchange of authn's own token is checked when the delegated credential is
-  issued (`GenerateDelegated`), an identity provider's token before any credential is asked for
+  issued (`GenerateDelegated`, or `CheckDelegated` for a token without one), an identity provider's token before any credential is asked for
   (`VouchForExchange`), both with the rule of the sign-in strategy that recorded the person. A
   namespace-scoped delegation's own group (`delegation.policies`) is vetted by its prefix and
   never by the list.
