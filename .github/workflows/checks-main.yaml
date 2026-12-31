@@ -49,9 +49,11 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go/kubectl-krateo-pam/go.mod
+      # Its own limit, below the job's: GitHub keeps no log of a job that runs into its limit. -x and -v show where it stopped.
       - name: go test -race
+        timeout-minutes: 8
         working-directory: go/kubectl-krateo-pam
-        run: go test -race ./...
+        run: go test -race -v -x -timeout 5m ./...
   # The kubectl credential plugin end to end (#231, public parts): a real Keycloak with OTP, authn, the break-glass chart and the plugin, on kind.
   # No gateway or hop: T4 and T6 are reported SKIPPED. See go/authn/hack/e2e/keycloak/README.md. kind is pinned by version and checksum.
   kubectl-krateo-pam-e2e:

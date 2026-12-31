@@ -11,6 +11,9 @@
 #   o2    the same code again -> "unconfirmed", never "ended"
 #   o3    somebody else signed in at Keycloak in the same browser -> "none", and their session is still there
 #   o4    a confidential client -> "ended"
+#   o5    an agent connected at Keycloak in another browser, with a long-lived (offline) connection, exchanges its tokens at
+#         /delegate; after the person's POST /logout a renewed token is refused (its iat is new, its auth_time isn't), so is
+#         one from the older Keycloak session, and one after the password was given again counts
 #
 # Env: AUTHN_URL, TEST_PASSWORD, TOTP_SEED, CLIENT_SECRET, KC_URL, KC_CURL_ARGS, REDIRECT_URI, what realm.sh needs, AUTHN_NAMESPACE, and
 # kubectl on the cluster; SO_USER=nora SO_OTHER=omar SO_CLIENT=portal-signout (public, created here) SO_CONFIDENTIAL=portal
@@ -33,7 +36,9 @@ FAILS=()
 source "$HERE/lib.sh"
 
 # shellcheck disable=SC2329 # run by the EXIT trap
-cleanup() { kubectl -n "$AUTHN_NAMESPACE" delete oidcconfig signout-public signout-confidential signout-off --ignore-not-found >/dev/null 2>&1; }
+cleanup() { kubectl -n "$AUTHN_NAMESPACE" delete oidcconfig signout-public signout-confidential signout-off --ignore-not-found >/dev/null 2>&1
+  kubectl -n "$AUTHN_NAMESPACE" delete serviceaccounts.serviceaccount.authn.krateo.io signout-agent --ignore-not-found >/dev/null 2>&1
+  kubectl -n "$AUTHN_NAMESPACE" delete sa signout-agent --ignore-not-found >/dev/null 2>&1; }
 trap cleanup EXIT
 
 step "setup: the public client $SO_CLIENT, the users $SO_USER and $SO_OTHER, three OIDCConfigs"
@@ -127,6 +132,57 @@ if signin "$SO_USER" signout-confidential "$E"; then
   provider_logout signout-confidential "$T"
   [[ "$C" == 200 && "$BODY" == '{"provider":"ended","scope":"session"}' ]] && pass "$BODY" || fail "confidential -> $C $(cat "$W/provider.json")"
   silent signout-confidential "$E"; [[ "$KNOWN" == no ]] && pass "Keycloak doesn't know the browser any more" || fail "after the sign-out: $KNOWN"
+fi
+
+step "o5: an agent's connection at Keycloak, after the person signed out"
+kubectl -n "$AUTHN_NAMESPACE" create sa signout-agent --dry-run=client -o yaml | kubectl apply -f - >/dev/null || fail "o5: ServiceAccount"
+cat <<YAML | kubectl apply -f - >/dev/null || fail "o5: mapping"
+apiVersion: serviceaccount.authn.krateo.io/v1alpha1
+kind: ServiceAccount
+metadata: { name: signout-agent, namespace: $AUTHN_NAMESPACE }
+spec:
+  serviceAccountRef: { namespace: $AUTHN_NAMESPACE, name: signout-agent }
+  delegation:
+    allowed: true
+    subjectTokens: [{ oidcConfig: signout-public, audiences: ["account"] }]
+YAML
+KCT=$KC_URL/realms/$REALM/protocol/openid-connect
+# connect <jar> [prompt]: the agent gets a code in that browser and an offline connection for it; writes agent.json.
+connect() {
+  local url
+  url="$KCT/auth?client_id=$SO_CLIENT&response_type=code&scope=openid%20offline_access&state=s&redirect_uri=$(jq -rn --arg u "$REDIRECT_URI" '$u|@uri')${2:+&prompt=$2}"
+  TEST_USER=$SO_USER authorize "$1" "$url" >"$W/agent-authorize.log" || { fail "o5: the agent's sign-in at Keycloak: $(cat "$W/agent-authorize.log")"; return 1; }
+  kc -o "$W/agent.json" -d grant_type=authorization_code -d "client_id=$SO_CLIENT" --data-urlencode "code=$CODE" --data-urlencode "code_verifier=$VERIFIER" \
+    --data-urlencode "redirect_uri=$REDIRECT_URI" "$KCT/token"
+  jq -e .refresh_token "$W/agent.json" >/dev/null || { fail "o5: no token: $(jq -c '{error,error_description}' "$W/agent.json")"; return 1; }
+}
+renew() { # a new access token from the connection in agent.json
+  local rt; rt=$(jq -r .refresh_token "$W/agent.json")
+  kc -o "$W/agent.json" -d grant_type=refresh_token -d "client_id=$SO_CLIENT" --data-urlencode "refresh_token=$rt" "$KCT/token"
+  jq -e .access_token "$W/agent.json" >/dev/null || { fail "o5: Keycloak renewed nothing: $(jq -c '{error,error_description}' "$W/agent.json")"; return 1; }
+}
+times() { jwt "$(jq -r .access_token "$W/agent.json")" | jq -c '{auth_time, iat}'; }
+# exchange: the agent's token at /delegate; sets C, the answer is in delegate.json.
+exchange() {
+  C=$(curl -sS -o "$W/delegate.json" -w '%{http_code}' -H "Authorization: Bearer $(kubectl -n "$AUTHN_NAMESPACE" create token signout-agent --audience authn)" \
+    --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+    --data-urlencode "subject_token=$(jq -r .access_token "$W/agent.json")" "$AUTHN_URL/delegate")
+}
+ended() { [[ "$C" == 401 && "$(reason "$W/delegate.json")" == SessionEnded ]] && pass "$1 -> 401 SessionEnded $(times)" || fail "$1 -> $C $(reason "$W/delegate.json") $(message "$W/delegate.json") $(times)"; }
+served() { [[ "$C" == 200 ]] && pass "$1 -> 200 $(times)" || fail "$1 -> $C $(reason "$W/delegate.json") $(message "$W/delegate.json") $(times)"; }
+G=$W/g.jar
+# The person is signed in at Keycloak in the agent's browser through another client first: Keycloak drops a browser's
+# session when an offline connection was all it had.
+if signin "$SO_USER" signout-confidential "$G" && signin "$SO_USER" signout-public "$W/f.jar" && T=$TOKEN && connect "$G"; then
+  exchange; served "o5: connected"
+  sleep 2; renew && { exchange; served "o5: renewed, nobody signed out"; }
+  C=$(krateo_logout "$T"); [[ "$C" == 200 ]] && pass "o5: POST /logout in the other browser -> 200" || fail "o5: POST /logout -> $C"
+  exchange; ended "o5: the token it had"
+  renew && { exchange; ended "o5: a renewed one"; }
+  connect "$G" && { [[ "$PAGES" == sso ]] || fail "o5: Keycloak asked for $PAGES, so this isn't the older session"
+    exchange; ended "o5: connected again, Keycloak asked for nothing"; }
+  connect "$G" login && { exchange; served "o5: connected again with the password ($PAGES)"; }
+  renew && { exchange; served "o5: and renewed"; }
 fi
 
 step "authn's own words"
