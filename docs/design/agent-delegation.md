@@ -181,11 +181,15 @@ time, so the two checks could disagree. It also lives 24h, renewed only by a sig
 an agent acting for someone who hadn't opened the portal for a day got `401
 SessionCredentialMissing`.
 
-1. **authn mints per exchange.** `/delegate` issues, with each token, a certificate for
-   exactly its username and groups, for its lifetime (at least the CSR API's 10 minutes).
-   The token is clamped to the certificate's granted expiry.
+1. **authn mints per exchange, unless the stored credential covers the token.** `/delegate`
+   issues, with each token, a certificate for exactly its username and groups, for its
+   lifetime (at least the CSR API's 10 minutes). The token is clamped to the certificate's
+   granted expiry. Since authn#321 it looks at the stored credential first, and requests no
+   certificate when that is exactly this credential, wasn't ended, and lasts at least as long
+   as the token ([behavior](../behavior.md)). An admission policy on certificate requests is
+   therefore not met by every exchange; authn's own checks are.
 2. **One Secret per person and actor** (changed by §4.3: and set of groups). It is named
-   by plumbing's `endpoints.DelegatedSecretName`, replaced by each exchange through that
+   by plumbing's `endpoints.DelegatedSecretName`, replaced by each new certificate for that
    actor, and deleted by the sweep once expired. Two actors never replace each other's.
 3. **snowplow reads it for any token with `act`,** and serves it only when
    `endpoints.CheckDelegatedCredential` finds it held. Otherwise it answers `401`
@@ -249,7 +253,7 @@ only it accepts, and reaches Kubernetes with the person's certificate.
    The person's `principal` is kept from the subject token. Each actor gets its own delegated
    credential, keyed on the outermost actor (`endpoints.DelegatedSecretName(username, actor,
    groups)`); two exchanges by the same actor for the same person and groups share one Secret,
-   replaced each time, which is harmless because `endpoints.CheckDelegatedCredential` compares
+   used again or replaced, which is harmless because `endpoints.CheckDelegatedCredential` compares
    username, actor, groups and validity, not the token. A token never outlives its subject
    token. Three rules go with the pattern:
    - A hop that only forwards the token, the agent, is not a recipient: if it ever checks
