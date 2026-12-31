@@ -23,6 +23,19 @@ Curated history, newest first. Durable decisions live in
   another identity by then.
 - **Fixed:** a stored sign-in without a strategy whose credential was taken out counts as a sign-in, not as a reservation, when a sign-in is ended or a block lifted.
 
+## Unreleased — a certificate for a delegated token only when the stored one doesn't cover it
+- **Changed:** `POST /delegate` and `POST /delegate/token` look at the stored delegated credential first. When it is exactly this credential, was issued
+  after the person's sign-in was last ended, and lasts at least as long as the token, no certificate is requested and no Secret is written. The token
+  is the same as before ([behavior](./behavior.md#serviceaccount-serviceaccountauthnkrateoio--apisauthnserviceaccountv1alpha1typesgo)).
+- **Changed:** an admission policy on certificate requests is met only when a certificate is requested, so not by every exchange. authn's own checks are.
+- **Audit:** `authn.delegate.credential` is written per issuance, so an exchange that uses the stored credential has only its `authn.delegate` record.
+- **Changed:** a stored delegated credential issued before the person's sign-in was ended, or one that can't be used, is replaced by the new one also
+  when it would last longer.
+
+## 0.118.0 — an identity provider's token counts from the sign-in
+- **Changed:** when a person's sign-in was ended, `POST /delegate` compares the `auth_time` of an identity provider's token with that moment, not only its `iat`
+  ([behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)). The provider must include `auth_time` in its access tokens.
+
 ## 0.118.0 — delegated tokens without a credential, by audience
 - **Added:** `spec.delegation.tokenOnlyAudiences` on a `ServiceAccount` mapping: a delegated token for one of these audiences is issued without a client
   certificate and without a Secret, for a target that makes no Kubernetes call for the person. Every check of the exchange stays. Empty by default
