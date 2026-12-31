@@ -8,6 +8,7 @@ import (
 	"fmt"
 	oidcv1alpha1 "github.com/krateo-platformops/authn/apis/authn/oidc/v1alpha1"
 	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
+	"github.com/krateo-platformops/authn/internal/helpers/encode"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"net/http"
@@ -141,6 +142,9 @@ func main() {
 
 	basicListed := flag.Bool("basic-listed", env.Bool(strategies.EnvBasicListed, true),
 		"list basic in GET /strategies when a User exists; false only hides the form (not a security control), /basic/login still serves")
+
+	returnKubeconfig := flag.Bool("return-kubeconfig", env.Bool(encode.EnvReturnKubeconfig, false),
+		"put the person's kubeconfig into the answer to a sign-in, as data")
 
 	basicDecoySecret := flag.String("basic-decoy-secret",
 		env.String("AUTHN_BASIC_DECOY_SECRET", ""),
@@ -413,6 +417,7 @@ func main() {
 
 	ro := routeOptions{
 		BasicUnlisted:          !*basicListed,
+		ReturnKubeconfig:       *returnKubeconfig,
 		OAuthClients:           oauthClients.Clients,
 		DelegationPolicies:     delegationPolicies,
 		GroupNames:             groupNames,

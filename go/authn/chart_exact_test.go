@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/krateo-platformops/authn/internal/credentialstrip"
+	"github.com/krateo-platformops/authn/internal/helpers/encode"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/routes/auth/strategies"
 )
@@ -132,6 +133,44 @@ func TestChartRendersTheBasicListedFlag(t *testing.T) {
 	}
 	if out, err := exec.Command(helm, "template", "smoke", chart, "--set", "basic.listed=yes").CombinedOutput(); err == nil {
 		t.Errorf("the schema accepted a string for basic.listed:\n%s", out)
+	}
+}
+
+// The chart renders signIn.returnKubeconfig into the ConfigMap as the variable main reads
+// (encode.EnvReturnKubeconfig), "false" by default; the variable can't also be
+// set through env.*, and the schema takes a boolean only.
+func TestChartRendersTheReturnKubeconfigFlag(t *testing.T) {
+	helm := helmForTest(t)
+	chart := copyChart(t, filepath.Join("..", "..", "helm", "authn"))
+	for _, tc := range []struct {
+		name string
+		set  []string
+		want string
+	}{
+		{"default", nil, `"false"`},
+		{"on", []string{"--set", "signIn.returnKubeconfig=true"}, `"true"`},
+		{"off", []string{"--set", "signIn.returnKubeconfig=false"}, `"false"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"template", "smoke", chart, "--show-only", "templates/configmap.yaml"}, tc.set...)
+			out, err := exec.Command(helm, args...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("helm template: %v\n%s", err, out)
+			}
+			line := encode.EnvReturnKubeconfig + ": " + tc.want
+			if !bytes.Contains(out, []byte(line)) {
+				t.Errorf("the ConfigMap doesn't carry %s:\n%s", line, out)
+			}
+		})
+	}
+	out, err := exec.Command(helm, "template", "smoke", chart, "--set-string", "env.AUTHN_RETURN_KUBECONFIG=false").CombinedOutput()
+	if err == nil {
+		t.Errorf("env.AUTHN_RETURN_KUBECONFIG rendered:\n%s", out)
+	} else if !strings.Contains(string(out), "set signIn.returnKubeconfig instead") {
+		t.Errorf("failed without saying why:\n%s", out)
+	}
+	if out, err := exec.Command(helm, "template", "smoke", chart, "--set", "signIn.returnKubeconfig=yes").CombinedOutput(); err == nil {
+		t.Errorf("the schema accepted a string for signIn.returnKubeconfig:\n%s", out)
 	}
 }
 

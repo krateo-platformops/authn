@@ -92,30 +92,34 @@ type LoginOptions struct {
 	// DecoySecret is read for an unknown user, so that a refusal costs the
 	// Secret read a known user's does. Nil skips the read.
 	DecoySecret *core.SecretKeySelector
+	// ReturnKubeconfig puts the kubeconfig into the answer (encode.Extras).
+	ReturnKubeconfig bool
 }
 
 func Login(rc *rest.Config, opts LoginOptions) routes.Route {
 	return &loginRoute{
-		rc:            rc,
-		gen:           opts.KubeconfigGenerator,
-		audit:         opts.Audit,
-		jwtDuration:   opts.JwtDuration,
-		jwtPrivateKey: opts.JwtPrivateKey,
-		jwtKeyID:      opts.JwtKeyID,
-		decoySecret:   opts.DecoySecret,
+		rc:               rc,
+		gen:              opts.KubeconfigGenerator,
+		audit:            opts.Audit,
+		jwtDuration:      opts.JwtDuration,
+		jwtPrivateKey:    opts.JwtPrivateKey,
+		jwtKeyID:         opts.JwtKeyID,
+		returnKubeconfig: opts.ReturnKubeconfig,
+		decoySecret:      opts.DecoySecret,
 	}
 }
 
 var _ routes.Route = (*loginRoute)(nil)
 
 type loginRoute struct {
-	rc            *rest.Config
-	gen           kubeconfig.Generator
-	audit         *auditlog.Recorder
-	jwtDuration   time.Duration
-	jwtPrivateKey *rsa.PrivateKey
-	jwtKeyID      string
-	decoySecret   *core.SecretKeySelector
+	rc               *rest.Config
+	gen              kubeconfig.Generator
+	audit            *auditlog.Recorder
+	jwtDuration      time.Duration
+	jwtPrivateKey    *rsa.PrivateKey
+	jwtKeyID         string
+	decoySecret      *core.SecretKeySelector
+	returnKubeconfig bool
 }
 
 func (r *loginRoute) Name() string {
@@ -175,14 +179,15 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		}
 
 		if err := encode.Success(wri, issued.Kubeconfig, &encode.Extras{
-			UserInfo:      user,
-			Strategy:      &encode.Strategy{Kind: string(storage.StrategyBasic)},
-			JwtDuration:   r.jwtDuration,
-			JwtPrivateKey: r.jwtPrivateKey,
-			JwtKeyID:      r.jwtKeyID,
-			CertNotAfter:  issued.NotAfter,
-			PreviousLogin: issued.Secret.PreviousLogin,
-			Principal:     jwtutil.PrincipalHuman,
+			UserInfo:         user,
+			Strategy:         &encode.Strategy{Kind: string(storage.StrategyBasic)},
+			JwtDuration:      r.jwtDuration,
+			JwtPrivateKey:    r.jwtPrivateKey,
+			JwtKeyID:         r.jwtKeyID,
+			ReturnKubeconfig: r.returnKubeconfig,
+			CertNotAfter:     issued.NotAfter,
+			PreviousLogin:    issued.Secret.PreviousLogin,
+			Principal:        jwtutil.PrincipalHuman,
 		}); err != nil {
 			// Success has already answered with IssuanceFailed.
 			log.Err(err).Msg("access token creation failure")

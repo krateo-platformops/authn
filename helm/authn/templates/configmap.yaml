@@ -46,6 +46,11 @@ data:
   {{- fail "env.AUTHN_BASIC_LISTED is set: set basic.listed instead, which renders AUTHN_BASIC_LISTED (a ConfigMap can't hold the key twice)" }}
   {{- end }}
   AUTHN_BASIC_LISTED: {{ ternary (.Values.basic).listed true (hasKey (.Values.basic | default dict) "listed") | quote }}
+  # Whether the answer to a person's sign-in carries their kubeconfig: see values.yaml, signIn.
+  {{- if hasKey (.Values.env | default dict) "AUTHN_RETURN_KUBECONFIG" }}
+  {{- fail "env.AUTHN_RETURN_KUBECONFIG is set: set signIn.returnKubeconfig instead, which renders AUTHN_RETURN_KUBECONFIG (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  AUTHN_RETURN_KUBECONFIG: {{ (.Values.signIn).returnKubeconfig | default false | quote }}
   # Where each person's previous and last sign-in times are recorded: see values.yaml, loginTimes.
   {{- if hasKey (.Values.env | default dict) "AUTHN_LOGIN_TIMES_NAMESPACE" }}
   {{- fail "env.AUTHN_LOGIN_TIMES_NAMESPACE is set: set loginTimes.namespace instead, which renders AUTHN_LOGIN_TIMES_NAMESPACE (a ConfigMap can't hold the key twice)" }}

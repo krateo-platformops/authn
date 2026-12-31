@@ -315,8 +315,7 @@ Every strategy returns the same shape:
   "user":   { "displayName": "…", "username": "…", "avatarURL": "…" },
   "groups": ["…"],
   "strategy": { "kind": "oidc", "name": "keycloak" },
-  "previousLogin": "2026-12-23T10:00:00Z",
-  "data":   { "kind": "Config", "…": "the per-user kubeconfig" }
+  "previousLogin": "2026-12-23T10:00:00Z"
 }
 ```
 
@@ -344,6 +343,7 @@ issued with it (`O=`): admission policies can select delegated credentials, as t
 person's by `krateo:principal:human`. No identity source can assert it, and nothing else carries
 it ([behavior](./behavior.md#the-delegated-marker)).
 
+With the chart value `signIn.returnKubeconfig: true` the answer of basic, ldap, oauth and oidc also has `data`; by default it has none.
 `data` is a complete kubeconfig whose client certificate carries
 `CN=username, O=groups`: the caller's Kubernetes identity, scoped from then on by
 standard RBAC. It includes the certificate's private key (`client-key-data`), so never
