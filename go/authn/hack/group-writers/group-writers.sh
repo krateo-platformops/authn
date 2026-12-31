@@ -46,6 +46,7 @@ groups:
     allowed:
       - {name: administrators, userGroups: ["kubeadm:cluster-admins"], names: ["*"], groups: [admins], groupPrefixes: [a, d, l, o, /, É], mappingRights: [delegation, sessionEnd]}
       - {name: a-chart, userPrefixes: ["system:serviceaccount:$NS:charts-v"], names: [listed, "c-*", n1], groups: [admins]}
+      - {name: an-owner, userPrefixes: ["system:serviceaccount:$NS:charts-v"], names: ["r-*"], groups: [admins], mayTakeAway: true}
       - {name: a-chart-without-groups, userPrefixes: ["system:serviceaccount:$NS:nogroups-v"], names: ["g-*", n1, boss, plain], mappingRights: [usernameCheck]}
       - {name: "quoting ' \\" <", users: ["it's \\"a\\" \\\\ <b>&"], names: [quoted], groups: ["it's \\"a\\" \\\\ <b>"]}
 Y
@@ -146,6 +147,19 @@ for f in '"serviceAccountRef":{"name":"t"}' '"principal":"agent"' '"delegation":
   '"usernameCheck":{"allowed":true}' '"usernameLookup":{"allowed":true}' '"usernameReserve":{"allowed":true}' '"sessionEnd":{"allowed":true}'; do
   expect deny "a mapping's $f" patch $MAPPINGS old "{\"spec\":{$f}}" --as=$OTHER
 done
+# The owner of an object (mayTakeAway) may take away a group or a right it may not give; another writer can't.
+for k in user mapping; do
+  R=$USERS; F='"passwordRef":{"name":"q"}'; [[ $k == user ]] || { R=$MAPPINGS; F='"serviceAccountRef":{"name":"t"}'; }
+  for n in r c; do $k "$n-owned-$k" '["admins","devs"]' | expect allow "a $k with a other group, an administrator" kubectl create -f -; done
+  expect deny "a other group taken away from a $k, not the owner" patch "$R" "c-owned-$k" '{"spec":{"groups":["admins"]}}' --as=$CHART
+  expect deny "the owner of a $k gives a group that isn't its own" patch "$R" "r-owned-$k" '{"spec":{"groups":["admins","x"]}}' --as=$CHART
+  expect deny "the owner of a $k keeps the other group and changes whom it is for" patch "$R" "r-owned-$k" "{\"spec\":{$F}}" --as=$CHART
+  expect deny "somebody who isn't listed takes the group away from a $k" patch "$R" "r-owned-$k" '{"spec":{"groups":["admins"]}}' --as=$OTHER
+  expect allow "the owner of a $k takes the other group away" patch "$R" "r-owned-$k" '{"spec":{"groups":["admins"]}}' --as=$CHART
+done
+expect allow "a other right on a mapping, an administrator" patch $MAPPINGS r-owned-mapping '{"spec":{"sessionEnd":{"allowed":true}}}'
+expect deny "the owner gives another right" patch $MAPPINGS r-owned-mapping '{"spec":{"sessionEnd":null,"delegation":{"allowed":true}}}' --as=$CHART
+expect allow "the owner takes the other right away" patch $MAPPINGS r-owned-mapping '{"spec":{"sessionEnd":null}}' --as=$CHART
 expect allow "a delete" kubectl -n $NS delete $USERS old
 # Every field of a mapping but its display name is compared: a field that a later release adds must be added to the policy.
 KNOWN="clientAssertion delegation displayName groups principal serviceAccountRef sessionEnd usernameCheck usernameLookup usernameReserve"

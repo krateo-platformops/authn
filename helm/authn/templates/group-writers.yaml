@@ -3,7 +3,8 @@ Who may write which User or ServiceAccount mapping, and with which groups (group
 ValidatingAdmissionPolicy per kind, in authn's own namespace, the only one authn reads them from. RBAC says who may write
 an object; it can't say with which groups. Checked at a create, and at an update that changes what the object gives or to
 whom: its groups, but also the password a User is checked against, or the ServiceAccount a mapping is for. Such an update
-needs a writer who may give what the object had before, too: who changes whom an object is for hands over all of it. Every other
+needs a writer who may give what the object had before, too: who changes whom an object is for hands over all of it. An entry with
+mayTakeAway lifts that for the objects it names, for a writer that owns them. Every other
 change goes through, disabling a User included, and nothing is checked at a delete.
 Every value that reaches an expression is a string of the values, limited by the schema and quoted with toJson.
 */}}
@@ -33,15 +34,18 @@ Every value that reaches an expression is a string of the values, limited by the
     expression: >-
       variables.entries.filter(w, w.names.exists(n, n == variables.name ||
         (n.endsWith('*') && variables.name.startsWith(n.substring(0, size(n) - 1)))))
+  # This writer owns the object (mayTakeAway): only what it has after the write counts, not what it had before.
+  - name: takesAway
+    expression: "variables.mine.exists(w, 'mayTakeAway' in w)"
   # Not a plain path: an empty, "." or ".." part, a "/" at the end, or a percent-encoded dot or slash. No writer may use one.
   - name: notPlain
     expression: "variables.groups.filter(g, g.contains('//') || g.endsWith('/') || g.matches('(^|/)[.]{1,2}(/|$)|%2[eEfF]'))"
-  # The groups, new and old, that no entry of this writer covers. A protected group is the entry itself, with or without the "/" in front, in
+  # The groups, new and (without mayTakeAway) old, that no entry of this writer covers. A protected group is the entry itself, with or without the "/" in front, in
   # any case, everything below it, and a name without a "/" in front that is the last part of its path: a beginning never covers
   # one, only its exact name does.
   - name: refused
     expression: >-
-      (variables.groups + variables.before).filter(g, !variables.mine.exists(w, g in w.groups ||
+      (variables.groups + (variables.takesAway ? [] : variables.before)).filter(g, !variables.mine.exists(w, g in w.groups ||
         (w.groupPrefixes.exists(p, g.startsWith(p)) &&
          !variables.protected.exists(p, ((g.startsWith('/') ? g : '/' + g).lowerAscii() + '/').startsWith(p + '/') ||
            (!g.startsWith('/') && p.endsWith('/' + g.lowerAscii()))))))
@@ -89,7 +93,12 @@ Every value that reaches an expression is a string of the values, limited by the
 {{- if not (or .users .userPrefixes .userGroups) }}
 {{- fail (printf "groups.writers.allowed, writer %q: name who it is, with users, userPrefixes or userGroups" .name) }}
 {{- end }}
-{{- $rules = append $rules (dict "names" .names "mappingRights" (.mappingRights | default list) "users" (.users | default list) "userPrefixes" (.userPrefixes | default list) "userGroups" (.userGroups | default list) "groups" (.groups | default list) "groupPrefixes" (.groupPrefixes | default list)) }}
+{{- $rule := dict "names" .names "mappingRights" (.mappingRights | default list) "users" (.users | default list) "userPrefixes" (.userPrefixes | default list) "userGroups" (.userGroups | default list) "groups" (.groups | default list) "groupPrefixes" (.groupPrefixes | default list) }}
+{{- /* A list like the others: the values of a map in these expressions must all have one type. Only its presence counts. */}}
+{{- if .mayTakeAway }}
+{{- $_ := set $rule "mayTakeAway" (list "yes") }}
+{{- end }}
+{{- $rules = append $rules $rule }}
 {{- end }}
 {{- if gt (len ($rules | toJson)) 90000 }}
 {{- fail "groups.writers.allowed is too long for one expression of the API server (about 90000 characters)" }}
@@ -110,10 +119,10 @@ Every value that reaches an expression is a string of the values, limited by the
 {{- range $fields }}
 {{- $eq = append $eq (printf "(has(object.spec.%[1]s) ? dyn(object.spec.%[1]s) : dyn(null)) == (has(oldObject.spec.%[1]s) ? dyn(oldObject.spec.%[1]s) : dyn(null))" .) }}
 {{- end }}
-{{- /* What a mapping may ask authn to do, before or after the write: each needs an entry with it in mappingRights. */}}
+{{- /* What a mapping may ask authn to do, after or (without mayTakeAway) before the write: each needs an entry with it in mappingRights. */}}
 {{- $rights := list }}
 {{- range list "clientAssertion" "delegation" "sessionEnd" "usernameCheck" "usernameLookup" "usernameReserve" }}
-{{- $rights = append $rights (printf "(has(object.spec.%[1]s) || (oldObject != null && has(oldObject.spec.%[1]s)) ? ['%[1]s'] : [])" .) }}
+{{- $rights = append $rights (printf "(has(object.spec.%[1]s) || (!variables.takesAway && oldObject != null && has(oldObject.spec.%[1]s)) ? ['%[1]s'] : [])" .) }}
 {{- end }}
 {{- $mappings := dict "name" "mappings" "group" "serviceaccount.authn.krateo.io" "resource" "serviceaccounts" "kind" "ServiceAccount mapping" "unchanged" (join " && " $eq) "rights" (join " + " $rights) }}
 {{- range $k := list $users $mappings }}

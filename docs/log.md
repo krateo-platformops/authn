@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.121.0 — the owner of a User or mapping may take away what it may not give
+- **Added:** `groups.writers.allowed[].mayTakeAway`, `false` by default: for a writer with it, only what the object has after the write is checked
+  ([RBAC](./rbac.md#who-may-write-users-and-serviceaccount-mappings)).
+
 ## 0.121.0 — an auditor opens a recorded session from the command line
 - **Added:** `kubectl krateo-pam replay <day>/<session id>`, and `replay --list <day>` for the names. It signs the person in with the second factor,
   gets a token for `krateo-pam-replay` from `POST /exchange` and the recording from the gateway's replay route. Control sequences that could act
