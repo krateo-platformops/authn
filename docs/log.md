@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 2026-12-31 (unreleased) — the cluster check runs its clusters side by side
+- **Changed:** `kind-proof.sh` is in parts (`list` prints them, one can be run by name), and CI runs them as three jobs side by
+  side. `cluster-check (kind)` stays the one result: it fails unless all passed and every part ran. No check changed.
+
 ## 0.118.0 — an identity provider's token counts from the sign-in
 - **Changed:** when a person's sign-in was ended, `POST /delegate` compares the `auth_time` of an identity provider's token with that moment, not only its `iat`
   ([behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)). The provider must include `auth_time` in its access tokens.
