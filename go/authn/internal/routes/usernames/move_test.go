@@ -508,7 +508,7 @@ func TestMoveRouteRefusals(t *testing.T) {
 		"to the caller":         {map[string]any{"to": who("kc", moveAdmin)}, []runtime.Object{person}, 403, "MoveOwnAccount", auditlog.MoveOwnAccount, "", false},
 		"an issuer nobody signs in from": {map[string]any{"to": who("gone", moveNew)}, []runtime.Object{person}, 409, "MoveToNotConfigured",
 			auditlog.MoveToNotConfigured, "", false},
-		"the new account has a name": {nil, []runtime.Object{person, moveSecret("else", moveNew)}, 409, "MoveToHasName", auditlog.MoveToHasName, moveClaim(moveOld), true},
+		"the new account has a name": {nil, []runtime.Object{person, moveSecret("second-username", moveNew)}, 409, "MoveToHasName", auditlog.MoveToHasName, moveClaim(moveOld), true},
 		"that can't be told":         {nil, []runtime.Object{person, unassigned}, 409, "MoveLookupIncomplete", auditlog.MoveLookupIncomplete, moveClaim(moveOld), true},
 		"another holder":             {nil, []runtime.Object{moveSecret(movePerson, "x-third")}, 409, "MoveFromMismatch", auditlog.MoveFromMismatch, moveClaim("x-third"), true},
 		"nobody holds it":            {nil, nil, 409, "MoveNotHeld", auditlog.MoveNotHeld, "", true},
@@ -696,20 +696,20 @@ func TestMoveRouteSaysWhenTheNewAccountGotTwoNames(t *testing.T) {
 		})
 	}
 	f := newMoveFixture(t, moveSecret(movePerson, moveOld))
-	arrive(f, moveSecret("else", moveNew))
+	arrive(f, moveSecret("second-username", moveNew))
 	got := f.do(f.token(nil), moveBodyWith(nil))
 	require.Equal(t, http.StatusOK, got.code, got.body)
 	var a MoveResponse
 	require.NoError(t, json.Unmarshal([]byte(got.body), &a))
 	assert.Equal(t, MoveResponse{Moved: true, OtherName: true, Note: noteOtherName}, a)
-	assert.NotContains(t, got.body, "else", "which one isn't said: the right is on one username")
+	assert.NotContains(t, got.body, "second-username", "which one isn't said: the right is on one username")
 	assert.Equal(t, audit.OutcomeSuccess, got.record.Outcome)
 	assert.Equal(t, 1, got.record.Removed)
 	assert.Contains(t, got.logs.String(), "has another username too")
 	assert.Equal(t, "MoveToHasName", f.do(f.token(nil), moveBodyWith(nil)).cause, "and so does a repeat")
 
 	f = newMoveFixture(t, moveSecret(movePerson, moveOld))
-	unassigned := moveSecret("else", "x")
+	unassigned := moveSecret("second-username", "x")
 	delete(unassigned.Annotations, storage.ClaimAnnotation)
 	arrive(f, unassigned)
 	got = f.do(f.token(nil), moveBodyWith(nil))
