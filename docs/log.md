@@ -14,10 +14,6 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## 2026-12-31 (unreleased) — the cluster check runs its clusters side by side
-- **Changed:** `kind-proof.sh` is in parts (`list` prints them, one can be run by name), and CI runs them as three jobs side by
-  side. `cluster-check (kind)` stays the one result: it fails unless all passed and every part ran. No check changed.
-
 ## Unreleased — a certificate for a delegated token only when the stored one doesn't cover it
 - **Changed:** `POST /delegate` and `POST /delegate/token` look at the stored delegated credential first. When it is exactly this credential, was issued
   after the person's sign-in was last ended, and lasts at least as long as the token, no certificate is requested and no Secret is written. The token
