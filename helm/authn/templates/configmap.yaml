@@ -71,6 +71,13 @@ data:
   AUTHN_PEOPLE_INCLUDE_GROUPS: "true"
   {{- end }}
   {{- end }}
+  {{- /* The list of blocked people for the admission policy: see values.yaml, people.blockedPolicy. Off, nothing is rendered. */}}
+  {{- if hasKey (.Values.env | default dict) "AUTHN_PEOPLE_BLOCKED_LIST" }}
+  {{- fail "env.AUTHN_PEOPLE_BLOCKED_LIST is set: set people.blockedPolicy.mode instead, which renders it (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if ne (((.Values.people).blockedPolicy).mode | default "off") "off" }}
+  AUTHN_PEOPLE_BLOCKED_LIST: {{ .Values.people.blockedPolicy.mode | quote }}
+  {{- end }}
   # The OAuth 2.0 clients of POST /token and the public URL of the discovery document: see values.yaml, oauthClients and publicURL.
   {{- range $k := list "AUTHN_OAUTH_CLIENTS_FILE" "AUTHN_PUBLIC_URL" }}
   {{- if hasKey ($.Values.env | default dict) $k }}

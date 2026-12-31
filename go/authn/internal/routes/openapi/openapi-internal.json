@@ -679,6 +679,16 @@
                 }
               }
             }
+          },
+          "507": {
+            "description": "BlockedListFull: with block true, the person is blocked and the sign-in ended, but the list of blocked people is full. A repeat doesn't help until somebody is unblocked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
           }
         }
       }

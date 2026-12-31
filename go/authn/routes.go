@@ -66,6 +66,8 @@ type routeOptions struct {
 	// People writes the Person objects of reserved and released names (the
 	// reserve and release routes); nil writes none.
 	People *people.Recorder
+	// BlockedList is the list of blocked people; nil when it is off.
+	BlockedList *people.BlockedList
 	// Blocks says whether a person is blocked (authn#260); the generator holds
 	// the same reader. Nil blocks nobody.
 	Blocks kubeconfig.BlockReader
@@ -399,7 +401,7 @@ func usernameMoveRoute(o routeOptions) (routes.Route, error) {
 func sessionsOptions(o routeOptions) sessionsroute.Options {
 	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex, Naming: o.Naming, Audit: o.Audit.WithNaming(o.Naming)}
 	if o.People != nil {
-		opts.People = o.People.Store
+		opts.People, opts.BlockedList = o.People.Store, o.BlockedList
 	}
 	return opts
 }

@@ -318,12 +318,82 @@ Switch it on in this order:
    The policies don't check those.
 3. Set `mode: refuse`.
 
+#### Which account wrote last without being on the list
+
+In mode `report` only the writer sees the warning. With `groups.writers.recordLastRefused: true` the object itself shows it, too
+(default `false`; it does nothing with `mode: "off"`). The API server writes two annotations at each write that the list doesn't allow:
+
+| Annotation | Value |
+|---|---|
+| `authn.krateo.io/last-refused-writer` | the account's username, at most 512 characters |
+| `authn.krateo.io/last-refused-generation` | the `metadata.generation` this write made |
+
+```sh
+kubectl -n <namespace> get users.basic.authn.krateo.io,serviceaccounts.serviceaccount.authn.krateo.io -o json | jq -r '.items[]
+  | [.kind, .metadata.name, .metadata.annotations["authn.krateo.io/last-refused-writer"], .metadata.annotations["authn.krateo.io/last-refused-generation"], .metadata.generation]
+  | select(.[2]) | @tsv'
+```
+
+- **Who sees it:** everybody who may read the object sees the account's name.
+- **When:** there is no time, because these policies have no clock. If the recorded generation is still the object's
+  `metadata.generation`, nobody has changed its spec since. The API server's audit log has the time.
+- **It stays** through later allowed writes, until another write that isn't allowed replaces it. No writer can set, change or remove
+  it, administrators included: what they send there is put back to what is stored. To remove it, switch the setting off and then run
+  `kubectl annotate <object> authn.krateo.io/last-refused-writer- authn.krateo.io/last-refused-generation-`.
+- **With `mode: refuse`** a refused write isn't stored, so nothing new is recorded; the refusal and the audit log name the account. An
+  earlier record stays.
+- **If recording fails,** the write goes through without a record, and the list decides as before. One exception is Kubernetes' own: for
+  some seconds after the CRDs are installed or the API server has started, it can answer a write of these objects with
+  `503 ServiceUnavailable`; the writer has to try again.
+- **What it needs:** two `MutatingAdmissionPolicy` objects with their bindings, as `admissionregistration.k8s.io/v1` (Kubernetes 1.36 or
+  later). On a cluster that doesn't serve them the chart fails with a message. `helm template` doesn't ask the cluster: add
+  `--api-versions admissionregistration.k8s.io/v1/MutatingAdmissionPolicy`. Who installs the chart needs `get`, `create`, `update`, `patch` and
+  `delete` on `mutatingadmissionpolicies` and `mutatingadmissionpolicybindings`, as on the two validating kinds.
+
 To go back, set `mode: "off"`. Before going back to a chart without this setting, take `groups.writers` out of the values: the older
 chart refuses it. If the list shuts everybody out, a cluster administrator can still change the setting with Helm, or delete the two
 `ValidatingAdmissionPolicyBinding` objects whose names end in `-users-writers` and `-mappings-writers`; the next Helm upgrade creates them again.
 
 The policies don't cover who may write the Secret a User's password is in, request tokens for a mapped ServiceAccount, or write
 authn's sign-in configurations: give those rights only to administrators.
+
+### Refusing the changes of blocked people
+
+With `people.blockedPolicy.mode`, Kubernetes refuses the changes of a person who is
+[blocked](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260). It is off by default:
+
+```yaml
+people:
+  namespace: authn-people
+  blockedPolicy:
+    mode: report          # off | report | refuse
+```
+
+authn writes the names of the blocked people into one object, `blocked` of the kind `BlockedPeople`, in `people.namespace`. The
+`ValidatingAdmissionPolicy` `<fullname>-blocked-people` compares it with who asks, for create, update, delete and connect requests
+(`exec`, for example) on every resource in the cluster. The refusal is `403` with
+`AccountBlocked: this account is blocked on this installation; ask an administrator`.
+
+- **Who is compared:** only certificates with the group `krateo:principal:human` or `krateo:principal:delegated`, which authn alone
+  gives. ServiceAccounts, nodes and the cluster's own administrator certificate are never refused, whatever is on the list.
+- **A missing kind or an error in the policy refuses nobody**, so it can't stop the cluster.
+- **Who may write the list:** only authn's ServiceAccount, and nobody may delete it (a second policy,
+  `<fullname>-blocked-people-writers`). The one exception is the namespace controller, so that the whole namespace can be deleted.
+- **authn's rights**, only while the mode is not `off`, in that namespace: `create` on `blockedpeople.person.authn.krateo.io`, and
+  `get` and `update` on the one named `blocked`.
+- **Whoever installs the chart** needs `get` on `blockedpeople.person.authn.krateo.io` too: Kubernetes asks this of anybody who
+  creates a policy that reads an object. A cluster administrator has it.
+
+Switch it on in this order: upgrade the `authn-crds` chart, set `mode: report`, look at the warnings and at the API server's audit log
+(`validation.policy.admission.k8s.io/validation_failure`), then set `mode: refuse`. Wait each time for `list of blocked people compared` in
+the log of the leader: before it the list can be old. Right after the kind was installed for the first time, the API server can also need
+about half a minute to know it, and until then the policy refuses nobody.
+
+An admission policy sees changes and connections only: Kubernetes never asks it about reads (`get`, `list`, `watch`).
+
+To go back, set `mode: "off"`: both policies and authn's rights go, the object stays and does nothing. Before going back to a chart
+without this setting, take `people.blockedPolicy` out of the values: the older chart refuses it. If the list is wrong, a cluster
+administrator can delete the `ValidatingAdmissionPolicyBinding` `<fullname>-blocked-people`; the next Helm upgrade creates it again.
 
 ## See also
 

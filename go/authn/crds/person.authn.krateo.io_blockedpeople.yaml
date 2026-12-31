@@ -1,0 +1,64 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.3
+    helm.sh/resource-policy: keep
+  name: blockedpeople.person.authn.krateo.io
+spec:
+  group: person.authn.krateo.io
+  names:
+    categories:
+    - krateo
+    - authn
+    kind: BlockedPeople
+    listKind: BlockedPeopleList
+    plural: blockedpeople
+    singular: blockedpeople
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BlockedPeople lists the usernames of the blocked people in one object, so that
+          an admission policy can read it by a fixed name: there is one, named "blocked".
+          It is a copy, written by authn alone: the Person objects say who is blocked.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: BlockedPeopleSpec lists the blocked people.
+            properties:
+              usernames:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Usernames has one entry for each blocked person: the exact username, and
+                  when the block was recorded (RFC 3339).
+                type: object
+                x-kubernetes-map-type: atomic
+            required:
+            - usernames
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

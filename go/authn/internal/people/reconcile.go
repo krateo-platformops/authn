@@ -30,6 +30,8 @@ type ReconcileOptions struct {
 	// duplicates and empty entries are ignored.
 	Namespaces []string
 	Store      Store
+	// BlockedList is compared with the objects after each pass; nil when it is off.
+	BlockedList *BlockedList
 	// IncludeGroups is the Recorder's: with it off a recorded value is removed.
 	IncludeGroups bool
 	// Naming is how session Secrets are named.
@@ -232,12 +234,15 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 	}
 
 	// stillBlocked reads the Secret now: does it still carry the block? The list
-	// may be older than an unblock. A read that fails is no: the next pass
-	// decides, and the sign-in reads the Secret itself.
+	// may be older than an unblock. A read that fails is no, and
+	// counted: the next pass decides, and the sign-in reads the Secret itself.
 	stillBlocked := func(sec *corev1.Secret) bool {
 		rctx, cancel := context.WithTimeout(ctx, writeTimeout)
 		defer cancel()
 		now, err := o.Client.CoreV1().Secrets(sec.Namespace).Get(rctx, sec.Name, metav1.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			res.Failed++
+		}
 		return err == nil && now.GetAnnotations()[storage.BlockedAnnotation] != ""
 	}
 	// blockFrom is apply for a Secret with the block's annotation, asked again
@@ -369,7 +374,8 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 	return res, nil
 }
 
-// RunReconcile reconciles at once and then every Interval, until ctx is done.
+// RunReconcile reconciles at once and then every Interval, until ctx is done,
+// and compares the list of blocked people after each pass.
 // A failed pass is logged and tried again at the next tick.
 func RunReconcile(ctx context.Context, o ReconcileOptions) {
 	interval := o.Interval
@@ -390,6 +396,9 @@ func RunReconcile(ctx context.Context, o ReconcileOptions) {
 				Msg("people reconcile done")
 		}
 		first = false
+		if o.BlockedList != nil {
+			o.BlockedList.compareAfter(ctx, err == nil && res.Failed == 0)
+		}
 		select {
 		case <-ctx.Done():
 			return

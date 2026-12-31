@@ -43,7 +43,7 @@ const (
 		`"edge":{"clientAddress":{"enabled":true},"networkPolicy":{"from":[{"podSelector":{}}]}},` +
 		`"oauthClients":{"clients":[{"clientId":"c","username":"u","secretRef":{"name":"s"}}]},` +
 		`"audienceExchange":{"audiences":[{"audience":"a"}]},"delegation":{"reservedPrefixes":["krateo:x:"]},` +
-		`"autoscaling":{"enabled":true},"loginTimes":{"namespace":"l"},"people":{"namespace":"p"},"pam":{"credentialsNamespace":"c"},` +
+		`"autoscaling":{"enabled":true},"loginTimes":{"namespace":"l"},"people":{"namespace":"p","blockedPolicy":{"mode":"refuse"}},"pam":{"credentialsNamespace":"c"},` +
 		`"groups":{"writers":{"mode":"refuse","allowed":[{"name":"w","users":["u"],"names":["*"]}]}}`
 )
 
@@ -92,6 +92,7 @@ var textFields = map[string]textField{
 	"oneInstallation.takeOverFrom":  {values: `{"oneInstallation":{"takeOverFrom":$T}}`, name: true},
 	"loginTimes.namespace":          {values: `{"loginTimes":{"namespace":$T}}`, name: true},
 	"people.namespace":              {values: `{"people":{"namespace":$T}}`, name: true},
+	"people.blockedPolicy.mode":     {values: `{"people":{"namespace":"p","blockedPolicy":{"mode":$T}}}`},
 	"publicURL":                     {values: `{"publicURL":$T}`},
 
 	"oauthClients.clients[].clientId":    {values: `{"publicURL":"https://a.example.com","oauthClients":{"clients":[{"clientId":$T,"username":"u","secretRef":{"name":"s"}}]}}`, name: true},

@@ -397,6 +397,11 @@ func main() {
 		log.Info().Int("refusedPrefixes", p).Int("refusedParts", q).Msg("username rules")
 	}
 
+	blockedList, err := blockedListMode(os.Getenv(envBlockedList), *peopleNamespace)
+	if err != nil {
+		log.Fatal().Err(err).Msg("the list of blocked people")
+	}
+
 	// One flag feeds the certificate request and the token lifetime (loginlifetime.go).
 	lifetime := newLoginLifetime(*certExpiresIn)
 
@@ -421,6 +426,7 @@ func main() {
 		LoginTimesNamespace: *loginTimesNamespace,
 		PeopleNamespace:     *peopleNamespace,
 		PeopleIncludeGroups: *peopleIncludeGroups,
+		BlockedList:         blockedList,
 		ReservedPrefixes:    delegationPolicies.Prefixes(),
 		GroupNames:          groupNames,
 		RefusedNames:        refusedNames,
@@ -466,6 +472,7 @@ func main() {
 		Naming:                 naming,
 		People:                 comps.People,
 		Blocks:                 comps.Blocks,
+		BlockedList:            comps.BlockedList,
 	}
 	if n := len(audienceExchange.Audiences); n > 0 {
 		ro.AudienceExchange = audienceExchange
@@ -608,6 +615,7 @@ func main() {
 				Client:        leaderClient,
 				Namespaces:    []string{operatorNamespace, *storageNamespace},
 				Store:         comps.PeopleReconcileStore,
+				BlockedList:   comps.ReconcileBlockedList,
 				IncludeGroups: comps.People.IncludeGroups,
 				Naming:        naming,
 				Log:           log,
