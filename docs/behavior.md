@@ -2165,6 +2165,11 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   ahead of authn's clock, else `400`) ends only what was issued before it: a credential issued at or after it is kept,
   but valid-after is `before` all the same, and it never moves backwards. No `issued-at` counts as issued before.
   With `block: true`, `before` is not used: a block ends everything issued until now.
+- **An identity provider's token counts from the sign-in at the provider** (`auth_time`, or `iat` when that is earlier), not from its last renewal. An agent
+  connected before the person's sign-in was ended is refused also with a renewed or an offline token. The person signs in at the provider
+  again and connects the agent again; while the provider still has an older session in that browser, it has to ask for the password
+  (`prompt=login`). A token without a usable `auth_time` is refused once the person has a valid-after: the provider must include `auth_time` in its access
+  tokens, as Keycloak's `basic` client scope does. Without a valid-after nothing is asked of `auth_time`.
 - It takes the credential out of those Secrets with the same strip the expiry job uses (the claim, the username, the CA
   and the server stay, the credential keys go) and deletes the delegated Secrets, each with its uid and
   resourceVersion as preconditions. A Secret is written once, with the resourceVersion it read, and read again after a
