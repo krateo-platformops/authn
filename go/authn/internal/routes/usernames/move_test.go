@@ -504,8 +504,9 @@ func TestMoveRouteRefusals(t *testing.T) {
 		held  string // the identity on the record: what authn holds
 		to    bool   // the new identity is on the record
 	}{
-		"the caller's own name": {map[string]any{"username": moveAdmin, "from": who("kc", moveAdmin)}, []runtime.Object{person}, 403, "MoveOwnAccount", auditlog.MoveOwnAccount, "", false},
-		"to the caller":         {map[string]any{"to": who("kc", moveAdmin)}, []runtime.Object{person}, 403, "MoveOwnAccount", auditlog.MoveOwnAccount, "", false},
+		"the caller's own name":                             {map[string]any{"username": moveAdmin, "from": who("kc", moveAdmin)}, []runtime.Object{person}, 403, "MoveOwnAccount", auditlog.MoveOwnAccount, "", false},
+		"the caller's own name, between two other accounts": {map[string]any{"username": moveAdmin}, []runtime.Object{person}, 403, "MoveOwnAccount", auditlog.MoveOwnAccount, "", false},
+		"to the caller":                                     {map[string]any{"to": who("kc", moveAdmin)}, []runtime.Object{person}, 403, "MoveOwnAccount", auditlog.MoveOwnAccount, "", false},
 		"an issuer nobody signs in from": {map[string]any{"to": who("gone", moveNew)}, []runtime.Object{person}, 409, "MoveToNotConfigured",
 			auditlog.MoveToNotConfigured, "", false},
 		"the new account has a name": {nil, []runtime.Object{person, moveSecret("second-username", moveNew)}, 409, "MoveToHasName", auditlog.MoveToHasName, moveClaim(moveOld), true},
