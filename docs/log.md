@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## Unreleased — a username moves to a new account of the same person
+- **Added:** `POST /usernames/move` (authn#330): an administrator with a fresh step-up and the right to it moves a username to the person's new identity, after a
+  dry run that says what comes with the name. It ends every sign-in of the old identity. Off by default (`usernames.move.enabled`), and the chart gives nobody
+  the right ([behavior](./behavior.md#moving-a-name-to-a-new-identity), [RBAC](./rbac.md#who-may-move-a-username)).
+- This version can't record a move yet, so authn refuses to start with the setting on.
+
 ## 0.118.0 — delegated tokens without a credential, by audience
 - **Added:** `spec.delegation.tokenOnlyAudiences` on a `ServiceAccount` mapping: a delegated token for one of these audiences is issued without a client
   certificate and without a Secret, for a target that makes no Kubernetes call for the person. Every check of the exchange stays. Empty by default

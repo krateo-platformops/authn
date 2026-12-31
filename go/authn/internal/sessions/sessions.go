@@ -405,10 +405,15 @@ func issuedAtOrAfter(sec *corev1.Secret, before time.Time) bool {
 }
 
 // deleteDelegated deletes the delegated Secrets issued for username (with
-// before, only those issued before it), listing
-// the namespace page by page, each with its own uid and resourceVersion as
-// precondition.
+// before, only those issued before it).
 func (o Options) deleteDelegated(ctx context.Context, username string, before time.Time) (removed, remaining int, claim string, failure error) {
+	return o.deleteDelegatedIf(ctx, username, func(sec *corev1.Secret) bool { return !issuedAtOrAfter(sec, before) })
+}
+
+// deleteDelegatedIf deletes the delegated Secrets of username that ended says
+// yes to, listing the namespace page by page, each with its own uid and
+// resourceVersion as precondition.
+func (o Options) deleteDelegatedIf(ctx context.Context, username string, ended func(*corev1.Secret) bool) (removed, remaining int, claim string, failure error) {
 	page := o.PageSize
 	if page <= 0 {
 		page = 500
@@ -421,7 +426,7 @@ func (o Options) deleteDelegated(ctx context.Context, username string, before ti
 		}
 		for i := range list.Items {
 			sec := &list.Items[i]
-			if !storage.IsDelegatedSecretName(sec.Name) || sec.GetAnnotations()[storage.UsernameAnnotation] != username || issuedAtOrAfter(sec, before) {
+			if !storage.IsDelegatedSecretName(sec.Name) || sec.GetAnnotations()[storage.UsernameAnnotation] != username || !ended(sec) {
 				continue
 			}
 			if claim == "" {
