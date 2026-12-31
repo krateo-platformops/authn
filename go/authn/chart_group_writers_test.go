@@ -89,7 +89,11 @@ func TestChartGroupWritersRecordLastRefused(t *testing.T) {
 		require.NoError(t, err, on)
 
 		docs := func(out string) []string {
-			return strings.Split(strings.TrimPrefix(strings.TrimSpace(out), "---\n"), "\n---\n")
+			all := strings.Split(strings.TrimPrefix(strings.TrimSpace(out), "---\n"), "\n---\n")
+			for i, doc := range all {
+				all[i] = strings.TrimSpace(doc)
+			}
+			return all
 		}
 		byName := map[string]policy{}
 		var kept []string
@@ -98,7 +102,7 @@ func TestChartGroupWritersRecordLastRefused(t *testing.T) {
 			require.NoError(t, yaml.Unmarshal([]byte(doc), &p), doc)
 			byName[p.Kind+" "+p.Metadata.Name] = p
 			if !strings.HasPrefix(p.Kind, "Mutating") {
-				kept = append(kept, strings.TrimSpace(doc))
+				kept = append(kept, doc)
 			}
 		}
 		require.Len(t, byName, 8, mode)
