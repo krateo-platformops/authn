@@ -289,6 +289,7 @@ groups:
         userPrefixes: ["system:serviceaccount:example-system:portals-v"]
         names: ["admin"]
         groups: ["admins"]
+        mayTakeAway: true
 ```
 
 - **Who:** `users`, `userPrefixes` and `userGroups` of an entry; one match is enough. Nobody else may write one of these objects,
@@ -303,10 +304,13 @@ groups:
   `/admins` and everything below, in any case; `/org/leads` also for `leads`.
 - **`mappingRights`:** a mapping may have `clientAssertion`, `delegation`, `sessionEnd`, `usernameCheck`, `usernameLookup` or
   `usernameReserve` only if they are listed here.
+- **`mayTakeAway`** (default `false`): the writer owns every object in `names`, and may take away groups and mapping rights it may not
+  give. Only what the object has after the write is checked, not what it had before. It still can't give anything that isn't in its
+  entry. Don't set it on an entry whose `names` cover objects of others.
 - A group with an empty, `.` or `..` part, a `/` at the end, `%2e` or `%2f` is refused for every writer.
 - **An update is checked** when it changes the groups, a User's `passwordRef`, or any field of a mapping but its `displayName`, and
   when it enables a disabled User. The writer then has to be allowed the groups and mapping rights the object had before, too: somebody
-  who may not give a group can't take it away either, but can disable the object, or delete it if RBAC allows. So take a group or a right
+  who may not give a group can't take it away either (unless the entry has `mayTakeAway`), but can disable the object, or delete it if RBAC allows. So take a group or a right
   out of an entry only after the chart no longer uses it. Other updates and every delete go through, and objects that exist keep working.
 
 Switch it on in this order:

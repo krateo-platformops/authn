@@ -228,6 +228,29 @@ s_kept() {
   done
 }
 
+# mayTakeAway: the owner of an object writes it after an account that is not listed.
+s_repair() {
+  section repair "the owner of an object may take away what it may not give, and leaves no record"
+  local k n
+  for k in user mapping; do
+    n=r-repair-$k
+    writes keep "the owner applies" chart "$k" "$n" do_apply chart "$(object "$k" "$n" '["admins"]')"
+    writes record "an account that isn't listed adds a group" other "$k" "$n" do_patch other "$k" "$n" '{"spec":{"groups":["admins","x"]}}'
+    writes keep "the owner takes it away" chart "$k" "$n" do_apply chart "$(object "$k" "$n" '["admins"]')"
+    writes record "an account that isn't listed takes the owner's group away" other "$k" "$n" do_patch other "$k" "$n" '{"spec":{"groups":[]}}'
+    writes keep "the owner puts it back" chart "$k" "$n" do_apply chart "$(object "$k" "$n" '["admins"]')"
+    writes record "the owner gives a group that isn't its own" chart "$k" "$n" do_patch chart "$k" "$n" '{"spec":{"groups":["admins","x"]}}'
+    n=c-repair-$k
+    writes keep "a writer without mayTakeAway applies" chart "$k" "$n" do_apply chart "$(object "$k" "$n" '["admins"]')"
+    writes record "an account that isn't listed adds a group to that one" other "$k" "$n" do_patch other "$k" "$n" '{"spec":{"groups":["admins","x"]}}'
+    writes record "the writer without mayTakeAway takes it away" chart "$k" "$n" do_apply chart "$(object "$k" "$n" '["admins"]')"
+  done
+  n="r-repair-mapping"
+  writes keep "the owner, its groups again" chart mapping "$n" do_apply chart "$(object mapping "$n" '["admins"]')"
+  writes record "an account that isn't listed adds a right" other mapping "$n" do_patch other mapping "$n" '{"spec":{"sessionEnd":{"allowed":true}}}'
+  writes keep "the owner takes the right away" chart mapping "$n" do_patch chart mapping "$n" '{"spec":{"sessionEnd":null}}'
+}
+
 s_own() {
   section own "no writer sets, changes or removes the record"
   local k n f; f=$(forged)
@@ -393,7 +416,7 @@ s_broken() {
 run() {
   local s
   FAILED=0; FIRST=; BASE=$(errors)
-  for s in s_accepted s_allowed s_refused s_kept s_own s_idle s_helm s_again s_long s_elsewhere s_refuse s_off s_broken; do
+  for s in s_accepted s_allowed s_refused s_kept s_repair s_own s_idle s_helm s_again s_long s_elsewhere s_refuse s_off s_broken; do
     $s; no_errors
     ! planted_failed || return 1
   done
@@ -464,6 +487,7 @@ groups:
     allowed:
       - {name: administrators, userGroups: ["kubeadm:cluster-admins"], names: ["*"], groups: [admins, x], groupPrefixes: [a, d], mappingRights: [delegation, sessionEnd]}
       - {name: a-chart, userPrefixes: ["system:serviceaccount:$NS:charts-v"], names: ["c-*"], groups: [admins, devs]}
+      - {name: an-owner, userPrefixes: ["system:serviceaccount:$NS:charts-v"], names: ["r-*"], groups: [admins, devs], mayTakeAway: true}
       - {name: a-chart-without-groups, userPrefixes: ["system:serviceaccount:$NS:nogroups-v"], names: ["g-*"], mappingRights: [usernameCheck]}
 Y
 mkdir -p "$T/objects/templates"

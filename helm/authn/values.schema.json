@@ -595,6 +595,11 @@
                       ]
                     },
                     "description": "Which of these fields a mapping it writes may have."
+                  },
+                  "mayTakeAway": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "true: this writer owns the objects in names and may take away groups and mapping rights it may not give. Only what the object has after the write is checked. Only for a writer that owns every object in names."
                   }
                 }
               }

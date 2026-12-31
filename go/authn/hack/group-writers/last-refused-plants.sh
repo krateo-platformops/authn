@@ -5,13 +5,16 @@
 # expected <name>: the check that must be the first to fail (a part of "<section>: <what>").
 
 # shellcheck disable=SC2034 # used by last-refused.sh
-PLANTS=(every-write other-expression generated-name lost-at-replace writer-creates writer-changes restless not-idle never no-limit fail-closed)
+PLANTS=(every-write other-expression takes-nothing takes-all generated-name lost-at-replace writer-creates writer-changes restless not-idle never no-limit fail-closed)
 
 plant() {
   case $1 in
     every-write) sed 's/^      variables\.allowed ? variables\.stored :$/      false ? variables.stored :/' ;;
     # Another decision than the validating policy's: the groups the object had before don't count.
-    other-expression) sed 's/(variables\.groups + variables\.before)\.filter/(variables.groups).filter/' ;;
+    other-expression) sed 's/(variables\.groups + (variables\.takesAway ? \[\] : variables\.before))\.filter/(variables.groups).filter/' ;;
+    # Nobody owns an object, or everybody does.
+    takes-nothing) sed "s/'mayTakeAway' in w/false/" ;;
+    takes-all) sed "s/'mayTakeAway' in w/true/" ;;
     # As the validating policy has it, which runs when the name is there.
     generated-name) sed "s/(has(object\.metadata\.generateName) ? object\.metadata\.generateName : '') + '?'/''/" ;;
     # Put back only where the writer sends the annotation, too.
@@ -36,6 +39,8 @@ expected() {
   case $1 in
     every-write) echo "allowed: user: a listed writer creates" ;;
     other-expression) echo "refused: user: a group taken away" ;;
+    takes-nothing) echo "repair: user: the owner takes it away" ;;
+    takes-all) echo "refused: user: a group taken away" ;;
     generated-name) echo "allowed: user: a generated name" ;;
     lost-at-replace) echo "kept: user: a replace without the annotations" ;;
     writer-creates) echo "own: user: a listed writer creates one with both annotations" ;;

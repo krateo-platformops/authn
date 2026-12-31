@@ -568,6 +568,9 @@ groups:
     #   groupPrefixes: ["example:"]
     #   # which of these a mapping may have: clientAssertion, delegation, sessionEnd, usernameCheck, usernameLookup, usernameReserve
     #   mappingRights: []
+    #   # true: this writer owns every object in names, and may take away groups and rights it may not give: only
+    #   # what the object has after the write is checked. false: it also has to be allowed what the object had before.
+    #   mayTakeAway: false
 
 # Usernames given to nobody new, for an installation that keeps names of a certain form for itself.
 #   refusedPrefixes: beginnings, such as "team-".

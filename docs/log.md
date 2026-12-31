@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.121.0 — the owner of a User or mapping may take away what it may not give
+- **Added:** `groups.writers.allowed[].mayTakeAway`, `false` by default: for a writer with it, only what the object has after the write is checked
+  ([RBAC](./rbac.md#who-may-write-users-and-serviceaccount-mappings)).
+
 ## 0.120.0 — Kubernetes refuses the changes of blocked people
 - **Added:** `people.blockedPolicy.mode` (authn#260), `off` by default, `report` or `refuse`: authn keeps the usernames of the blocked people in one object
   (`BlockedPeople`, named `blocked`, in `people.namespace`), and a ValidatingAdmissionPolicy compares every change and connection by a certificate authn issued

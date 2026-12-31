@@ -31,6 +31,12 @@ func TestChartGroupWriters(t *testing.T) {
 		assert.Contains(t, out, `expression: "[\"/Admins\"].map(p, p.lowerAscii())"`, "compared in lower case")
 	}
 
+	for value, want := range map[string]bool{"true": true, "false": false} {
+		out, err = render("--set", "groups.writers.mode=refuse", "--set-json", strings.Replace(writer, `"names"`, `"mayTakeAway":`+value+`,"names"`, 1))
+		require.NoError(t, err, out)
+		assert.Equal(t, want, strings.Contains(out, `\"mayTakeAway\":[\"yes\"]`), "mayTakeAway: %s", value)
+	}
+
 	for name, flags := range map[string][]string{
 		"nobody is listed":            {"--set", "groups.writers.mode=refuse"},
 		"a writer who is nobody":      {"--set", "groups.writers.mode=refuse", "--set-json", `groups.writers.allowed=[{"name":"a","names":["*"],"groups":["x"]}]`},
