@@ -208,11 +208,11 @@ func TestReconcileCopiesValidAfterAndKeepsTheBlock(t *testing.T) {
 
 	// An older Secret never moves the object's back.
 	next = applySession(session{username: "alice", strategy: "oidc", principal: "human", validAfter: "2026-12-23T08:00:00Z"}, false, false)(
-		&Person{Username: "alice", State: Active, Strategy: "oidc", Principal: "human", ValidAfter: "2026-12-23T09:00:00Z"})
+		&Person{Username: "alice", State: Active, Strategy: "oidc", Principal: "human", ValidAfter: "2026-12-23T09:00:00Z", SignInEnded: EndedYes})
 	assert.Nil(t, next, "nothing differs")
 
 	// A Secret without one never removes the object's.
 	next = applySession(session{username: "alice", strategy: "oidc", principal: "human"}, false, false)(
-		&Person{Username: "alice", State: Active, Strategy: "oidc", Principal: "human", ValidAfter: "2026-12-23T09:00:00Z"})
+		&Person{Username: "alice", State: Active, Strategy: "oidc", Principal: "human", ValidAfter: "2026-12-23T09:00:00Z", SignInEnded: EndedYes})
 	assert.Nil(t, next)
 }

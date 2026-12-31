@@ -288,7 +288,7 @@ func TestRecorderSignInOfANewPersonIsActive(t *testing.T) {
 	s := &fixedStore{}
 	r := &Recorder{Store: s}
 	r.SignedIn(context.Background(), "alice", "ldap", "human", signedIn, time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), nil, "")
-	assert.Equal(t, Person{State: Active, Strategy: "ldap", Principal: "human", CredentialUntil: "2026-12-23T12:00:00Z"}, *s.cur)
+	assert.Equal(t, Person{State: Active, Strategy: "ldap", Principal: "human", CredentialUntil: "2026-12-23T12:00:00Z", SignInEnded: EndedNo}, *s.cur)
 }
 
 func TestRecorderStepUp(t *testing.T) {
