@@ -381,6 +381,8 @@ s_broken() {
     if out=$(do_patch other "$k" "$n" '{"spec":{"groups":["x"]}}' 2>&1) && grep -qE "$SAYS" <<<"$out"; then ok "$k: an account that isn't listed: a warning, and it goes through"; else bad "$k: an account that isn't listed: $(oneline <<<"$out")"; fi
     [[ $(recorded "$k" "$n") == "$NONE" ]] || bad "$k: recorded all the same"
   done
+  # A planted mistake that refuses these writes would never let the wait below end.
+  ! planted_failed || return 0
   render refuse true broken; apply "$T/validating.yaml"; until_dry "the validating policies refuse" "denied request: ($SAYS)"
   for k in user mapping; do writes keep "mode refuse: a listed writer" chart "$k" "c-broken2-$k" do_create chart "$(object "$k" "c-broken2-$k" '["admins"]')"; done
   ok "mode refuse: an account that isn't listed is refused by the validating policy"
