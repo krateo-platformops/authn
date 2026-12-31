@@ -246,15 +246,26 @@ func checkHeld(held []*corev1.Secret, iat time.Time) error {
 // ones the username owns, and with legacy naming a claimed one too. No Secret is
 // no limit.
 func CheckTokenEnded(ctx context.Context, lookup NameLookup, naming storage.Naming, username string, iat time.Time) error {
+	_, err := CheckTokenAndCredentialEnded(ctx, lookup, naming, username, iat, time.Time{})
+	return err
+}
+
+// CheckTokenAndCredentialEnded is CheckTokenEnded, and from the same read whether
+// the stored credential that would serve the token, issued at issuedAt, was ended
+// (authn#321). The two can differ: an "end" with a before that lies between them
+// voids the older one only. One that doesn't say when it was issued (the zero
+// time) counts as ended. When the Secrets can't be read, credentialEnded is
+// false and says nothing.
+func CheckTokenAndCredentialEnded(ctx context.Context, lookup NameLookup, naming storage.Naming, username string, iat, issuedAt time.Time) (credentialEnded bool, err error) {
 	if lookup == nil {
-		return status.CauseError{Code: http.StatusServiceUnavailable, Cause: status.CauseIssuanceFailed,
+		return false, status.CauseError{Code: http.StatusServiceUnavailable, Cause: status.CauseIssuanceFailed,
 			Err: errors.New("the request can't be completed now: try again"), Private: errors.New("no lookup to read the person's session")}
 	}
 	own, err := ownSessionSecrets(ctx, lookup, naming, username)
 	if err != nil {
-		return unreadableSession(err)
+		return false, unreadableSession(err)
 	}
-	return checkHeld(own, iat)
+	return issuedAt.IsZero() || checkHeld(own, issuedAt) != nil, checkHeld(own, iat)
 }
 
 // ownSessionSecrets are the username's session Secrets under every name it

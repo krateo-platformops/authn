@@ -108,7 +108,7 @@ func signInOrStepUp(g *kubeconfigGenerator, user string, stepUp bool, opts ...Is
 	return g.Generate(storage.StrategyOIDC, p, opts...)
 }
 
-const aliceSession, aliceStepUp = "alice-clientconfig", "alice-clientconfig-stepup"
+const endedSession, aliceStepUp = "alice-clientconfig", "alice-clientconfig-stepup"
 
 // A sign-in or step-up that was ended once its credential was stored is refused
 // as one ended before that is: 401 SessionEnded, with when a new one is accepted.
@@ -123,14 +123,14 @@ func TestASignInEndedWhileItRunsGetsNoToken(t *testing.T) {
 		ended  string // the Secret the "end" wrote
 		writes string // the Secret this one writes
 	}{
-		"sign-in":                              {naming: exact, user: "alice", stored: aliceSession, ended: aliceSession, writes: aliceSession},
-		"sign-in, legacy naming":               {user: "alice", stored: aliceSession, ended: aliceSession, writes: aliceSession},
-		"first sign-in":                        {naming: exact, user: "alice", ended: aliceSession, writes: aliceSession},
+		"sign-in":                              {naming: exact, user: "alice", stored: endedSession, ended: endedSession, writes: endedSession},
+		"sign-in, legacy naming":               {user: "alice", stored: endedSession, ended: endedSession, writes: endedSession},
+		"first sign-in":                        {naming: exact, user: "alice", ended: endedSession, writes: endedSession},
 		"first sign-in under the exact name":   {naming: exact, user: userX, stored: sharedY, ended: sharedY, writes: exactX},
-		"step-up":                              {naming: exact, user: "alice", stepUp: true, stored: aliceSession, ended: aliceStepUp, writes: aliceStepUp},
-		"step-up, only the session was ended":  {naming: exact, user: "alice", stepUp: true, stored: aliceSession, ended: aliceSession, writes: aliceStepUp},
+		"step-up":                              {naming: exact, user: "alice", stepUp: true, stored: endedSession, ended: aliceStepUp, writes: aliceStepUp},
+		"step-up, only the session was ended":  {naming: exact, user: "alice", stepUp: true, stored: endedSession, ended: endedSession, writes: aliceStepUp},
 		"step-up without a session, legacy":    {user: "alice", stepUp: true, ended: aliceStepUp, writes: aliceStepUp},
-		"step-up, legacy naming, session only": {user: "alice", stepUp: true, stored: aliceSession, ended: aliceSession, writes: aliceStepUp},
+		"step-up, legacy naming, session only": {user: "alice", stepUp: true, stored: endedSession, ended: endedSession, writes: aliceStepUp},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stored := map[string]*corev1.Secret{}
@@ -160,9 +160,9 @@ func TestASignInEndedWhileItRunsGetsNoToken(t *testing.T) {
 // AccountBlocked, without a reader of the Person object too.
 func TestASignInBlockedWhileItRunsGetsNoToken(t *testing.T) {
 	for _, stepUp := range []bool{false, true} {
-		gen, api, _, people := afterWrite(t, exact, map[string]*corev1.Secret{aliceSession: sessionOf(t, aliceSession, "alice")}, func(api *storeAPI) {
-			endSecret(api, aliceSession)
-			api.stored[aliceSession].Annotations[storage.BlockedAnnotation] = "2026-12-31T10:00:00Z"
+		gen, api, _, people := afterWrite(t, exact, map[string]*corev1.Secret{endedSession: sessionOf(t, endedSession, "alice")}, func(api *storeAPI) {
+			endSecret(api, endedSession)
+			api.stored[endedSession].Annotations[storage.BlockedAnnotation] = "2026-12-31T10:00:00Z"
 		})
 		issued, err := signInOrStepUp(gen, "alice", stepUp)
 		require.Error(t, err, "stepUp=%v", stepUp)
@@ -186,11 +186,11 @@ func TestAnOrdinarySignInIsIssuedAndRecorded(t *testing.T) {
 		kind   string
 		reads  []string
 	}{
-		{false, "sign-in", []string{aliceSession}},
-		{true, "step-up", []string{aliceSession, aliceStepUp}},
+		{false, "sign-in", []string{endedSession}},
+		{true, "step-up", []string{endedSession, aliceStepUp}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			gen, api, lookup, people := afterWrite(t, exact, map[string]*corev1.Secret{aliceSession: sessionOf(t, aliceSession, "alice")}, nil)
+			gen, api, lookup, people := afterWrite(t, exact, map[string]*corev1.Secret{endedSession: sessionOf(t, endedSession, "alice")}, nil)
 			issued, err := signInOrStepUp(gen, "alice", tc.stepUp)
 			require.NoError(t, err)
 			assert.Equal(t, tc.reads, lookup.asked)
@@ -209,9 +209,9 @@ func TestAnOrdinarySignInIsIssuedAndRecorded(t *testing.T) {
 func TestASignInRightAfterASignOut(t *testing.T) {
 	for _, stepUp := range []bool{false, true} {
 		limit := time.Now().UTC().Truncate(time.Second)
-		out := storage.StripCredential(sessionOf(t, aliceSession, "alice"), limit)
+		out := storage.StripCredential(sessionOf(t, endedSession, "alice"), limit)
 		out.Annotations[endpoints.ValidAfterAnnotation] = limit.Format(time.RFC3339)
-		gen, _, lookup, _ := afterWrite(t, exact, map[string]*corev1.Secret{aliceSession: out}, nil)
+		gen, _, lookup, _ := afterWrite(t, exact, map[string]*corev1.Secret{endedSession: out}, nil)
 
 		_, err := signInOrStepUp(gen, "alice", stepUp, ArrivedAt(limit.Add(-time.Millisecond)))
 		assert.Equal(t, RefusalSessionEnded, RefusalOf(err), "stepUp=%v", stepUp)
@@ -245,7 +245,7 @@ func TestAnUnreadableSessionAfterTheWriteFailsClosed(t *testing.T) {
 // A valid-after that can't be read is an end, and says no time to retry at.
 func TestAnUnreadableValidAfterAfterTheWriteIsAnEnd(t *testing.T) {
 	gen, _, _, _ := afterWrite(t, exact, nil, func(api *storeAPI) {
-		api.stored[aliceSession].Annotations[endpoints.ValidAfterAnnotation] = "soon"
+		api.stored[endedSession].Annotations[endpoints.ValidAfterAnnotation] = "soon"
 	})
 	_, err := signInOrStepUp(gen, "alice", false)
 	assert.Equal(t, RefusalSessionEnded, RefusalOf(err))
@@ -256,15 +256,15 @@ func TestAnUnreadableValidAfterAfterTheWriteIsAnEnd(t *testing.T) {
 // the one this sign-in wrote is taken back.
 func TestANewerSignInsCredentialIsNotTakenBack(t *testing.T) {
 	gen, api, _, _ := afterWrite(t, exact, nil, func(api *storeAPI) {
-		endSecret(api, aliceSession)
-		newer := sessionOf(t, aliceSession, "alice")
-		newer.Annotations[endpoints.ValidAfterAnnotation] = api.stored[aliceSession].Annotations[endpoints.ValidAfterAnnotation]
+		endSecret(api, endedSession)
+		newer := sessionOf(t, endedSession, "alice")
+		newer.Annotations[endpoints.ValidAfterAnnotation] = api.stored[endedSession].Annotations[endpoints.ValidAfterAnnotation]
 		newer.ResourceVersion = "newer"
-		api.stored[aliceSession] = newer
+		api.stored[endedSession] = newer
 	})
 	_, err := signInOrStepUp(gen, "alice", false)
 	assert.Equal(t, RefusalSessionEnded, RefusalOf(err))
-	assert.True(t, storage.HasCredential(api.stored[aliceSession]))
+	assert.True(t, storage.HasCredential(api.stored[endedSession]))
 }
 
 // A service's sign-in is not ended: its Secret is not read again.

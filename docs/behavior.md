@@ -604,13 +604,13 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   session certificate carried the groups of their last sign-in (the ID token, after the
   RESTAction) and lived 24h, renewed only by a sign-in, so the two could disagree and an
   agent's calls failed a day after the person's last visit. Now `/delegate` mints, once
-  every check has passed, a certificate for exactly the token's username (CN) and groups
+  every check has passed and unless the stored one covers the token (below), a certificate for exactly the token's username (CN) and groups
   (O), bound once in the handler so the claim and the certificate can't differ. The
   generator refuses a reserved group rather than dropping it. The certificate is requested
   for the token's lifetime (at least `config.MinCertDuration`, 10 minutes, the CSR API's
   minimum), and the token is clamped to its granted `NotAfter`. It is stored as
   `endpoints.DelegatedSecretName(username, act.sub, groups)`: one Secret per person, actor
-  and set of groups, replaced on each exchange (conditionally on the version read). The
+  and set of groups, replaced by each new certificate (conditionally on the version read). The
   groups are the certificate's, which the reader's check compares with the token's. With
   one Secret per person and actor, a token a client still held was refused as soon as
   another sign-in of the person, with other groups, was exchanged through the same actor
@@ -629,6 +629,32 @@ The intra-service-auth exchange allowlist; `metadata.name` is the issued usernam
   that fails is `500 IssuanceFailed`, and no token is issued. Its write is its own audit
   record, `authn.delegate.credential`, next to the `authn.delegate` decision. The sweep
   deletes it once expired (`authn.delegate.expired`), as it does a step-up credential.
+  **The stored credential is used again when it covers the token** (authn#321,
+  `config.storedDelegated`): no certificate is requested and nothing is written. It must be
+  valid now and last at least as long as the token to be issued, not as long as a new
+  certificate would. It must be exactly this credential: the username, the actor, the set of
+  groups with authn's marker, the strategy, the claim, the CA, the server address and the
+  proxy are the same, and the key is the certificate's. And it must say when it was issued
+  (`authn.krateo.io/issued-at`), which is not before the person's valid-after. In every other
+  case, a read that fails included, a new certificate is requested. The write still never
+  shortens a stored credential, with one exception: one that no token may be served by (ended,
+  without an issue time, taken out, or with a certificate or key that isn't the token's) is
+  replaced however long it lasts. A namespace-scoped identity gets a new certificate at each
+  grant. What the caller gets is the same either way: the same groups, and a token that never
+  outlives its credential. The saving depends on the subject token's life: tokens of 15 minutes
+  or more each end later than the certificate before, so each gets its own.
+  authn's own checks run on every exchange. **A cluster's admission policy on certificate
+  requests is met only when a certificate is requested**, and one on Secrets only when the
+  Secret is written: a policy that starts to refuse a person doesn't stop exchanges the stored
+  credential covers, until its certificate ends. To stop them at once, end the person's sign-in
+  or block the person.
+  Right before the token is signed, a stored credential is held to the person's valid-after
+  again, with its own issue time. If only the credential was ended meanwhile (an "end" with a
+  `before` between the two), the exchange asks for another, up to 3 times in all, then answers
+  `503 IssuanceFailed`.
+  **Audit:** a stored credential used again writes no `authn.delegate.credential` record, since
+  nothing was issued. The exchange has its `authn.delegate` record as always. The person's
+  groups are in the record of the credential's issuance.
   **`tokenOnlyAudiences[]`** lists those of `audiences[]` whose tokens are issued without a
   delegated credential, for a target that makes no Kubernetes call for the person: such a
   call may find no certificate. It is no restriction: the same service's credential for the
@@ -1294,7 +1320,7 @@ or a log line.
 | basic, LDAP, OAuth, OIDC, ServiceAccount login | `authn.login.<strategy>` | the `<username>-clientconfig` Secret | `create` or `update`, as sent |
 | OIDC step-up | `authn.stepup.oidc` | the `<username>-clientconfig-stepup` Secret | `create` or `update` |
 | `/delegate` | `authn.delegate` | the actor's `serviceaccount.authn.krateo.io` mapping, subresource `token` | `create` (the issuance; no status code) |
-| `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent |
+| `/delegate`'s credential (authn#167) | `authn.delegate.credential` | the `delegated-<sha256>` Secret of the person and the actor | `create` or `update`, as sent; `kept` when a certificate was issued and the stored one, which ends later, stays. No record when the stored credential is used without a new certificate |
 | `/usernames/check` | `authn.username.check` | the checked name's `<username>-clientconfig` Secret | `get` (a read; no status code unless a failed lookup was answered) |
 | `/usernames/lookup` | `authn.username.lookup` | the Secrets of authn's namespace, no name | `list` (a read; no status code unless a failed one was answered) |
 | `/usernames/reserve` | `authn.username.reserve` | the name's `<username>-clientconfig` Secret | `create`, method `POST` (a write carries the status and the Secret's uid and resourceVersion; a name already held by the same identity is a `success` with `krateo.audit.no_change` and none of them) |
@@ -2147,7 +2173,8 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   person's block and Secrets are read again after the write, right before the token is signed. The answer is the same `401 SessionEnded`
   (`403 AccountBlocked` for a block), and no credential stays. If they can't be read it is `503`, and the credential is taken out.
 - An exchange that was under way is checked again once its credential is issued, before a token is answered: at
-  `/delegate` the delegated Secret just written is deleted (`401 SessionEnded`, or `403 AccountBlocked`), at
+  `/delegate` the delegated Secret just written is deleted (`401 SessionEnded`, or `403 AccountBlocked`; a stored one that was
+  used again is deleted too, unless it was issued after the "end", for a newer sign-in), at
   `/pam/exchange` no token is answered (the Secret is the Grant's and ends with it).
 - A person can have two session Secrets, a legacy and an exact one. The later valid-after of both counts, and a block
   on either; the first write under the exact name takes both over. Only Secrets that are provably the person's count

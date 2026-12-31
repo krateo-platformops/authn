@@ -54,7 +54,15 @@ const (
 	// DefaultMaxDepth caps the actor chain when the mapping doesn't set
 	// spec.delegation.maxDepth.
 	DefaultMaxDepth = 3
+
+	// maxCredentials is how often one exchange asks for its credential, when the
+	// stored one it got was ended before the token was signed.
+	maxCredentials = 3
 )
+
+// errStoredCredentialEnded: the credential the Secret already held was issued
+// before the person's sign-in was ended, and the exchange wasn't.
+var errStoredCredentialEnded = errors.New("the request can't be completed now: try again")
 
 // Causes of a failed delegation besides the actor's, which are
 // /serviceaccount/login's (serviceaccount.Cause*): the values of
@@ -356,10 +364,31 @@ func (r *route) Handler() http.HandlerFunc {
 		// the same checks run, and nothing is minted or stored.
 		tokenOnly := audience != "" && slices.Contains(actor.Spec.Delegation.TokenOnlyAudiences, audience)
 		var credential kubeconfig.Issued
-		if tokenOnly {
-			err = r.checkCredential(*log, strategy, subject, groups, actor.Name)
-		} else {
-			credential, err = r.issueCredential(req, *log, strategy, subject, groups, actor.Name, claim, ttl)
+		var ended error
+		for attempt := 1; ; attempt++ {
+			if tokenOnly {
+				err = r.checkCredential(*log, strategy, subject, groups, actor.Name)
+			} else {
+				credential, err = r.issueCredential(req, *log, strategy, subject, groups, actor.Name, claim, ttl)
+			}
+			if err != nil {
+				break
+			}
+			// authn#260: issuing takes seconds. If the person's sign-in was ended,
+			// or the person blocked, since this request arrived, the credential
+			// just written is one the "end" may not have seen: it is deleted, and
+			// no token is minted.
+			ended = r.endedSince(req.Context(), *log, strategy, subject.Username, arrived, credential.Secret)
+			if !errors.Is(ended, errStoredCredentialEnded) || attempt == maxCredentials {
+				break
+			}
+			// Only the older credential the Secret holds was ended meanwhile, not
+			// this exchange: it gets another one.
+			ttl = min(ttl, time.Until(exp))
+			if ttl < time.Second {
+				ended = nil // answered below, as an expired subject token
+				break
+			}
 		}
 		if err != nil {
 			if why := kubeconfig.RefusalOf(err); why != "" {
@@ -375,11 +404,7 @@ func (r *route) Handler() http.HandlerFunc {
 			fail(status.IssueFailure("delegated credential", err), "delegation failed issuing its credential")
 			return
 		}
-		// authn#260: issuing takes seconds. If the person's sign-in was ended, or
-		// the person blocked, since this request arrived, the credential just
-		// written is one the "end" may not have seen: it is deleted, and no token
-		// is minted.
-		if err := r.endedSince(req.Context(), *log, strategy, subject.Username, arrived, credential.Secret); err != nil {
+		if err := ended; err != nil {
 			if why := kubeconfig.RefusalOf(err); why != "" {
 				r.opts.Audit.Delegation(req, actor, actorPrincipal, &subject, act, audit.OutcomeDenied, auditlog.DelegationRefusal(why), "")
 				fail(err, "delegation refused")
@@ -430,7 +455,7 @@ func (r *route) Handler() http.HandlerFunc {
 
 		// Neither the actor nor the subject is logged: the delegation's audit
 		// record names both (session.id joins them).
-		log.Info().Str("principal", string(actorPrincipal)).Int("depth", depth).Bool("credential", !tokenOnly).
+		log.Info().Str("principal", string(actorPrincipal)).Int("depth", depth).Bool("credential", !tokenOnly).Bool("reused", credential.Reused).
 			Msg("delegated token issued")
 		writeIssued(wri, issued, ttl)
 	}
@@ -449,10 +474,13 @@ func writeIssued(wri http.ResponseWriter, token string, ttl time.Duration) {
 	})
 }
 
-// issueCredential mints the credential issued with a delegated token for
-// subject through actor (authn#167): a certificate for exactly the token's
-// username and groups, valid for ttl. The person's session Secret is not
-// touched. The write is recorded (AUDIT-4) whatever its outcome.
+// issueCredential is the credential of a delegated token for subject through
+// actor (authn#167): a certificate for exactly the token's username and groups,
+// valid for ttl, the stored one when it covers the token (authn#321). The
+// person's session Secret is not touched. An issuance is recorded (AUDIT-4)
+// whatever its outcome. A stored credential used again is none: nothing was
+// issued or written, and the exchange's own record (authn.delegate) says that a
+// token was issued, for whom and through whom.
 func (r *route) issueCredential(req *http.Request, log zerolog.Logger, strategy storage.Strategy, subject jwtutil.UserInfo, groups []string, actor, claim string, ttl time.Duration) (kubeconfig.Issued, error) {
 	if r.opts.Generator == nil {
 		return kubeconfig.Issued{}, status.Failed(CauseIssuanceFailed, errors.New("no credential generator is configured for delegated tokens"))
@@ -461,7 +489,9 @@ func (r *route) issueCredential(req *http.Request, log zerolog.Logger, strategy 
 	// (the token's own): the identity is built from them as they are.
 	person := &userinfo.DefaultUser{Name: subject.Username, Groups: groups}
 	issued, err := r.opts.Generator.GenerateDelegated(strategy, person, actor, claim, ttl, kubeconfig.Logger(log), kubeconfig.AnswerTo(req.Context()))
-	r.opts.Audit.Issuance(req, auditlog.ActionDelegateCredential, person, subject.Principal, issued, err)
+	if !issued.Reused {
+		r.opts.Audit.Issuance(req, auditlog.ActionDelegateCredential, person, subject.Principal, issued, err)
+	}
 	return issued, err
 }
 
@@ -480,10 +510,18 @@ func (r *route) checkCredential(log zerolog.Logger, strategy storage.Strategy, s
 // blocked since arrived, read now. Otherwise it deletes the credential w just
 // written and returns the refusal (401 SessionEnded, 403 AccountBlocked), or a
 // 503 when it can't be told. Only a person's: a service's sign-in is not ended.
+//
+// A credential that was stored before (storage.VerbKept) is held to its own issue
+// time too: ended, with the exchange itself still good, is
+// errStoredCredentialEnded, and the caller asks for another. It is deleted only
+// when the person is blocked or it was itself ended: one issued after the "end"
+// belongs to a newer sign-in, whose tokens it serves.
 func (r *route) endedSince(ctx context.Context, log zerolog.Logger, strategy storage.Strategy, username string, arrived time.Time, w storage.Written) error {
 	if p, ok := storage.PrincipalFor(strategy, ""); !ok || p != string(jwtutil.PrincipalHuman) {
 		return nil
 	}
+	kept := w.Verb == storage.VerbKept
+	credentialEnded := true // a blocked person's is, whenever it was issued
 	lookup, err := r.nameLookup()
 	if err != nil {
 		err = status.Failed(CauseIssuanceFailed, err)
@@ -492,7 +530,11 @@ func (r *route) endedSince(ctx context.Context, log zerolog.Logger, strategy sto
 		// second or two ahead, so a token signed at once after this read is older
 		// than an end the read just missed. A slow answer about the block, which
 		// writes valid-after too, must not come in between.
-		err = kubeconfig.CheckTokenEnded(ctx, lookup, r.opts.Naming, username, arrived)
+		credentialEnded, err = kubeconfig.CheckTokenAndCredentialEnded(ctx, lookup, r.opts.Naming, username, arrived, w.IssuedAt)
+		if err == nil && kept && credentialEnded {
+			return status.CauseError{Code: http.StatusServiceUnavailable, Cause: CauseIssuanceFailed,
+				Err: errStoredCredentialEnded, RetryAfter: 2 * time.Second}
+		}
 	}
 	if err == nil {
 		return nil
@@ -501,9 +543,9 @@ func (r *route) endedSince(ctx context.Context, log zerolog.Logger, strategy sto
 		// The token has no credential: there is nothing to delete.
 		return err
 	}
-	if w.Verb == "kept" && kubeconfig.RefusalOf(err) == "" {
+	if kept && (kubeconfig.RefusalOf(err) == "" || !credentialEnded) {
 		// Nothing was written, and nobody knows that the older credential the
-		// Secret holds has ended: other tokens are served by it.
+		// Secret holds has ended, or it hasn't: other tokens are served by it.
 		return err
 	}
 	discard := r.opts.Discard
