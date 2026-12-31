@@ -258,15 +258,11 @@ func (r *route) verifyIdPSubject(ctx context.Context, log zerolog.Logger, actor 
 		return failed("this OIDCConfig's spec.secondFactor is invalid", fmt.Errorf("OIDCConfig %q: %w", source.OIDCConfig, mapErr))
 	}
 	proof := kubeconfig.WithSecondFactorProof(mapping.Read(claims))
-	// authn#260: the provider's token counts only if it was issued at or after
-	// the moment the person's sign-in was ended; one without an iat has already
-	// been refused above (errNoIssuedAt).
-	var tokenIat time.Time
-	if iat, err := claims.GetIssuedAt(); err == nil && iat != nil {
-		tokenIat = iat.Time
-	}
+	// authn#260: the provider's token counts only if the person signed in at the
+	// provider at or after the moment their sign-in was ended.
+	signedIn := signedInAt(claims, received)
 	claim, err = kubeconfig.VouchForExchange(ctx, lookup, r.opts.Naming, r.opts.GroupNames, log, storage.StrategyOIDC, user, admit, proof,
-		kubeconfig.TokenIssuedAt(tokenIat))
+		kubeconfig.TokenIssuedAt(signedIn))
 	if err == nil {
 		// A blocked person is refused whatever the token says.
 		err = kubeconfig.RefuseIfBlocked(ctx, r.opts.Blocks, user.GetUserName(), log)
@@ -277,6 +273,9 @@ func (r *route) verifyIdPSubject(ctx context.Context, log zerolog.Logger, actor 
 			// to be connected again, so say so.
 			err = kubeconfig.Refused(why, status.Refused(status.CauseSecondFactorRequired,
 				errors.New("the person's groups require a second factor and the subject token doesn't prove one: the person gives it at their identity provider and the agent is connected again, since an offline token does not pick up a new proof")))
+		}
+		if why := kubeconfig.RefusalOf(err); why == kubeconfig.RefusalSessionEnded {
+			err = kubeconfig.Refused(why, endedAtProvider(signedIn))
 		}
 		if why := kubeconfig.RefusalOf(err); why != "" {
 			return jwtutil.UserInfo{}, time.Time{}, "", &person, auditlog.DelegationRefusal(why), err
@@ -394,4 +393,34 @@ func stringListClaim(claims jwt.MapClaims, key string) ([]string, bool) {
 		out = append(out, s)
 	}
 	return out, true
+}
+
+// signedInAt is when the person signed in at the identity provider, for the
+// comparison with their valid-after: the token's auth_time (OpenID Connect Core,
+// section 2), or its iat when that is earlier. A provider keeps auth_time when it
+// renews a token and writes a new iat, so iat alone would let a connection made
+// before the person's sign-in was ended go on.
+//
+// It is the zero time, which any valid-after voids, when the token has no
+// auth_time, one that isn't a time, or one in the future (now plus idpLeeway).
+func signedInAt(claims jwt.MapClaims, now time.Time) time.Time {
+	at, ok := claims["auth_time"].(float64)
+	if !ok || at < 1 || at > float64(now.Add(idpLeeway).Unix()) {
+		return time.Time{}
+	}
+	signedIn := time.Unix(int64(at), 0)
+	if iat, err := claims.GetIssuedAt(); err == nil && iat != nil && iat.Before(signedIn) {
+		return iat.Time
+	}
+	return signedIn
+}
+
+// endedAtProvider refuses a provider's token whose sign-in was ended. Signing in
+// at Krateo doesn't help a connected agent, so it says what does.
+func endedAtProvider(signedIn time.Time) error {
+	public := errors.New("the person's sign-in was ended after they signed in at the identity provider: they sign in there again, then connect the agent again")
+	if signedIn.IsZero() {
+		public = errors.New("the person's sign-in was ended, and the subject token doesn't say when they signed in at the identity provider (auth_time): the provider must include auth_time in its access tokens")
+	}
+	return status.CauseError{Code: http.StatusUnauthorized, Cause: status.CauseSessionEnded, Err: public}
 }
