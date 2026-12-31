@@ -18,6 +18,13 @@ Curated history, newest first. Durable decisions live in
 - **Added:** `groups.writers.allowed[].mayTakeAway`, `false` by default: for a writer with it, only what the object has after the write is checked
   ([RBAC](./rbac.md#who-may-write-users-and-serviceaccount-mappings)).
 
+## 0.121.0 — an auditor opens a recorded session from the command line
+- **Added:** `kubectl krateo-pam replay <day>/<session id>`, and `replay --list <day>` for the names. It signs the person in with the second factor,
+  gets a token for `krateo-pam-replay` from `POST /exchange` and the recording from the gateway's replay route. Control sequences that could act
+  on the auditor's terminal are taken out unless `--raw` is given, and an incomplete or failed check has its own exit code
+  ([README](../go/kubectl-krateo-pam/README.md#replay-a-recorded-session)). authn itself does not change: the audience has to be in
+  `audienceExchange.audiences`.
+
 ## 0.120.0 — Kubernetes refuses the changes of blocked people
 - **Added:** `people.blockedPolicy.mode` (authn#260), `off` by default, `report` or `refuse`: authn keeps the usernames of the blocked people in one object
   (`BlockedPeople`, named `blocked`, in `people.namespace`), and a ValidatingAdmissionPolicy compares every change and connection by a certificate authn issued

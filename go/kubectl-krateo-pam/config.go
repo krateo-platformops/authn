@@ -23,7 +23,8 @@ const (
 	callbackTimeout     = 5 * time.Minute
 )
 
-// config is everything `session` needs; none of it is secret.
+// config is everything `session` needs, and the sign-in of `replay`; none of it
+// is secret.
 type config struct {
 	Grant          string
 	Authn          string
@@ -65,19 +66,9 @@ func parseSessionFlags(args []string, stderr *os.File) (*config, error) {
 	fs := flag.NewFlagSet("session", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.Grant, "grant", "", "name of the approved Grant to open a session for (required)")
-	fs.StringVar(&c.Authn, "authn", envOr("KRATEO_PAM_AUTHN", ""), "authn's public base URL, https (env KRATEO_PAM_AUTHN)")
-	fs.StringVar(&c.Issuer, "issuer", envOr("KRATEO_PAM_ISSUER", ""), "the OIDC issuer URL, https (env KRATEO_PAM_ISSUER)")
 	fs.StringVar(&c.Server, "server", envOr("KRATEO_PAM_SERVER", ""), "the PAM gateway's /pam/k8s URL, https (env KRATEO_PAM_SERVER)")
-	fs.StringVar(&c.ClientID, "client-id", envOr("KRATEO_PAM_CLIENT_ID", defaultClientID), "the OIDC client id")
-	fs.StringVar(&c.OIDCConfig, "oidc-config", envOr("KRATEO_PAM_OIDC_CONFIG", ""), "name of authn's OIDCConfig for this client (env KRATEO_PAM_OIDC_CONFIG)")
-	fs.StringVar(&c.ACR, "acr", envOr("KRATEO_PAM_ACR", defaultACR), "the acr_values to request")
-	fs.DurationVar(&c.MaxAge, "max-age", defaultMaxAge, "max_age of the step-up request")
-	fs.StringVar(&c.Scope, "scope", envOr("KRATEO_PAM_SCOPE", "openid profile email"), "the OIDC scopes to request")
-	fs.IntVar(&c.CallbackPort, "callback-port", defaultCallbackPort, "loopback port of the callback (127.0.0.1 only)")
-	fs.StringVar(&c.BrowserCommand, "browser-command", "", "command that receives the authorization URL as its only argument (default: the OS browser)")
-	fs.StringVar(&c.CAFile, "certificate-authority", envOr("KRATEO_PAM_CA", ""), "PEM file of an extra CA to trust for authn, the issuer and the gateway (env KRATEO_PAM_CA)")
-	fs.DurationVar(&c.StepUpMaxAge, "step-up-max-age", envDuration("KRATEO_PAM_STEP_UP_MAX_AGE", defaultStepUpMaxAge), "authn's pam.stepUpMaxAge (env KRATEO_PAM_STEP_UP_MAX_AGE)")
 	fs.StringVar(&c.Shell, "shell", os.Getenv("SHELL"), "the shell to start (default $SHELL)")
+	c.signInFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -87,14 +78,45 @@ func parseSessionFlags(args []string, stderr *os.File) (*config, error) {
 	return c, c.validate()
 }
 
+// signInFlags are the flags of the step-up sign-in, the same for every
+// command that signs the person in.
+func (c *config) signInFlags(fs *flag.FlagSet) {
+	fs.StringVar(&c.Authn, "authn", envOr("KRATEO_PAM_AUTHN", ""), "authn's public base URL, https (env KRATEO_PAM_AUTHN)")
+	fs.StringVar(&c.Issuer, "issuer", envOr("KRATEO_PAM_ISSUER", ""), "the OIDC issuer URL, https (env KRATEO_PAM_ISSUER)")
+	fs.StringVar(&c.ClientID, "client-id", envOr("KRATEO_PAM_CLIENT_ID", defaultClientID), "the OIDC client id")
+	fs.StringVar(&c.OIDCConfig, "oidc-config", envOr("KRATEO_PAM_OIDC_CONFIG", ""), "name of authn's OIDCConfig for this client (env KRATEO_PAM_OIDC_CONFIG)")
+	fs.StringVar(&c.ACR, "acr", envOr("KRATEO_PAM_ACR", defaultACR), "the acr_values to request")
+	fs.DurationVar(&c.MaxAge, "max-age", defaultMaxAge, "max_age of the step-up request")
+	fs.StringVar(&c.Scope, "scope", envOr("KRATEO_PAM_SCOPE", "openid profile email"), "the OIDC scopes to request")
+	fs.IntVar(&c.CallbackPort, "callback-port", defaultCallbackPort, "loopback port of the callback (127.0.0.1 only)")
+	fs.StringVar(&c.BrowserCommand, "browser-command", "", "command that receives the authorization URL as its only argument (default: the OS browser)")
+	fs.StringVar(&c.CAFile, "certificate-authority", envOr("KRATEO_PAM_CA", ""), "PEM file of an extra CA to trust for authn, the issuer and the gateway (env KRATEO_PAM_CA)")
+	fs.DurationVar(&c.StepUpMaxAge, "step-up-max-age", envDuration("KRATEO_PAM_STEP_UP_MAX_AGE", defaultStepUpMaxAge), "authn's limit on the age of the sign-in: pam.stepUpMaxAge, or stepUpMaxAge of the replay audience (env KRATEO_PAM_STEP_UP_MAX_AGE)")
+}
+
 func (c *config) validate() error {
 	if c.Grant == "" {
 		return errors.New("--grant is required")
 	}
+	if err := c.validateSignIn(); err != nil {
+		return err
+	}
+	if err := checkURL("--server", c.Server); err != nil {
+		return err
+	}
+	c.Server = strings.TrimRight(c.Server, "/")
+	if c.Shell == "" {
+		c.Shell = "/bin/sh"
+	}
+	return nil
+}
+
+// validateSignIn checks what signInFlags read, and loads the extra CA.
+func (c *config) validateSignIn() error {
 	if c.OIDCConfig == "" {
 		return errors.New("--oidc-config is required")
 	}
-	for name, v := range map[string]string{"--authn": c.Authn, "--issuer": c.Issuer, "--server": c.Server} {
+	for name, v := range map[string]string{"--authn": c.Authn, "--issuer": c.Issuer} {
 		if err := checkURL(name, v); err != nil {
 			return err
 		}
@@ -115,10 +137,6 @@ func (c *config) validate() error {
 	}
 	c.Authn = strings.TrimRight(c.Authn, "/")
 	c.Issuer = strings.TrimRight(c.Issuer, "/")
-	c.Server = strings.TrimRight(c.Server, "/")
-	if c.Shell == "" {
-		c.Shell = "/bin/sh"
-	}
 	return nil
 }
 
