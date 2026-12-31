@@ -353,7 +353,11 @@ authn writes the names of the blocked people into one object, `blocked` of the k
   creates a policy that reads an object. A cluster administrator has it.
 
 Switch it on in this order: upgrade the `authn-crds` chart, set `mode: report`, look at the warnings and at the API server's audit log
-(`validation.policy.admission.k8s.io/validation_failure`), then set `mode: refuse`.
+(`validation.policy.admission.k8s.io/validation_failure`), then set `mode: refuse`. Wait each time for `list of blocked people compared` in
+the log of the leader: before it the list can be old. Right after the kind was installed for the first time, the API server can also need
+about half a minute to know it, and until then the policy refuses nobody.
+
+An admission policy sees changes and connections only: Kubernetes never asks it about reads (`get`, `list`, `watch`).
 
 To go back, set `mode: "off"`: both policies and authn's rights go, the object stays and does nothing. Before going back to a chart
 without this setting, take `people.blockedPolicy` out of the values: the older chart refuses it. If the list is wrong, a cluster
