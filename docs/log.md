@@ -35,7 +35,7 @@ Curated history, newest first. Durable decisions live in
 - **Changed:** the audit record of `/usernames/check` says when, who asked and the result, not which name was checked; a name is recorded when it is reserved
   ([behavior](./behavior.md#audit-records)). A server span doesn't take the caller's address from `X-Forwarded-For`.
 
-## 0.120.0 — an auditor opens a recorded session from the command line
+## 0.121.0 — an auditor opens a recorded session from the command line
 - **Added:** `kubectl krateo-pam replay <day>/<session id>`, and `replay --list <day>` for the names. It signs the person in with the second factor,
   gets a token for `krateo-pam-replay` from `POST /exchange` and the recording from the gateway's replay route. Control sequences that could act
   on the auditor's terminal are taken out unless `--raw` is given, and an incomplete or failed check has its own exit code
