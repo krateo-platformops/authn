@@ -90,16 +90,17 @@ section() { SECTION=$1; printf '\n== %s: %s  [%ss]\n' "$1" "$2" "$SECONDS"; }
 # ---------------------------------------------------------------- the metrics
 
 # Errors in the expressions. With failurePolicy Ignore such an error lets the change through, so nothing else shows it.
-# The API server counts an "allow" only for an error; error_type is there from 1.31.
+# The API server counts an "allow" only for an error. error_type (from 1.31) is "invalid_error" for every refusal, so it
+# says nothing; "compile_error" is one.
 errors() {
   kubectl get --raw /metrics >"$T/metrics" 2>/dev/null; grep -q '^apiserver_request_total' "$T/metrics" || { echo unreadable; return; }
-  awk '/^apiserver_validating_admission_policy_check_total\{/ && (/enforcement_action="allow"/ || (/error_type="/ && !/error_type="no_error"/)) {s += $NF}
+  awk '/^apiserver_validating_admission_policy_check_total\{/ && (/enforcement_action="allow"/ || /error_type="compile_error"/) {s += $NF}
     /^apiserver_admission_match_condition_evaluation_errors_total\{/ {s += $NF} END {printf "%d\n", s}' "$T/metrics"
 }
 denials() { awk -v p="policy=\"$POLICY\"" '/^apiserver_validating_admission_policy_check_total\{/ && /enforcement_action="deny"/ && index($0, p) {s += $NF} END {printf "%d\n", s}' "$T/metrics"; }
 no_errors() {
   local now; now=$(errors)
-  [[ $now == "$BASE" ]] || bad "evaluation errors: the API server counted $BASE before and $now now: $(grep -E '^apiserver_validating_admission_policy_check_total' "$T/metrics" | grep -v 'no_error' | oneline)"
+  [[ $now == "$BASE" ]] || bad "evaluation errors: the API server counted $BASE before and $now now: $(grep -E '^apiserver_validating_admission_policy_check_total' "$T/metrics" | grep -E 'action="allow"|compile_error' | oneline)"
   [[ $now == unreadable ]] || BASE=$now
 }
 
