@@ -2157,8 +2157,15 @@ name, in one place that a reader can list: `kubectl get people -n <namespace> -l
   the identity provider says today.** At most 256 groups of at most 256 characters (a longer group is left out, the
   257th and later are cut). A step-up never changes it. With the option off a value that is there is removed at the
   next write.
+- `status.account`, **only with `people.includeAccount: true`** (default false): `issuer` and `id`, the account at the
+  identity provider that last signed in with this name, for oidc sign-ins only. A rule that prepares something for a new
+  person can compare it to notice a different account with the same username. A sign-in with another strategy removes it,
+  a step-up never changes it, and an id that is too long (issuer 1024, id 255 characters) or has control characters is
+  left out, never cut. With the option off a value that is there is removed at the next write.
+- A `Blocked` object has neither `issuedGroups` nor `account`: they go with the block, and come back with the next
+  sign-in, or the next reconcile, after an unblock.
 - No last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no credential, no
-  address, no identity provider id.
+  address.
 - There is **no status subresource**: the label and the status are written in one update, so a reader never sees a
   label that says one thing and a status another.
 

@@ -67,6 +67,26 @@ type PersonStatus struct {
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:items:MaxLength=256
 	IssuedGroups []string `json:"issuedGroups,omitempty"`
+
+	// Account is the account at the identity provider that last signed in with
+	// this name. Written only when the chart's people.includeAccount is true and
+	// the sign-in was an oidc one; removed at the next write otherwise.
+	//+optional
+	Account *Account `json:"account,omitempty"`
+}
+
+// Account names an account at an OpenID Connect provider. The two together are
+// what tells two accounts apart: a username can pass from one to another.
+type Account struct {
+	// Issuer is the provider's issuer, as in the verified id token.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	Issuer string `json:"issuer"`
+
+	// ID is the account's id at that issuer (the id token's sub).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=255
+	ID string `json:"id"`
 }
 
 // +kubebuilder:object:root=true
@@ -78,7 +98,8 @@ type PersonStatus struct {
 // (prepare something for a new person, say); it is no answer to whether somebody
 // may do something now: the token and the certificate are. A missing object
 // means "unknown", never "has not signed in".
-// It carries no credential, no identity provider id, no address and no groups.
+// It carries no credential and no address, and the groups and the account at the
+// identity provider only when the chart asks for them.
 //
 // The status is an ordinary field and not a subresource: only authn writes the
 // object, and writing the labels and the status in one update leaves no object

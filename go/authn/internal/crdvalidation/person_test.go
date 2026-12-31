@@ -76,6 +76,16 @@ func TestPersonValidation(t *testing.T) {
 			require.Error(t, create(person("p-toomany", "gus", map[string]any{"state": "Active", "issuedGroups": groupsOf(257, 1)})), "257 groups")
 			require.Error(t, create(person("p-toolong", "gwen", map[string]any{"state": "Active", "issuedGroups": groupsOf(1, 257)})), "a 257-character group")
 
+			// account: both parts, bounded.
+			account := func(name string, a map[string]any) error {
+				return create(person(name, "u-"+name, map[string]any{"state": "Active", "account": a}))
+			}
+			require.NoError(t, account("p-account", map[string]any{"issuer": strings.Repeat("i", 1024), "id": strings.Repeat("d", 255)}), "the bounds themselves")
+			require.Error(t, account("p-noid", map[string]any{"issuer": "https://idp"}), "no id")
+			require.Error(t, account("p-noissuer", map[string]any{"id": "1"}), "no issuer")
+			require.Error(t, account("p-emptyid", map[string]any{"issuer": "https://idp", "id": ""}), "an empty id")
+			require.Error(t, account("p-longid", map[string]any{"issuer": "https://idp", "id": strings.Repeat("d", 256)}), "a 256-character id")
+
 			noUsername := person("p-nouser", "x", nil)
 			unstructured.RemoveNestedField(noUsername.Object, "spec", "username")
 			require.Error(t, create(noUsername), "spec.username is required")

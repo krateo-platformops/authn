@@ -8,8 +8,8 @@
 // missing object means "unknown", never "has not signed in": nothing is
 // written ahead of the person's next sign-in: the leader reconciles the objects
 // from the session Secrets (Reconcile), so a person who signed in before the
-// upgrade gets one too. It holds no credential, no identity provider id and no
-// address, and the groups only when the chart asks for them (IssuedGroups).
+// upgrade gets one too. It holds no credential and no address, and the groups and
+// the account only when the chart asks for them (IssuedGroups, AccountOf).
 //
 // The object's name is "person-" and the first 16 hex characters of the SHA-256
 // of the exact username (the derivation the sign-in times use, which a
@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
@@ -110,6 +111,8 @@ type Person struct {
 	// IssuedGroups are the groups of the last session credential, as issued,
 	// without authn's marks; empty unless the option is on.
 	IssuedGroups []string
+	// Account is the oidc account of the last sign-in; zero unless the option is on.
+	Account Account
 
 	// UID and ResourceVersion are those of the object read; empty for a new one.
 	UID, ResourceVersion string
@@ -142,6 +145,40 @@ func IssuedGroups(groups []string) []string {
 		out = append(out, g)
 	}
 	return out
+}
+
+// bare leaves out what a Blocked person's object doesn't hold: the groups and
+// the account. After an unblock the next sign-in, or the reconcile, writes them
+// again.
+func (p *Person) bare() {
+	if p.State == Blocked {
+		p.IssuedGroups, p.Account = nil, Account{}
+	}
+}
+
+// Account is an account at an OpenID Connect provider.
+type Account struct{ Issuer, ID string }
+
+// The bounds of Account, which the CRD declares too.
+const (
+	MaxIssuerLen    = 1024
+	MaxAccountIDLen = 255
+)
+
+// AccountOf is the account a claim (storage.EncodeClaim) names. It is zero for
+// another strategy, for a claim that doesn't parse, and for one the object
+// can't hold unchanged: an id is never cut, since a cut one could be another's.
+func AccountOf(claim string) Account {
+	parts, ok := storage.ParseClaim(claim)
+	if !ok || parts[0] != string(storage.StrategyOIDC) {
+		return Account{}
+	}
+	a := Account{Issuer: parts[1], ID: parts[2]}
+	if a.Issuer == "" || a.ID == "" || len(a.Issuer) > MaxIssuerLen || len(a.ID) > MaxAccountIDLen ||
+		strings.ContainsFunc(a.Issuer+a.ID, unicode.IsControl) {
+		return Account{}
+	}
+	return a
 }
 
 // Stamp is t as the object keeps a time: RFC 3339, UTC, whole seconds. The zero
@@ -328,6 +365,7 @@ func fromObject(u *unstructured.Unstructured) (*Person, error) {
 		ResourceVersion: u.GetResourceVersion(),
 	}
 	p.IssuedGroups, _, _ = unstructured.NestedStringSlice(u.Object, "status", "issuedGroups")
+	p.Account = Account{Issuer: str("status", "account", "issuer"), ID: str("status", "account", "id")}
 	if p.Username == "" {
 		return nil, kerr.Described("reading the person: the object has no username", errors.New("malformed person"))
 	}
@@ -370,6 +408,9 @@ func toObject(namespace, name string, p *Person, existing *unstructured.Unstruct
 			gs[i] = g
 		}
 		status["issuedGroups"] = gs
+	}
+	if p.Account != (Account{}) {
+		status["account"] = map[string]any{"issuer": p.Account.Issuer, "id": p.Account.ID}
 	}
 	u.Object["spec"] = map[string]any{"username": p.Username}
 	u.Object["status"] = status

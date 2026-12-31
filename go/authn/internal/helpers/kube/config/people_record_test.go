@@ -20,16 +20,17 @@ type personEvent struct {
 	strategy, principal string
 	until               time.Time
 	groups              []string
+	claim               string
 }
 
 type personLog struct{ events []personEvent }
 
-func (l *personLog) SignedIn(_ context.Context, u, strategy, principal string, until time.Time, groups []string) {
-	l.events = append(l.events, personEvent{"sign-in", u, strategy, principal, until, groups})
+func (l *personLog) SignedIn(_ context.Context, u, strategy, principal string, until time.Time, groups []string, claim string) {
+	l.events = append(l.events, personEvent{"sign-in", u, strategy, principal, until, groups, claim})
 }
 
 func (l *personLog) SteppedUp(_ context.Context, u, strategy, principal string, until time.Time) {
-	l.events = append(l.events, personEvent{"step-up", u, strategy, principal, until, nil})
+	l.events = append(l.events, personEvent{"step-up", u, strategy, principal, until, nil, ""})
 }
 
 func withPeople(t *testing.T, r PersonRecorder) *kubeconfigGenerator {
@@ -54,7 +55,8 @@ func TestEverySignInIsRecordedOnThePerson(t *testing.T) {
 			assert.Empty(t, l.events, "recorded once the token is signed")
 			issued.Record()
 			require.Len(t, l.events, 1)
-			assert.Equal(t, personEvent{"sign-in", "alice", string(strategy), "human", issued.NotAfter, []string{"devs", userinfo.HumanGroup}}, l.events[0])
+			assert.Equal(t, personEvent{"sign-in", "alice", string(strategy), "human", issued.NotAfter, []string{"devs", userinfo.HumanGroup}, issued.Claim}, l.events[0])
+			assert.NotEmpty(t, issued.Claim)
 			assert.False(t, issued.NotAfter.IsZero())
 		})
 	}
@@ -68,7 +70,7 @@ func TestStepUpIsRecordedOnThePerson(t *testing.T) {
 	assert.Empty(t, l.events, "recorded once the token is signed")
 	issued.Record()
 	require.Len(t, l.events, 1)
-	assert.Equal(t, personEvent{"step-up", "alice", "oidc", "human", issued.NotAfter, nil}, l.events[0])
+	assert.Equal(t, personEvent{"step-up", "alice", "oidc", "human", issued.NotAfter, nil, ""}, l.events[0])
 }
 
 // Only a person's issuance is recorded, only a successful one, and a generator

@@ -3,6 +3,7 @@ package people
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func TestIssuedGroupsLeavesOutMarksAndBoundsTheRest(t *testing.T) {
 func TestIssuedGroupsOptionOnAndOff(t *testing.T) {
 	st, _ := realStore()
 	on := &Recorder{Store: st, IncludeGroups: true, After: never}
-	on.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), []string{"devs", userinfo.HumanGroup, "sre"})
+	on.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), []string{"devs", userinfo.HumanGroup, "sre"}, "")
 	got, _ := st.Get(context.Background(), "alice")
 	assert.Equal(t, []string{"devs", "sre"}, got.IssuedGroups)
 
@@ -120,12 +121,12 @@ func TestIssuedGroupsOptionOnAndOff(t *testing.T) {
 	got, _ = st.Get(context.Background(), "alice")
 	assert.Empty(t, got.IssuedGroups)
 
-	off.SignedIn(context.Background(), "bob", "oidc", "human", at(12, 0), []string{"devs"})
+	off.SignedIn(context.Background(), "bob", "oidc", "human", at(12, 0), []string{"devs"}, "")
 	got, _ = st.Get(context.Background(), "bob")
 	assert.Empty(t, got.IssuedGroups, "never written with the option off")
 
 	// A new sign-in replaces the list with the new groups.
-	on.SignedIn(context.Background(), "alice", "oidc", "human", at(13, 0), []string{"sre"})
+	on.SignedIn(context.Background(), "alice", "oidc", "human", at(13, 0), []string{"sre"}, "")
 	got, _ = st.Get(context.Background(), "alice")
 	assert.Equal(t, []string{"sre"}, got.IssuedGroups)
 }
@@ -137,7 +138,7 @@ func TestEverySignInChangesTheObject(t *testing.T) {
 	r := &Recorder{Store: st, After: never}
 	var seen []string
 	for _, until := range []time.Time{at(12, 0), at(13, 0), at(14, 0)} {
-		r.SignedIn(context.Background(), "alice", "oidc", "human", until, []string{"devs"})
+		r.SignedIn(context.Background(), "alice", "oidc", "human", until, []string{"devs"}, "")
 		got, err := st.Get(context.Background(), "alice")
 		require.NoError(t, err)
 		seen = append(seen, got.CredentialUntil)
@@ -153,7 +154,7 @@ func TestFailedWriteIsRetriedWithinAMinute(t *testing.T) {
 	clock := &fakeClock{}
 	r := &Recorder{Store: st, After: clock.After, Log: zerolog.Nop()}
 
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil)
+	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil, "")
 	r.Wait()
 	got, err := real.Get(context.Background(), "alice")
 	require.NoError(t, err)
@@ -174,7 +175,7 @@ func TestRetriesAreBoundedAndTheLastIsLogged(t *testing.T) {
 	hook := zerolog.HookFunc(func(e *zerolog.Event, l zerolog.Level, msg string) { lines = append(lines, msg) })
 	r := &Recorder{Store: st, After: clock.After, Log: zerolog.New(zerolog.Nop()).Hook(hook)}
 
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil)
+	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil, "")
 	r.Wait()
 	assert.Equal(t, []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second}, clock.waited)
 	assert.Equal(t, 4, st.tries, "the first write and three retries")
@@ -192,9 +193,9 @@ func TestALaterSignInReplacesAPendingOne(t *testing.T) {
 	gate := make(chan time.Time)
 	r := &Recorder{Store: st, After: func(time.Duration) <-chan time.Time { return gate }, Log: zerolog.Nop()}
 
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), []string{"old"}) // fails, waits
+	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), []string{"old"}, "") // fails, waits
 	require.Equal(t, 1, r.Pending())
-	r.SignedIn(context.Background(), "alice", "ldap", "human", at(13, 0), []string{"new"}) // succeeds
+	r.SignedIn(context.Background(), "alice", "ldap", "human", at(13, 0), []string{"new"}, "") // succeeds
 	got, _ := real.Get(context.Background(), "alice")
 	assert.Equal(t, "2026-12-23T13:00:00Z", got.CredentialUntil)
 
@@ -215,9 +216,9 @@ func TestRetryKeepsTheNewestOfEachKind(t *testing.T) {
 	gate := make(chan time.Time, 1)
 	r := &Recorder{Store: st, After: func(time.Duration) <-chan time.Time { return gate }, Log: zerolog.Nop()}
 
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil)
+	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil, "")
 	r.SteppedUp(context.Background(), "alice", "oidc", "human", at(12, 15))
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(13, 0), nil)
+	r.SignedIn(context.Background(), "alice", "oidc", "human", at(13, 0), nil, "")
 	gate <- time.Time{}
 	r.Wait()
 	got, err := real.Get(context.Background(), "alice")
@@ -415,6 +416,151 @@ func TestReconcileGroupsOnAndOff(t *testing.T) {
 	assert.Equal(t, 1, res.Written, "the value is removed")
 	got, _ = st.Get(context.Background(), "alice")
 	assert.Empty(t, got.IssuedGroups)
+}
+
+func TestAccountOf(t *testing.T) {
+	claim := func(s storage.Strategy, iss, id string) string { return storage.EncodeClaim(s, iss, id) }
+	long := strings.Repeat("a", MaxAccountIDLen)
+	for name, tc := range map[string]struct {
+		claim string
+		want  Account
+	}{
+		"oidc":                {claim(storage.StrategyOIDC, "https://idp", "id-1"), Account{"https://idp", "id-1"}},
+		"quotes and a slash":  {claim(storage.StrategyOIDC, `https://idp/"a"`, `i\\d`), Account{`https://idp/"a"`, `i\\d`}},
+		"the longest id":      {claim(storage.StrategyOIDC, "https://idp", long), Account{"https://idp", long}},
+		"a longer id":         {claim(storage.StrategyOIDC, "https://idp", long+"a"), Account{}},
+		"a longer issuer":     {claim(storage.StrategyOIDC, strings.Repeat("i", MaxIssuerLen+1), "id-1"), Account{}},
+		"a control character": {claim(storage.StrategyOIDC, "https://idp", "id\n1"), Account{}},
+		"no id":               {claim(storage.StrategyOIDC, "https://idp", ""), Account{}},
+		"no issuer":           {claim(storage.StrategyOIDC, "", "id-1"), Account{}},
+		"ldap":                {claim(storage.StrategyLDAP, "ldap://x", "uid=a"), Account{}},
+		"oauth":               {claim(storage.StrategyOAuth, "https://git", "1"), Account{}},
+		"no claim":            {"", Account{}},
+		"not a claim":         {`["oidc","https://idp"]`, Account{}},
+	} {
+		assert.Equal(t, tc.want, AccountOf(tc.claim), name)
+	}
+}
+
+// status.account follows the last sign-in, and never stands beside a sign-in
+// that isn't its own.
+func TestAccountOptionOnAndOff(t *testing.T) {
+	ctx := context.Background()
+	st, _ := realStore()
+	claim := func(id string) string { return storage.EncodeClaim(storage.StrategyOIDC, "https://idp", id) }
+	account := func(u string) Account {
+		p, err := st.Get(ctx, u)
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		return p.Account
+	}
+	on := &Recorder{Store: st, IncludeAccount: true, After: never}
+	on.SignedIn(ctx, "alice", "oidc", "human", at(12, 0), []string{"devs"}, claim("id-1"))
+	assert.Equal(t, Account{"https://idp", "id-1"}, account("alice"))
+	p, _ := st.Get(ctx, "alice")
+	assert.Empty(t, p.IssuedGroups, "one option doesn't switch the other on")
+
+	on.SteppedUp(ctx, "alice", "oidc", "human", at(12, 30))
+	assert.Equal(t, Account{"https://idp", "id-1"}, account("alice"), "a step-up leaves it")
+	on.SignedIn(ctx, "alice", "oidc", "human", at(13, 0), nil, claim("id-2"))
+	assert.Equal(t, Account{"https://idp", "id-2"}, account("alice"), "another account with the name")
+	on.SignedIn(ctx, "alice", "ldap", "human", at(14, 0), nil, storage.EncodeClaim(storage.StrategyLDAP, "ldap://x", "uid=a"))
+	assert.Zero(t, account("alice"), "another strategy removes it")
+
+	on.SignedIn(ctx, "alice", "oidc", "human", at(15, 0), nil, claim("id-2"))
+	off := &Recorder{Store: st, After: never}
+	off.SteppedUp(ctx, "alice", "oidc", "human", at(15, 10))
+	assert.Zero(t, account("alice"), "off, the next write removes it")
+	off.SignedIn(ctx, "bob", "oidc", "human", at(12, 0), nil, claim("id-3"))
+	assert.Zero(t, account("bob"), "off, never written")
+}
+
+func TestReconcileAccountOnAndOff(t *testing.T) {
+	ctx := context.Background()
+	st, _ := realStore()
+	kc := fake.NewSimpleClientset(
+		sessionSecret("alice-clientconfig", "alice", "oidc", humanGroups, "2026-12-23T12:00:00Z"),
+		sessionSecret("bob-clientconfig", "bob", "oidc", humanGroups, "2026-12-23T12:00:00Z"),
+	)
+	// bob signed in again since, with another account: the Secret read is the older one.
+	(&Recorder{Store: st, IncludeAccount: true, After: never}).SignedIn(ctx, "bob", "oidc", "human",
+		time.Date(2026, 12, 23, 13, 0, 0, 0, time.UTC), nil, storage.EncodeClaim(storage.StrategyOIDC, "https://idp", "newer"))
+	o := reconcileOpts(st, kc)
+	o.IncludeAccount = true
+	res, err := Reconcile(ctx, o)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Written)
+	got, _ := st.Get(ctx, "alice")
+	assert.Equal(t, Account{"https://idp", "sub-alice"}, got.Account)
+	got, _ = st.Get(ctx, "bob")
+	assert.Equal(t, Account{"https://idp", "newer"}, got.Account, "never back to an older sign-in's")
+	res, err = Reconcile(ctx, o)
+	require.NoError(t, err)
+	assert.Zero(t, res.Written, "nothing differs any more")
+
+	o.IncludeAccount = false
+	res, err = Reconcile(ctx, o)
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Written, "the values are removed")
+	got, _ = st.Get(ctx, "alice")
+	assert.Zero(t, got.Account)
+}
+
+// A blocked person's object holds neither the groups nor the account, whichever
+// way it is written, and has them again once the block is lifted.
+func TestABlockedPersonHasNeitherGroupsNorAccount(t *testing.T) {
+	ctx := context.Background()
+	st, _ := realStore()
+	sec := sessionSecret("alice-clientconfig", "alice", "oidc", humanGroups, "2026-12-23T12:00:00Z")
+	kc := fake.NewSimpleClientset(sec)
+	o := reconcileOpts(st, kc)
+	o.IncludeGroups, o.IncludeAccount = true, true
+	pass := func() ReconcileResult {
+		res, err := Reconcile(ctx, o)
+		require.NoError(t, err)
+		return res
+	}
+	has := func(want bool, when string) {
+		p, err := st.Get(ctx, "alice")
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		assert.Equal(t, want, len(p.IssuedGroups) > 0, "the groups, %s", when)
+		assert.Equal(t, want, p.Account != Account{}, "the account, %s", when)
+	}
+	pass()
+	has(true, "active")
+	_, err := Block(ctx, st, "alice", "2026-12-23T10:00:00Z")
+	require.NoError(t, err)
+	has(false, "blocked")
+
+	pass() // gives the Secret the block it lacks
+	pass()
+	has(false, "after the reconcile")
+	assert.Zero(t, pass().Written, "and nothing differs any more")
+	r := &Recorder{Store: st, IncludeGroups: true, IncludeAccount: true, After: never}
+	r.SteppedUp(ctx, "alice", "oidc", "human", at(12, 0))
+	r.SignedIn(ctx, "alice", "oidc", "human", at(12, 0), []string{"devs"}, storage.EncodeClaim(storage.StrategyOIDC, "https://idp", "id-1"))
+	has(false, "after a write that was under way")
+
+	// An object from before this rule loses them at the next pass.
+	require.NoError(t, st.Upsert(ctx, "alice", func(cur *Person) *Person {
+		next := *cur
+		next.IssuedGroups, next.Account = []string{"devs"}, Account{"https://idp", "id-1"}
+		return &next
+	}))
+	has(true, "planted")
+	pass()
+	has(false, "after the next pass")
+
+	now, err := kc.CoreV1().Secrets("krateo-system").Get(ctx, "alice-clientconfig", metav1.GetOptions{})
+	require.NoError(t, err)
+	delete(now.Annotations, storage.BlockedAnnotation)
+	_, err = kc.CoreV1().Secrets("krateo-system").Update(ctx, now, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = Unblock(ctx, st, "alice", true, false)
+	require.NoError(t, err)
+	r.SignedIn(ctx, "alice", "oidc", "human", at(13, 0), []string{"devs"}, storage.EncodeClaim(storage.StrategyOIDC, "https://idp", "id-1"))
+	has(true, "unblocked and signed in again")
 }
 
 func TestReconcileListsPageByPageAndOnFailureDeletesNothing(t *testing.T) {

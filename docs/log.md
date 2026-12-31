@@ -14,6 +14,11 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.122.0 — the Person object can name the account of the last sign-in
+- **Added:** `people.includeAccount`, `false` by default: `status.account` (`issuer`, `id`) on the Person object, for oidc sign-ins
+  ([behavior](./behavior.md#the-person-object)).
+- **Changed:** a `Blocked` Person holds neither `issuedGroups` nor `account`; an unblock and the next sign-in, or reconcile, bring them back.
+
 ## 0.121.0 — the owner of a User or mapping may take away what it may not give
 - **Added:** `groups.writers.allowed[].mayTakeAway`, `false` by default: for a writer with it, only what the object has after the write is checked
   ([RBAC](./rbac.md#who-may-write-users-and-serviceaccount-mappings)).

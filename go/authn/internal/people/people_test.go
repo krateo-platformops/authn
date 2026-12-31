@@ -277,7 +277,7 @@ func never(time.Duration) <-chan time.Time { return nil }
 func TestRecorderSignInKeepsABlockedPerson(t *testing.T) {
 	s := &fixedStore{cur: &Person{Username: "alice", State: Blocked, ValidAfter: "2026-12-23T10:00:00Z", StepUpUntil: "2026-12-23T10:30:00Z"}}
 	r := &Recorder{Store: s}
-	r.SignedIn(context.Background(), "alice", "oidc", "human", time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), nil)
+	r.SignedIn(context.Background(), "alice", "oidc", "human", time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), nil, "")
 	assert.Equal(t, Blocked, s.cur.State, "never overwritten")
 	assert.Equal(t, "2026-12-23T10:00:00Z", s.cur.ValidAfter)
 	assert.Equal(t, "2026-12-23T10:30:00Z", s.cur.StepUpUntil, "a sign-in leaves the step-up's time")
@@ -287,7 +287,7 @@ func TestRecorderSignInKeepsABlockedPerson(t *testing.T) {
 func TestRecorderSignInOfANewPersonIsActive(t *testing.T) {
 	s := &fixedStore{}
 	r := &Recorder{Store: s}
-	r.SignedIn(context.Background(), "alice", "ldap", "human", time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), nil)
+	r.SignedIn(context.Background(), "alice", "ldap", "human", time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), nil, "")
 	assert.Equal(t, Person{State: Active, Strategy: "ldap", Principal: "human", CredentialUntil: "2026-12-23T12:00:00Z"}, *s.cur)
 }
 
@@ -334,7 +334,7 @@ func TestRecorderFailureIsLoggedOncePerMinuteAndNamesNobody(t *testing.T) {
 	s := &fixedStore{err: errors.New("boom alice")}
 	r := &Recorder{Store: s, Log: zerolog.New(zerolog.Nop()).Hook(hook), Now: func() time.Time { return now }, After: never}
 	for i := 0; i < 5; i++ {
-		r.SignedIn(context.Background(), "alice", "oidc", "human", now, nil)
+		r.SignedIn(context.Background(), "alice", "oidc", "human", now, nil, "")
 	}
 	assert.Len(t, lines, 1)
 	now = now.Add(61 * time.Second)
@@ -347,7 +347,7 @@ func TestRecorderNeverWaitsMoreThanTheDeadline(t *testing.T) {
 	s := &fixedStore{hold: time.Minute}
 	r := &Recorder{Store: s, After: never}
 	start := time.Now()
-	r.SignedIn(context.Background(), "alice", "oidc", "human", time.Now(), nil)
+	r.SignedIn(context.Background(), "alice", "oidc", "human", time.Now(), nil, "")
 	elapsed := time.Since(start)
 	assert.GreaterOrEqual(t, elapsed, Deadline-100*time.Millisecond)
 	assert.Less(t, elapsed, Deadline+time.Second)
@@ -355,9 +355,9 @@ func TestRecorderNeverWaitsMoreThanTheDeadline(t *testing.T) {
 
 func TestNilRecorderRecordsNothing(t *testing.T) {
 	var r *Recorder
-	r.SignedIn(context.Background(), "alice", "oidc", "human", time.Now(), nil)
+	r.SignedIn(context.Background(), "alice", "oidc", "human", time.Now(), nil, "")
 	r.SteppedUp(context.Background(), "alice", "oidc", "human", time.Now())
 	r.Reserved(context.Background(), "alice")
 	r.Released(context.Background(), "alice")
-	(&Recorder{}).SignedIn(context.Background(), "alice", "oidc", "human", time.Now(), nil)
+	(&Recorder{}).SignedIn(context.Background(), "alice", "oidc", "human", time.Now(), nil, "")
 }

@@ -270,7 +270,7 @@ func LoginTimes(r LoginRecorder) GeneratorOption {
 // (internal/people): a sign-in, and a step-up. Neither may fail or delay the
 // issuance beyond the recorder's own deadline.
 type PersonRecorder interface {
-	SignedIn(ctx context.Context, username, strategy, principal string, credentialUntil time.Time, groups []string)
+	SignedIn(ctx context.Context, username, strategy, principal string, credentialUntil time.Time, groups []string, claim string)
 	SteppedUp(ctx context.Context, username, strategy, principal string, stepUpUntil time.Time)
 }
 
@@ -546,7 +546,7 @@ func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo useri
 	if err == nil {
 		issued.Record = func() {
 			g.recordLogin(userInfo, issued.Claim, NewIssueOptions(opts...))
-			g.recordPerson(strategy, userInfo, issued.NotAfter, false)
+			g.recordPerson(strategy, userInfo, issued.NotAfter, issued.Claim, false)
 		}
 	}
 	return issued, err
@@ -556,7 +556,7 @@ func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo useri
 // Person object. The recorder bounds its own time and logs its own failure, so
 // nothing here can fail the issuance. Only a person is recorded: a credential
 // for a service identity carries no userinfo.HumanGroup.
-func (g *kubeconfigGenerator) recordPerson(strategy storage.Strategy, user userinfo.Info, notAfter time.Time, stepUp bool) {
+func (g *kubeconfigGenerator) recordPerson(strategy storage.Strategy, user userinfo.Info, notAfter time.Time, claim string, stepUp bool) {
 	if g.people == nil || !slices.Contains(user.GetGroups(), userinfo.HumanGroup) {
 		return
 	}
@@ -565,7 +565,7 @@ func (g *kubeconfigGenerator) recordPerson(strategy storage.Strategy, user useri
 		g.people.SteppedUp(context.Background(), user.GetUserName(), string(strategy), principal, notAfter)
 		return
 	}
-	g.people.SignedIn(context.Background(), user.GetUserName(), string(strategy), principal, notAfter, user.GetGroups())
+	g.people.SignedIn(context.Background(), user.GetUserName(), string(strategy), principal, notAfter, user.GetGroups(), claim)
 }
 
 // recordLogin stamps a person's successful sign-in (LoginTimes). A failure is
@@ -662,7 +662,7 @@ func (g *kubeconfigGenerator) GenerateStepUp(strategy storage.Strategy, userInfo
 	issued.Claim = verifiedClaim(strategy, userInfo)
 	issued.Methods = NewIssueOptions(opts...).Proof.Methods()
 	if err == nil {
-		issued.Record = func() { g.recordPerson(strategy, userInfo, issued.NotAfter, true) }
+		issued.Record = func() { g.recordPerson(strategy, userInfo, issued.NotAfter, issued.Claim, true) }
 	}
 	return issued, err
 }

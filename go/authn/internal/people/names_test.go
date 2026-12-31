@@ -76,9 +76,9 @@ func TestRetryOfASignInDoesNotGoBehindTheStoredState(t *testing.T) {
 	a := &Recorder{Store: &flaky{Store: real, fails: 1}, IncludeGroups: true, After: func(time.Duration) <-chan time.Time { return gate }, Log: zerolog.Nop()}
 	b := &Recorder{Store: real, IncludeGroups: true, After: never, Log: zerolog.Nop()}
 
-	a.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), []string{"old"}) // fails, waits
+	a.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), []string{"old"}, "") // fails, waits
 	require.Equal(t, 1, a.Pending())
-	b.SignedIn(context.Background(), "alice", "ldap", "human", at(13, 0), []string{"new"}) // the other replica
+	b.SignedIn(context.Background(), "alice", "ldap", "human", at(13, 0), []string{"new"}, "") // the other replica
 
 	gate <- time.Time{}
 	a.Wait()
@@ -104,8 +104,8 @@ func TestRetryOfASignInDoesNotGoBehindTheStoredState(t *testing.T) {
 func TestFirstWriteOfASignInIsNotGuarded(t *testing.T) {
 	st, _ := realStore()
 	r := &Recorder{Store: st, After: never}
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(13, 0), nil)
-	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil) // a clock that went back
+	r.SignedIn(context.Background(), "alice", "oidc", "human", at(13, 0), nil, "")
+	r.SignedIn(context.Background(), "alice", "oidc", "human", at(12, 0), nil, "") // a clock that went back
 	got, _ := st.Get(context.Background(), "alice")
 	assert.Equal(t, "2026-12-23T12:00:00Z", got.CredentialUntil)
 }

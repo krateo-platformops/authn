@@ -83,6 +83,7 @@ func Block(ctx context.Context, s Store, username, validAfter string) (bool, err
 		if cur != nil {
 			next = *cur
 			next.State = Blocked
+			next.bare()
 			next.ValidAfter = laterOf(cur.ValidAfter, validAfter)
 			if sameContent(cur, &next) {
 				return nil
