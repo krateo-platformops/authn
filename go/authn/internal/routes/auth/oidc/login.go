@@ -43,29 +43,33 @@ type LoginOptions struct {
 	JwtDuration   time.Duration
 	JwtPrivateKey *rsa.PrivateKey
 	JwtKeyID      string
+	// ReturnKubeconfig puts the kubeconfig into the answer (encode.Extras).
+	ReturnKubeconfig bool
 }
 
 func Login(ctx context.Context, rc *rest.Config, opts LoginOptions) routes.Route {
 	return &loginRoute{
 		rc: rc, ctx: ctx,
-		gen:           opts.KubeconfigGenerator,
-		audit:         opts.Audit,
-		jwtDuration:   opts.JwtDuration,
-		jwtPrivateKey: opts.JwtPrivateKey,
-		jwtKeyID:      opts.JwtKeyID,
+		gen:              opts.KubeconfigGenerator,
+		audit:            opts.Audit,
+		jwtDuration:      opts.JwtDuration,
+		jwtPrivateKey:    opts.JwtPrivateKey,
+		jwtKeyID:         opts.JwtKeyID,
+		returnKubeconfig: opts.ReturnKubeconfig,
 	}
 }
 
 var _ routes.Route = (*loginRoute)(nil)
 
 type loginRoute struct {
-	rc            *rest.Config
-	gen           kubeconfig.Generator
-	audit         *auditlog.Recorder
-	ctx           context.Context
-	jwtDuration   time.Duration
-	jwtPrivateKey *rsa.PrivateKey
-	jwtKeyID      string
+	rc               *rest.Config
+	gen              kubeconfig.Generator
+	audit            *auditlog.Recorder
+	ctx              context.Context
+	jwtDuration      time.Duration
+	jwtPrivateKey    *rsa.PrivateKey
+	jwtKeyID         string
+	returnKubeconfig bool
 }
 
 func (r *loginRoute) Name() string {
@@ -109,15 +113,16 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		}
 
 		if err := encode.Success(wri, issued.Kubeconfig, &encode.Extras{
-			UserInfo:      nfo,
-			Strategy:      &encode.Strategy{Kind: string(storage.StrategyOIDC), Name: req.URL.Query().Get("name")},
-			JwtDuration:   r.jwtDuration,
-			JwtPrivateKey: r.jwtPrivateKey,
-			JwtKeyID:      r.jwtKeyID,
-			CertNotAfter:  issued.NotAfter,
-			PreviousLogin: issued.Secret.PreviousLogin,
-			Principal:     jwtutil.PrincipalHuman,
-			AuthTime:      signInAuthTime(tok.authTime, time.Now()),
+			UserInfo:         nfo,
+			Strategy:         &encode.Strategy{Kind: string(storage.StrategyOIDC), Name: req.URL.Query().Get("name")},
+			JwtDuration:      r.jwtDuration,
+			JwtPrivateKey:    r.jwtPrivateKey,
+			JwtKeyID:         r.jwtKeyID,
+			ReturnKubeconfig: r.returnKubeconfig,
+			CertNotAfter:     issued.NotAfter,
+			PreviousLogin:    issued.Secret.PreviousLogin,
+			Principal:        jwtutil.PrincipalHuman,
+			AuthTime:         signInAuthTime(tok.authTime, time.Now()),
 
 			AuthenticationMethods: tok.proof.Methods(),
 		}); err != nil {

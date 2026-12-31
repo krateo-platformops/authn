@@ -729,6 +729,19 @@
         }
       }
     },
+    "signIn": {
+      "type": "object",
+      "title": "Sign-in answer",
+      "additionalProperties": false,
+      "description": "returnKubeconfig: true puts the person's kubeconfig into the answer to a sign-in, as data. Off by default: the answer has none, and GET /basic/login?d still downloads one. Rendered as AUTHN_RETURN_KUBECONFIG.",
+      "properties": {
+        "returnKubeconfig": {
+          "type": "boolean",
+          "title": "Return the kubeconfig",
+          "default": false
+        }
+      }
+    },
     "publicURL": {
       "type": "string",
       "title": "Public URL",

@@ -49,7 +49,7 @@ if [[ -z "${LEAVER_INNER:-}" ]]; then
   for t in git docker kind kubectl helm curl jq openssl; do command -v "$t" >/dev/null || { echo "leaver.sh: $t is required" >&2; exit 2; }; done
   export CLUSTER KEEP=${KEEP:-0} WORKDIR=${WORKDIR:-${TMPDIR:-/tmp}/leaver-e2e}
   mkdir -p "$WORKDIR"
-  AUTHN_HELM_EXTRA='--set env.AUTHN_KUBECONFIG_CRT_EXPIRES_IN=10m --set audienceExchange.audiences[0].audience=leaver-probe' \
+  AUTHN_HELM_EXTRA='--set env.AUTHN_KUBECONFIG_CRT_EXPIRES_IN=10m --set audienceExchange.audiences[0].audience=leaver-probe --set signIn.returnKubeconfig=true' \
     SCENARIO=$HERE/leaver.sh LEAVER_INNER=1 exec "$HERE/kind.sh"
 fi
 

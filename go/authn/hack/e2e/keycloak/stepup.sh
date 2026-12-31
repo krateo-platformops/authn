@@ -194,7 +194,7 @@ C=$(login "$OIDC_NAME" "$CODE" "$W/r-a.json")
 P=$(jwt "$(jq -r '.accessToken // empty' "$W/r-a.json")")
 echo "a: user=$(jq -c .user "$W/r-a.json") groups=$(jq -c .groups "$W/r-a.json") jwt.groups=$(jq -c .groups <<<"$P" 2>/dev/null)"
 [[ "$(jq -r .user.username "$W/r-a.json")" == "$TEST_USER" ]] && pass "a: user is $TEST_USER" || fail "a: user $(jq -c .user "$W/r-a.json")"
-jq -e 'has("data")' "$W/r-a.json" >/dev/null && pass "a: response has the kubeconfig (data)" || fail "a: no data in the login response"
+grep -qE '"data"|client-key-data|client-certificate-data|PRIVATE KEY|LS0tLS1' "$W/r-a.json" && fail "a: the login response has a certificate or key" || pass "a: response has no certificate and no key"
 jq -e '.groups | index("krateo:loa:2") | not' <<<"$P" >/dev/null && pass "a: session JWT has no krateo:loa:2" || fail "a: session JWT groups $(jq -c .groups <<<"$P")"
 jq -e '.groups | index("krateo:principal:human")' <<<"$P" >/dev/null && pass "a: session JWT has krateo:principal:human" || fail "a: session JWT groups $(jq -c .groups <<<"$P")"
 if (( KUBECTL_CHECKS )); then

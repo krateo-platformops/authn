@@ -28,16 +28,19 @@ type LoginOptions struct {
 	JwtDuration   time.Duration
 	JwtPrivateKey *rsa.PrivateKey
 	JwtKeyID      string
+	// ReturnKubeconfig puts the kubeconfig into the answer (encode.Extras).
+	ReturnKubeconfig bool
 }
 
 func Login(rc *rest.Config, opts LoginOptions) routes.Route {
 	return &loginRoute{
-		rc:            rc,
-		gen:           opts.KubeconfigGenerator,
-		audit:         opts.Audit,
-		jwtDuration:   opts.JwtDuration,
-		jwtPrivateKey: opts.JwtPrivateKey,
-		jwtKeyID:      opts.JwtKeyID,
+		rc:               rc,
+		gen:              opts.KubeconfigGenerator,
+		audit:            opts.Audit,
+		jwtDuration:      opts.JwtDuration,
+		jwtPrivateKey:    opts.JwtPrivateKey,
+		jwtKeyID:         opts.JwtKeyID,
+		returnKubeconfig: opts.ReturnKubeconfig,
 	}
 }
 
@@ -70,12 +73,13 @@ const (
 )
 
 type loginRoute struct {
-	rc            *rest.Config
-	gen           kubeconfig.Generator
-	audit         *auditlog.Recorder
-	jwtDuration   time.Duration
-	jwtPrivateKey *rsa.PrivateKey
-	jwtKeyID      string
+	rc               *rest.Config
+	gen              kubeconfig.Generator
+	audit            *auditlog.Recorder
+	jwtDuration      time.Duration
+	jwtPrivateKey    *rsa.PrivateKey
+	jwtKeyID         string
+	returnKubeconfig bool
 }
 
 func (r *loginRoute) Name() string {
@@ -149,14 +153,15 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 		}
 
 		if err := encode.Success(wri, issued.Kubeconfig, &encode.Extras{
-			UserInfo:      nfo,
-			Strategy:      &encode.Strategy{Kind: string(storage.StrategyLDAP), Name: name},
-			JwtDuration:   r.jwtDuration,
-			JwtPrivateKey: r.jwtPrivateKey,
-			JwtKeyID:      r.jwtKeyID,
-			CertNotAfter:  issued.NotAfter,
-			PreviousLogin: issued.Secret.PreviousLogin,
-			Principal:     jwtutil.PrincipalHuman,
+			UserInfo:         nfo,
+			Strategy:         &encode.Strategy{Kind: string(storage.StrategyLDAP), Name: name},
+			JwtDuration:      r.jwtDuration,
+			JwtPrivateKey:    r.jwtPrivateKey,
+			JwtKeyID:         r.jwtKeyID,
+			ReturnKubeconfig: r.returnKubeconfig,
+			CertNotAfter:     issued.NotAfter,
+			PreviousLogin:    issued.Secret.PreviousLogin,
+			Principal:        jwtutil.PrincipalHuman,
 		}); err != nil {
 			// Success has already answered with IssuanceFailed.
 			log.Err(err).Msg("access token creation failure")
