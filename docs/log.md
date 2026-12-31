@@ -14,13 +14,6 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
-## Unreleased — an auditor opens a recorded session from the command line
-- **Added:** `kubectl krateo-pam replay <day>/<session id>`, and `replay --list <day>` for the names. It signs the person in with the second factor,
-  gets a token for `krateo-pam-replay` from `POST /exchange` and the recording from the gateway's replay route. Control sequences that could act
-  on the auditor's terminal are taken out unless `--raw` is given, and an incomplete or failed check has its own exit code
-  ([README](../go/kubectl-krateo-pam/README.md#replay-a-recorded-session)). authn itself does not change: the audience has to be in
-  `audienceExchange.audiences`.
-
 ## 0.118.0 — an identity provider's token counts from the sign-in
 - **Changed:** when a person's sign-in was ended, `POST /delegate` compares the `auth_time` of an identity provider's token with that moment, not only its `iat`
   ([behavior](./behavior.md#ending-a-sign-in-and-blocking-a-person-authn260)). The provider must include `auth_time` in its access tokens.
