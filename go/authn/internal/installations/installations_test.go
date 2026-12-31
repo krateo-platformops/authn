@@ -306,14 +306,14 @@ func TestUnknownStarts(t *testing.T) {
 		lists := failing(c, -1)
 		_, logs, err := start(c, "new", Refuse)
 		require.NoError(t, err)
-		assert.Equal(t, readTries, *lists)
+		assert.Equal(t, 3, *lists, "three tries, as docs/behavior.md says")
 		assert.Contains(t, logs.String(), `"level":"warn"`)
 		assert.Contains(t, logs.String(), `"installation":"unknown"`)
 		assert.Contains(t, logs.String(), "Forbidden (403)")
 		assert.NotContains(t, logs.String(), logtest.Marker, "the cluster's own text isn't repeated")
 
 		c = cluster()
-		failing(c, readTries-1)
+		failing(c, 2)
 		_, _, err = start(c, "new", Refuse)
 		assert.ErrorIs(t, err, ErrSecond)
 
