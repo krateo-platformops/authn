@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/answerby"
@@ -410,6 +411,9 @@ func NewGenerator(restConfig *rest.Config, opts ...GeneratorOption) Generator {
 var _ Generator = (*kubeconfigGenerator)(nil)
 
 type kubeconfigGenerator struct {
+	// clusterMu guards caData and kubernetesURL, which are filled in at the
+	// first credential.
+	clusterMu     sync.Mutex
 	caData        string
 	proxyURL      string
 	clusterName   string
@@ -997,22 +1001,27 @@ func (g *kubeconfigGenerator) storeCertAndClusterInfo(strategy storage.Strategy,
 // clusterInfo is where the cluster is, as every credential is stored with it:
 // what the generator was given, else what the pod reads of its own cluster.
 func (g *kubeconfigGenerator) clusterInfo() (ClusterInfo, error) {
-	if len(g.caData) == 0 {
-		caCrt, err := configmaps.CACrt(context.Background(), g.restconfig)
-		if err != nil {
+	g.clusterMu.Lock()
+	ca, server := g.caData, g.kubernetesURL
+	g.clusterMu.Unlock()
+	if len(ca) == 0 {
+		var err error
+		if ca, err = configmaps.CACrt(context.Background(), g.restconfig); err != nil {
 			return ClusterInfo{}, err
 		}
-		g.caData = caCrt
 	}
-	if len(g.kubernetesURL) == 0 {
+	if len(server) == 0 {
 		host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
 		if len(host) == 0 || len(port) == 0 {
 			return ClusterInfo{}, rest.ErrNotInCluster
 		}
-		g.kubernetesURL = "https://" + net.JoinHostPort(host, port)
+		server = "https://" + net.JoinHostPort(host, port)
 	}
+	g.clusterMu.Lock()
+	g.caData, g.kubernetesURL = ca, server
+	g.clusterMu.Unlock()
 	// ProxyURL is not set: no credential carries the generator's.
-	return ClusterInfo{CertificateAuthorityData: g.caData, Server: g.kubernetesURL}, nil
+	return ClusterInfo{CertificateAuthorityData: ca, Server: server}, nil
 }
 
 func (g *kubeconfigGenerator) generateCertAndClusterInfo(userInfo userinfo.Info, duration time.Duration, o IssueOptions, log zerolog.Logger) (certInfo CertInfo, clusterInfo ClusterInfo, notAfter time.Time, err error) {

@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"sync"
 	"testing"
 	"time"
 
@@ -397,4 +398,21 @@ func TestCheckTokenAndCredentialEnded(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, ended)
 	assert.Empty(t, RefusalOf(err))
+}
+
+// Exchanges run at the same time, and the first ones fill in where the cluster
+// is: the race detector watches this one.
+func TestClusterInfoIsFilledInByRequestsAtTheSameTime(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "443")
+	gen := &kubeconfigGenerator{caData: "ca"}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			got, err := gen.clusterInfo()
+			assert.NoError(t, err)
+			assert.Equal(t, ClusterInfo{CertificateAuthorityData: "ca", Server: "https://10.0.0.1:443"}, got)
+		})
+	}
+	wg.Wait()
 }
