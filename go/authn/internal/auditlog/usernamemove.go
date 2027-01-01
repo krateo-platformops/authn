@@ -2,31 +2,12 @@ package auditlog
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 )
-
-// PLACEHOLDER (authn#330): the audit library has no action for POST
-// /usernames/move yet. While actionUsernameMove is empty, UsernameMoveReady fails
-// and authn refuses to start with the route on. What the library lacks is in this
-// file and nowhere else.
-//
-// Never put another action here to make it start: the records would say that
-// something else happened.
-const actionUsernameMove = ""
-
-// UsernameMoveReady fails while the audit library has no action for the move. A
-// move that leaves no record must not be possible.
-func UsernameMoveReady() error {
-	if actionUsernameMove == "" {
-		return errors.New("moving a username can't be switched on: this version of authn has no audit record for it")
-	}
-	return nil
-}
 
 // MoveDenial is why a move was refused, as the record's denial reason.
 type MoveDenial string
@@ -46,18 +27,18 @@ const (
 	MoveTokenInvalid MoveDenial = audit.DenialReasonSubjectTokenInvalid
 
 	// The action's own.
-	MoveNotAllowed  MoveDenial = "move_not_allowed"
-	MoveOwnAccount  MoveDenial = "move_own_account"
-	MoveUserBlocked MoveDenial = "move_user_blocked"
+	MoveNotAllowed  MoveDenial = audit.DenialReasonMoveNotAllowed
+	MoveOwnAccount  MoveDenial = audit.DenialReasonMoveOwnAccount
+	MoveUserBlocked MoveDenial = audit.DenialReasonMoveUserBlocked
 	// MoveFromMismatch: another identity than the one given holds the name, or a
 	// Secret of it doesn't say whose it is.
-	MoveFromMismatch MoveDenial = "move_from_mismatch"
+	MoveFromMismatch MoveDenial = audit.DenialReasonMoveFromMismatch
 	// MoveNotHeld: nobody holds the name, or it is only reserved.
-	MoveNotHeld          MoveDenial = "move_not_held"
-	MoveToHasName        MoveDenial = "move_to_has_name"
-	MoveToNotConfigured  MoveDenial = "move_to_not_configured"
-	MoveLookupIncomplete MoveDenial = "move_lookup_incomplete"
-	MoveNotAPerson       MoveDenial = "move_not_a_person"
+	MoveNotHeld          MoveDenial = audit.DenialReasonMoveNotHeld
+	MoveToHasName        MoveDenial = audit.DenialReasonMoveToHasName
+	MoveToNotConfigured  MoveDenial = audit.DenialReasonMoveToNotConfigured
+	MoveLookupIncomplete MoveDenial = audit.DenialReasonMoveLookupIncomplete
+	MoveNotAPerson       MoveDenial = audit.DenialReasonMoveNotAPerson
 )
 
 // The record bodies.
@@ -114,7 +95,7 @@ type MoveRecord struct {
 // person is affected_user. It names no object: one call changes several Secrets. A
 // token that didn't verify goes through the flood limit, as at the exchanges.
 func (r *Recorder) UsernameMove(req *http.Request, rec MoveRecord) {
-	if r == nil || r.req == nil || UsernameMoveReady() != nil {
+	if r == nil || r.req == nil {
 		return
 	}
 	// The work outlives the caller, and so does its record.
@@ -142,18 +123,23 @@ func (r *Recorder) usernameMoveEvent(req *http.Request, rec MoveRecord) audit.Ev
 		UserRoles:             rec.Roles,
 		AuthenticationTime:    rec.AuthTime,
 		AuthenticationMethods: rec.Methods,
-		Action:                actionUsernameMove,
+		Action:                audit.ActionAuthnUsernameMove,
 		Outcome:               rec.Outcome,
 		Verb:                  "post",
 		HTTPMethod:            http.MethodPost,
 		URLPath:               req.URL.Path,
 		AffectedUser:          rec.Username,
 		AffectedUserClaim:     rec.HeldClaim,
+		MovedToClaim:          rec.NewClaim,
+		MoveReason:            rec.Reason,
+		AssertedReference:     rec.Reference,
 		DryRun:                rec.DryRun,
 		DryRunUnknown:         rec.DryRunUnknown,
 		Preview:               audit.PreviewFalse,
 	}
-	// PLACEHOLDER: rec.NewClaim, rec.Reason and rec.Reference aren't on the event yet.
+	if rec.Username == rec.Caller && rec.Why != MoveOwnAccount {
+		ev.AffectedUser = "" // refused or failed before that was found out: nobody else is affected
+	}
 	if c, ok := audit.ParseClaim(string(rec.Principal)); ok && rec.Caller != "" {
 		ev.ActorClass = c
 	}

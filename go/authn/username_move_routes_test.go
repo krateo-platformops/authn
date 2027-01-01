@@ -64,10 +64,13 @@ func TestUsernameMoveSurface(t *testing.T) {
 	}
 }
 
-// Switched on without an audit record for it, authn doesn't start. When the audit
-// library has the action, this test says the opposite.
-func TestUsernameMoveDoesNotStartWithoutItsAuditRecord(t *testing.T) {
-	require.Error(t, auditlog.UsernameMoveReady())
-	_, err := moveRoutes(t, &UsernameMoveConfig{})
-	assert.EqualError(t, err, auditlog.UsernameMoveReady().Error())
+// Switched on as main does it, the records go to the process's own recorder.
+func TestUsernameMoveIsServedWithItsAuditRecord(t *testing.T) {
+	all, err := moveRoutes(t, &UsernameMoveConfig{})
+	require.NoError(t, err)
+	var got []string
+	for _, r := range all {
+		got = append(got, r.Pattern())
+	}
+	assert.Contains(t, got, usernames.MovePath)
 }

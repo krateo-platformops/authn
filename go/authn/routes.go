@@ -368,8 +368,7 @@ func pamRoute(o routeOptions) (routes.Route, error) {
 	return pam.Route(opts)
 }
 
-// usernameMoveRoute builds POST /usernames/move. Without an audit record for it,
-// it isn't served at all: authn doesn't start.
+// usernameMoveRoute builds POST /usernames/move.
 func usernameMoveRoute(o routeOptions) (routes.Route, error) {
 	c := o.UsernameMove
 	opts := usernames.MoveOptions{
@@ -382,9 +381,6 @@ func usernameMoveRoute(o routeOptions) (routes.Route, error) {
 		opts.People = o.People.Store
 	}
 	if opts.Record == nil {
-		if err := auditlog.UsernameMoveReady(); err != nil {
-			return nil, err
-		}
 		opts.Record = o.Audit.UsernameMove
 	}
 	var err error
