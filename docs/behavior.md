@@ -137,6 +137,8 @@ sign-in never has one: authn makes no address up, and the portal draws the perso
   `spec.secondFactor`, or nothing in the ID token that it lists), **never "no second
   factor"**. `krateo:loa:2` alone is no proof of one either. A delegated token carries
   neither claim; an exchanged one (`POST /exchange`) keeps both.
+  With `signIn.accountHash: true` the same two tokens also say which account signed in, as a
+  hash (`encode.Extras.AccountHash`): see [`account_hash`](./jwt-jwks.md#what-a-token-looks-like).
 - `/basic/login?d` instead returns the kubeconfig as a file download
   (`Content-Disposition`, `basic/login.go:94-96` → `encode/attach.go`).
 

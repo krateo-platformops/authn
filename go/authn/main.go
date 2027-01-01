@@ -154,6 +154,9 @@ func main() {
 	returnKubeconfig := flag.Bool("return-kubeconfig", env.Bool(encode.EnvReturnKubeconfig, false),
 		"put the person's kubeconfig into the answer to a sign-in, as data")
 
+	accountHash := flag.Bool("signin-account-hash", env.Bool(encode.EnvAccountHash, false),
+		"say in the token of an oidc sign-in or step-up which account signed in, as a hash (account_hash)")
+
 	basicDecoySecret := flag.String("basic-decoy-secret",
 		env.String("AUTHN_BASIC_DECOY_SECRET", ""),
 		"name of the Secret, in authn's namespace, that /basic/login reads for an unknown user")
@@ -466,6 +469,7 @@ func main() {
 	ro := routeOptions{
 		BasicUnlisted:          !*basicListed,
 		ReturnKubeconfig:       *returnKubeconfig,
+		AccountHash:            *accountHash,
 		OAuthClients:           oauthClients.Clients,
 		DelegationPolicies:     delegationPolicies,
 		ReuseMinRemaining:      reuseMinRemaining,

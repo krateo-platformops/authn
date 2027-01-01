@@ -350,8 +350,13 @@ basic:
 # "data". false (default): the answer has no kubeconfig; the access token and everything else are unchanged, and
 # GET /basic/login?d still downloads one. Rendered as AUTHN_RETURN_KUBECONFIG; set this value, never
 # env.AUTHN_RETURN_KUBECONFIG: the chart refuses both.
+# accountHash true: the token of an OIDC sign-in and of a step-up can say which account signed in, as a hash of the
+# issuer and the account's id (the claim account_hash, docs/jwt-jwks.md). Anyone who knows an issuer and an id can
+# compute it. false (default): no claim, and nothing is rendered. Rendered as AUTHN_SIGNIN_ACCOUNT_HASH; set this
+# value, never env.AUTHN_SIGNIN_ACCOUNT_HASH: the chart refuses both.
 signIn:
   returnKubeconfig: false
+  accountHash: false
 
 # The https URL authn is served at from outside the cluster, without a trailing slash, such as https://authn.example.com.
 # The issuer and endpoints of GET /.well-known/oauth-authorization-server (RFC 8414) are absolute under it, and a

@@ -40,7 +40,8 @@ func (g answering) Generate(s storage.Strategy, u userinfo.Info, opts ...kubecon
 // which signs with key, and a request that signs in. The kubeconfig is in the answer only when it is
 // on, and never in a log line or an audit record. The sign-in is recorded once
 // (kubeconfig.Issued.Record), before the answer is written, and the token is signed
-// before the audit record.
+// before the audit record. The token doesn't say which account signed in
+// ("account_hash"): only an oidc sign-in's can, and only when that is switched on.
 func CheckAnswer(t *testing.T, key *rsa.PrivateKey, gen kubeconfig.Generator,
 	login func(gen kubeconfig.Generator, rec *auditlog.Recorder, returnKubeconfig bool) (http.Handler, *http.Request)) {
 	t.Helper()
@@ -110,6 +111,9 @@ func issuedAt(t *testing.T, key *rsa.PrivateKey, accessToken json.RawMessage) ti
 	signedWith := func(*jwt.Token) (any, error) { return &key.PublicKey, nil }
 	if _, err := jwt.ParseWithClaims(tok, claims, signedWith, jwt.WithValidMethods([]string{"RS256"})); err != nil {
 		t.Fatal(err)
+	}
+	if _, has := claims["account_hash"]; has {
+		t.Error("the token says which account signed in")
 	}
 	iat, err := claims.GetIssuedAt()
 	if err != nil || iat == nil {

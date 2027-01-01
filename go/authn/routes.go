@@ -100,6 +100,9 @@ type routeOptions struct {
 	// ReturnKubeconfig puts the kubeconfig into the answer of a person's
 	// sign-in (AUTHN_RETURN_KUBECONFIG); false leaves it out.
 	ReturnKubeconfig bool
+	// AccountHash makes the token of an OIDC sign-in and of a step-up say which
+	// account signed in, as a hash (AUTHN_SIGNIN_ACCOUNT_HASH); false leaves it out.
+	AccountHash bool
 	// OAuthClients are the clients POST /token serves (client credentials,
 	// RFC 6749 section 4.4). None: every request to it is refused
 	// invalid_client, and the discovery document leaves the token endpoint
@@ -255,6 +258,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
 		ReturnKubeconfig:    o.ReturnKubeconfig,
+		AccountHash:         o.AccountHash,
 	})))
 
 	// Step-up (#49): a short-lived krateo:loa:2 credential for an OIDC login
@@ -264,6 +268,7 @@ func buildRoutes(o routeOptions) ([]routes.Route, error) {
 		Audit:               o.Audit,
 		JwtPrivateKey:       o.PrivateKey,
 		JwtKeyID:            o.KeyID,
+		AccountHash:         o.AccountHash,
 	})))
 
 	// The break-glass exchange: a fresh step-up token for one approved Grant's

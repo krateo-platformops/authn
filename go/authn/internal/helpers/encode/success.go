@@ -19,6 +19,9 @@ const DefaultJwtDuration = time.Hour * 8
 // EnvReturnKubeconfig is the variable chart value signIn.returnKubeconfig renders.
 const EnvReturnKubeconfig = "AUTHN_RETURN_KUBECONFIG"
 
+// EnvAccountHash is the variable chart value signIn.accountHash renders.
+const EnvAccountHash = "AUTHN_SIGNIN_ACCOUNT_HASH"
+
 // Strategy names the login that issued a session, in the same terms as
 // GET /strategies: Kind and, for a strategy configured by a CR, Name match an
 // entry there. A client uses it to tell how the person signed in, for example
@@ -61,6 +64,11 @@ type Extras struct {
 	// spec.secondFactor that the verified ID token proved, the same the audit
 	// record holds. Empty leaves the claim out: the token doesn't say.
 	AuthenticationMethods []string
+	// AccountHash is which account signed in, as a hash of the verified ID token's
+	// issuer and account id, signed into the token as "account_hash". Only the oidc
+	// sign-in and the step-up set it, and only with EnvAccountHash. Empty leaves the
+	// claim out: the token doesn't say.
+	AccountHash jwtutil.AccountHash
 	// Audit and Record, when set, run once the token is signed and before the
 	// answer is written, in this order: the audit record of the credential, and
 	// kubeconfig.Issued.Record. Both can take seconds, so neither runs before the
@@ -170,6 +178,7 @@ func successBody(dat []byte, extras *Extras) (_ []byte, err error) {
 					AuthTime:   extras.AuthTime,
 
 					AuthenticationMethods: extras.AuthenticationMethods,
+					AccountHash:           extras.AccountHash,
 				})
 				if err != nil {
 					return nil, err

@@ -45,6 +45,8 @@ type LoginOptions struct {
 	JwtKeyID      string
 	// ReturnKubeconfig puts the kubeconfig into the answer (encode.Extras).
 	ReturnKubeconfig bool
+	// AccountHash puts "account_hash" into the token (accountHash).
+	AccountHash bool
 }
 
 func Login(ctx context.Context, rc *rest.Config, opts LoginOptions) routes.Route {
@@ -56,6 +58,7 @@ func Login(ctx context.Context, rc *rest.Config, opts LoginOptions) routes.Route
 		jwtPrivateKey:    opts.JwtPrivateKey,
 		jwtKeyID:         opts.JwtKeyID,
 		returnKubeconfig: opts.ReturnKubeconfig,
+		accountHash:      opts.AccountHash,
 	}
 }
 
@@ -70,6 +73,7 @@ type loginRoute struct {
 	jwtPrivateKey    *rsa.PrivateKey
 	jwtKeyID         string
 	returnKubeconfig bool
+	accountHash      bool
 }
 
 func (r *loginRoute) Name() string {
@@ -131,6 +135,7 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 			AuthTime:         signInAuthTime(tok.authTime, time.Now()),
 
 			AuthenticationMethods: tok.proof.Methods(),
+			AccountHash:           accountHash(r.accountHash, nfo),
 		}); err != nil {
 			// Success has already answered with IssuanceFailed.
 			log.Err(err).Msg("access token creation failure")
@@ -141,6 +146,18 @@ func (r *loginRoute) Handler() http.HandlerFunc {
 // signInAt is what the record of a sign-in or a step-up shares with the provider's own.
 func signInAt(cfg *oidcConfig, tok idToken) auditlog.ProviderSignIn {
 	return auditlog.ProviderSignIn{ClientID: cfg.ClientID, SessionID: tok.sessionID}
+}
+
+// accountHash is which account signed in, as a hash: of the verified ID token's iss
+// and sub, the two parts of the identity's stored claim (validate). "" when the
+// setting is off or there is no such hash; the token then doesn't say, and the
+// sign-in goes on.
+func accountHash(on bool, nfo userinfo.Info) jwtutil.AccountHash {
+	if !on {
+		return ""
+	}
+	who := nfo.GetSubject()
+	return jwtutil.NewAccountHash(who.Issuer, who.ID)
 }
 
 // signInAuthTime is the auth_time an ordinary sign-in's token states: the

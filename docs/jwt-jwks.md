@@ -34,6 +34,16 @@ sharing a secret.
   See [behavior](./behavior.md). Validators read both through
   `jwtutil.ValidateClaimsWithKeySource`, the second with plumbing ≥ v1.148.0.
   No `aud`.
+- **`account_hash`** (OIDC sign-in and step-up, only with the chart value
+  `signIn.accountHash: true`) says which account signed in, as a hash: the lowercase hex
+  SHA-256 of the verified ID token's `iss`, a line feed and its `sub`, both exactly as the
+  provider sent them. A sign-in and a step-up of one account carry the same value; two
+  accounts with the same username carry different ones. Anyone who knows an issuer and an
+  id can compute it. It is missing when the setting is off, when either part contains a line
+  feed, and from every other token: basic, LDAP, OAuth and ServiceAccount sign-ins, `/token`,
+  authn's own, and every delegated or exchanged token, whatever token it was issued for.
+  authn decides nothing by it. Validators read it with plumbing ≥ v1.162.0
+  (`jwtutil.UserInfo.AccountHash`).
 
 The signing itself lives in the shared `plumbing/jwtutil` library
 (`CreateToken` / `Validate`); authn only supplies the key material and `kid`.

@@ -878,6 +878,12 @@
           "type": "boolean",
           "title": "Return the kubeconfig",
           "default": false
+        },
+        "accountHash": {
+          "type": "boolean",
+          "title": "Say which account signed in, as a hash",
+          "description": "The token of an OIDC sign-in and of a step-up carries account_hash, a hash of the issuer and the account's id. Anyone who knows both can compute it. Off: no claim. Rendered as AUTHN_SIGNIN_ACCOUNT_HASH.",
+          "default": false
         }
       }
     },
