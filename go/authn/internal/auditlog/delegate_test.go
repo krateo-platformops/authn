@@ -21,6 +21,8 @@ func agentMapping() *sav1alpha1.ServiceAccount {
 
 // Every /delegate record shape conforms for the request writer, and Check
 // catches each required key's removal (acceptance 3 and 4).
+//
+// okf-feature: audit-records
 func TestDelegationRecordsConform(t *testing.T) {
 	person := &jwtutil.UserInfo{Username: "alice", Principal: jwtutil.PrincipalHuman}
 	chain := &jwtutil.Actor{Sub: "kagent", Principal: jwtutil.PrincipalAgent}

@@ -64,6 +64,8 @@ func TestChartRendersTheExactUsernamesFlag(t *testing.T) {
 // The chart renders expiredCredentials.strip into the ConfigMap as the variable
 // main reads (credentialstrip.EnvStrip), "false" by default; the variable can't
 // also be set through env.*, and the schema takes a boolean only.
+//
+// okf-feature: strip-expired-credentials
 func TestChartRendersTheStripExpiredCredentialsFlag(t *testing.T) {
 	helm := helmForTest(t)
 	chart := copyChart(t, filepath.Join("..", "..", "helm", "authn"))

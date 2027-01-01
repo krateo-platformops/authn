@@ -19,6 +19,8 @@ import (
 // token (realmSpec admits tenants, /admins, /admins/ops and /devs): the
 // identity gets only the admitted groups, the delegated mark is added after,
 // and a left-out group isn't judged by the second-factor list.
+//
+// okf-feature: allowed-groups
 func TestDelegationOfAnIdentityProvidersTokenIssuesOnlyTheAdmittedGroups(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
 	for _, tc := range []struct {

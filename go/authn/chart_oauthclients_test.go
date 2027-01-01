@@ -24,6 +24,8 @@ var oneClient = []string{
 }
 
 // Off by default: no ConfigMap, no Role, no mount, no key.
+//
+// okf-feature: oauth-clients
 func TestChartOAuthClientsAreOffByDefault(t *testing.T) {
 	out, err := renderChart(t)
 	require.NoError(t, err, out)
@@ -34,6 +36,8 @@ func TestChartOAuthClientsAreOffByDefault(t *testing.T) {
 
 // Declared clients render a ConfigMap authn's own parser accepts, and one Role
 // per namespace that reads the referenced Secrets by name and nothing else.
+//
+// okf-feature: oauth-clients
 func TestChartOAuthClientsRenderTheirRBAC(t *testing.T) {
 	out, err := renderChart(t, oneClient...)
 	require.NoError(t, err, out)

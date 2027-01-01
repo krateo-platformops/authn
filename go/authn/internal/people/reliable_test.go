@@ -134,6 +134,8 @@ func TestEverySignInChangesTheObject(t *testing.T) {
 
 // The first write fails: the retry brings the object within a minute, and the
 // sign-in did not wait for it.
+//
+// okf-feature: person-objects
 func TestFailedWriteIsRetriedWithinAMinute(t *testing.T) {
 	real, _ := realStore()
 	st := &flaky{Store: real, fails: 1}
@@ -282,6 +284,8 @@ var humanGroups = []string{"devs", userinfo.HumanGroup, "sre"}
 
 // The process died before the write (or the sign-in came before the upgrade):
 // the reconcile creates the object from the Secret's annotations alone.
+//
+// okf-feature: person-objects
 func TestReconcileCreatesTheObjectOfAnExistingSession(t *testing.T) {
 	st, _ := realStore()
 	kc := fake.NewSimpleClientset(
@@ -579,6 +583,8 @@ func TestReconcileListsPageByPageAndOnFailureDeletesNothing(t *testing.T) {
 
 // status.signInEnded: false from a sign-in on, true once it was ended, false
 // again after the next one, and never lost to a record that comes late.
+//
+// okf-feature: person-objects
 func TestSignInEnded(t *testing.T) {
 	ctx := context.Background()
 	st, _ := realStore()

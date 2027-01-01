@@ -19,6 +19,8 @@ import (
 // The PKCE verifier the client sends in X-Code-Verifier reaches the token
 // endpoint as code_verifier (RFC 7636 §4.5), and none is sent without it: an
 // IdP that got a code_challenge refuses an exchange without its verifier.
+//
+// okf-feature: oauth-sign-in
 func TestLoginForwardsTheCodeVerifier(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

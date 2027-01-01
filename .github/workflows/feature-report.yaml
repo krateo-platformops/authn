@@ -1,0 +1,92 @@
+name: feature-report
+
+# Which feature of docs/features.yaml has a test that ran, and how it ended. Runs on a release tag and attaches
+# okf-test-report.json to the release; the documentation site shows that file. It doesn't gate the release.
+#
+# The report holds counts per feature, no test names. The raw `go test -json` results hold names and output, so they
+# stay on the runner: don't upload them, and don't split this job in a way that needs them as an artifact.
+#
+# On a pull request it only checks that each tag names a feature of docs/features.yaml and is written directly above
+# a Test function.
+#
+# By hand (workflow_dispatch) it makes the report of the chosen ref as an artifact and attaches nothing.
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+    paths: ["go/authn/**_test.go", docs/features.yaml, hack/feature-report.py, .github/workflows/feature-report.yaml]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compare the tags with docs/features.yaml
+        run: python3 -I hack/feature-report.py --check
+
+  report:
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go/authn/go.mod
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+      - name: Run the tests tagged with a feature
+        run: python3 -I hack/feature-report.py "$RUNNER_TEMP/raw"
+      - name: Write the report
+        uses: krateo-platformops/krateo-docs/.github/actions/okf-test-report@30dff3d842e9ed83d244d5d544bc637b68841860
+        with:
+          go: |
+            unit=${{ runner.temp }}/raw/unit.json
+          mode: warn
+      - name: Upload the report, and only the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: okf-test-report
+          path: okf-test-report.json
+          if-no-files-found: error
+
+  attach:
+    needs: [report]
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # the asset on the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: okf-test-report
+      - name: Attach the report to the release
+        run: |
+          set -euo pipefail
+          jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' okf-test-report.json >/dev/null
+          # Other workflows make the release, in runs of their own on the same tag.
+          deadline=$((SECONDS + 1800))
+          until gh release view "$TAG" >/dev/null 2>&1; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::release $TAG doesn't exist after 30 minutes. Re-run this job once it does."
+              exit 1
+            fi
+            sleep 30
+          done
+          gh release upload "$TAG" okf-test-report.json --clobber

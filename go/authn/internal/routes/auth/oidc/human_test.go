@@ -28,6 +28,8 @@ func tokenGroups(t *testing.T, body []byte) []any {
 // An OIDC sign-in is a person's: its session credential carries the marker in
 // the certificate's groups and in the token's, once, whether or not the IdP's
 // groups claim asserts it. The IdP's krateo:loa: copy is dropped as before.
+//
+// okf-feature: groups-in-credentials
 func TestLoginMarksThePersonHuman(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

@@ -15,6 +15,8 @@ import (
 
 // Two replicas campaign for the same Lease: exactly one leads at any time,
 // and when the leader goes away the other takes over.
+//
+// okf-feature: own-certificate-renewal
 func TestSingleLeaderAndFailover(t *testing.T) {
 	client := fake.NewSimpleClientset()
 

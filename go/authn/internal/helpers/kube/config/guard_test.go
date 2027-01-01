@@ -100,6 +100,8 @@ func userAs(name, issuer, id string, groups ...string) *userinfo.DefaultUser {
 
 // The guard's decision table. Every refusal is 403 UsernameUnavailable; a
 // lookup that fails is authn's failure, 500 IssuanceFailed.
+//
+// okf-feature: one-identity-per-username
 func TestNameGuard(t *testing.T) {
 	github := func(name, id string) *userinfo.DefaultUser { return userAs(name, "github", id) }
 	claimOf := func(s storage.Strategy, u *userinfo.DefaultUser) string {

@@ -12,6 +12,8 @@ var tlsOn = []string{"tls.issuerRef.kind=ClusterIssuer", "tls.issuerRef.name=kra
 // tls is an option: unset it renders nothing. Set, it adds a port to the public
 // and to the edge Service, both NAMED, with one certificate for both; the plain
 // ports and the internal listener stay as they are.
+//
+// okf-feature: tls
 func TestChartPublicTLS(t *testing.T) {
 	off, err := renderChart(t)
 	require.NoError(t, err, off)
@@ -72,6 +74,7 @@ func TestChartPublicTLSNetworkPolicy(t *testing.T) {
 	}
 }
 
+// okf-feature: tls
 func TestChartPublicTLSRefusals(t *testing.T) {
 	for _, tc := range []struct{ set, want string }{
 		{"tls.port=8082", "tls.port (8082) must differ"},

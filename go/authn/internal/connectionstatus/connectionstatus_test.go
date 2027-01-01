@@ -72,6 +72,7 @@ func requests(c *fake.FakeDynamicClient) map[string]int {
 	return n
 }
 
+// okf-feature: connection-encryption-status
 func TestPassSaysWhetherTheConnectionIsEncrypted(t *testing.T) {
 	const yes, no, unknown = metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionUnknown
 	signOut := map[string]any{"sessions": "Current"}
@@ -139,6 +140,8 @@ func TestPassSaysWhetherTheConnectionIsEncrypted(t *testing.T) {
 }
 
 // While nothing changes a pass costs one list per kind and no write.
+//
+// okf-feature: connection-encryption-status
 func TestPassWritesOnlyChanges(t *testing.T) {
 	c := client(config(OIDCConfigs, "a", map[string]any{"discoveryURL": "https://idp.example"}), config(OIDCConfigs, "b", map[string]any{"discoveryURL": "http://idp.example"}),
 		config(OAuthConfigs, "a", map[string]any{"tokenURL": "http://idp.example"}), config(LDAPConfigs, "a", map[string]any{"dialURL": "x"}))
@@ -156,6 +159,8 @@ func TestPassWritesOnlyChanges(t *testing.T) {
 
 // The condition follows the spec; its time changes only with its status, and
 // another writer's condition and status fields stay.
+//
+// okf-feature: connection-encryption-status
 func TestPassFollowsTheSpec(t *testing.T) {
 	const then = "2026-01-02T03:04:05Z"
 	obj := config(LDAPConfigs, "one", map[string]any{"dialURL": "ldap://ldap.example"})

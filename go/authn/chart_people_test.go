@@ -13,6 +13,8 @@ import (
 
 // Off by default: nothing is rendered, the ConfigMap has no key, and the
 // release is as it was.
+//
+// okf-feature: person-objects
 func TestChartPeopleIsOffByDefault(t *testing.T) {
 	out, err := renderChart(t)
 	require.NoError(t, err, out)
@@ -28,6 +30,8 @@ func TestChartPeopleIsOffByDefault(t *testing.T) {
 // What the value adds: the namespace, authn's Role and its binding, a reader
 // Role bound to nobody, and the admission policy with its binding; nothing
 // cluster-scoped besides the policy and its binding.
+//
+// okf-feature: person-objects
 func TestChartPeopleGrantsAuthnExactlyThat(t *testing.T) {
 	base, err := renderChart(t)
 	require.NoError(t, err, base)

@@ -112,6 +112,8 @@ func clientAddress(r sdklog.Record) (string, bool) {
 func h(v ...string) http.Header { return http.Header{edgeTestHeader: v} }
 
 // The header is read only on the edge listener and only with the switch on.
+//
+// okf-feature: client-address
 func TestClientAddressIsReadOnlyOnTheEdgeListener(t *testing.T) {
 	t.Run("switch on: edge records it, public and internal ignore it", func(t *testing.T) {
 		rig := newEdgeRig(t, edgeTestHeader, false)

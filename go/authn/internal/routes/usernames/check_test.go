@@ -108,6 +108,8 @@ func cause(t *testing.T, rec *httptest.ResponseRecorder) string {
 }
 
 // An opted-in caller gets each reason, or available, as the guard decides it.
+//
+// okf-feature: username-checks
 func TestCheck(t *testing.T) {
 	rc := apiserver(t, review(caller), mappings(optedIn))
 	claimed := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{storage.ClaimAnnotation: `["oidc","kc","9"]`}}}
@@ -145,6 +147,8 @@ func TestCheck(t *testing.T) {
 
 // Every refusal of the caller, and a check that can't complete, is a non-200
 // with its cause, and none says the name is available.
+//
+// okf-feature: username-checks
 func TestCheckRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

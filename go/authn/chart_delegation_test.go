@@ -22,6 +22,8 @@ var onePolicy = []string{
 
 // The chart default is the empty list: no ConfigMap, no mount, no key, and no
 // new right. Nothing changes for an install that declares no policy.
+//
+// okf-feature: namespace-delegation
 func TestChartDelegationPoliciesAreOffByDefault(t *testing.T) {
 	out, err := renderChart(t)
 	require.NoError(t, err, out)
@@ -41,6 +43,8 @@ func TestChartDelegationPoliciesAreOffByDefault(t *testing.T) {
 
 // A declared policy renders a ConfigMap authn's own parser accepts, mounts it,
 // names it in the env, and adds the one right it needs: get on namespaces.
+//
+// okf-feature: namespace-delegation
 func TestChartDelegationPoliciesRender(t *testing.T) {
 	out, err := renderChart(t, onePolicy...)
 	require.NoError(t, err, out)

@@ -27,6 +27,7 @@ func withLimit(s *corev1.Secret, at time.Time) *corev1.Secret {
 	return s
 }
 
+// okf-feature: sign-out
 func TestSignOutEndsEverythingOfThePersonAndNothingElse(t *testing.T) {
 	d := delegated("alice")
 	c := fake.NewSimpleClientset(session(t, "alice-clientconfig", "alice"), session(t, "alice-clientconfig-stepup", "alice"), d,
@@ -53,6 +54,8 @@ func TestSignOutEndsEverythingOfThePersonAndNothingElse(t *testing.T) {
 // A sign-out that failed after the session Secret and before a delegated one is
 // repeated with the same token, after the person has signed in anew: it takes
 // out what is left of before, and never the new sign-in.
+//
+// okf-feature: sign-out
 func TestARepeatedSignOutFinishesItsOwnAndLeavesANewerSignInAlone(t *testing.T) {
 	old := issuedAt(delegated("alice"), t0.Add(-time.Minute))
 	c := fake.NewSimpleClientset(session(t, "alice-clientconfig", "alice"), old)

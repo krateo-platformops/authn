@@ -30,6 +30,8 @@ func TestDelegatedGroupIsExact(t *testing.T) {
 
 // The marker is added once, whatever the groups already hold, and the
 // person's marker is no delegated one.
+//
+// okf-feature: groups-in-credentials
 func TestWithDelegatedGroupAddsItOnce(t *testing.T) {
 	assert.Equal(t, []string{DelegatedGroup}, WithDelegatedGroup(nil))
 	assert.Equal(t, []string{"devs", DelegatedGroup}, WithDelegatedGroup([]string{"devs"}))

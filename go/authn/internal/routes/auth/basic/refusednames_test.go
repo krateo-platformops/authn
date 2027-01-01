@@ -19,6 +19,8 @@ import (
 
 // A User that has never signed in, whose name the installation refuses, gets
 // the answer and the audit reason of any reserved name, and nothing is minted.
+//
+// okf-feature: refused-usernames
 func TestLoginRefusesARefusedName(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	key, err := rsa.GenerateKey(rand.Reader, 2048)

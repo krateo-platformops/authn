@@ -102,6 +102,8 @@ func TestEverySignInCauseHasADenialReason(t *testing.T) {
 
 // One record per cause, as the route would write it, conforms, names nothing
 // the caller typed, and carries the request's one place of addresses.
+//
+// okf-feature: audit-records
 func TestRefusedRecords(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -329,6 +331,7 @@ func summaries(rec *audittest.Recorder) []sdklog.Record {
 	return out
 }
 
+// okf-feature: audit-records
 func TestFloodFirstFiveThenOneSummary(t *testing.T) {
 	r, rec, c := limited1(t)
 	for i := 0; i < 5+37; i++ {

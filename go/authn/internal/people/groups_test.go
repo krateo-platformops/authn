@@ -86,6 +86,7 @@ func secretClient(t *testing.T, secs ...*corev1.Secret) *fake.Clientset {
 	return kc
 }
 
+// okf-feature: person-objects
 func TestIssuedGroups(t *testing.T) {
 	long := strings.Repeat("g", MaxGroupLen)
 	full := manyGroups(MaxGroups)

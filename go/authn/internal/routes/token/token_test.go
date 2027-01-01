@@ -264,6 +264,8 @@ type tokenBody struct {
 // The token verifies against the JWKS, carries the declared username, groups
 // and principal, and expires with the client's maxTokenTTL, whichever way the
 // client authenticated.
+//
+// okf-feature: oauth-clients
 func TestTokenIssuance(t *testing.T) {
 	post := grant()
 	post.Set("client_id", "ci-pipeline")
@@ -333,6 +335,8 @@ func TestNoTokenForAnExpiredCertificate(t *testing.T) {
 }
 
 // A reserved group can't be declared, so a client's token never carries one.
+//
+// okf-feature: oauth-clients
 func TestReservedGroupsAreRefusedAtLoad(t *testing.T) {
 	for _, g := range []string{"krateo:principal:human", "krateo:loa:2"} {
 		_, err := ParseConfig([]byte(`{"clients":[{"clientId":"c","username":"c","secretRef":{"name":"s","namespace":"n"},"groups":["` + g + `"]}]}`))
@@ -368,6 +372,8 @@ func TestConfigValidation(t *testing.T) {
 
 // A wrong secret is invalid_client, 401, with WWW-Authenticate; nothing is
 // issued; and the answer says nothing about the client or the secret.
+//
+// okf-feature: oauth-clients
 func TestWrongSecretIsInvalidClient(t *testing.T) {
 	post := grant()
 	post.Set("client_id", "ci-pipeline")
@@ -401,6 +407,8 @@ func TestAClientSecretMayBeInAnotherNamespace(t *testing.T) {
 }
 
 // An unknown client is refused exactly as a known one with a wrong secret.
+//
+// okf-feature: oauth-clients
 func TestUnknownClientIsInvalidClient(t *testing.T) {
 	r := newRig(t)
 	known := r.post(grant(), basicHeader("ci-pipeline", badSecret))
@@ -530,6 +538,8 @@ func TestUnreadableSecretIsRefusedLikeAnUnknownClient(t *testing.T) {
 }
 
 // A rotated secret needs no restart: the Secret is read on every request.
+//
+// okf-feature: oauth-clients
 func TestRotationNeedsNoRestart(t *testing.T) {
 	r := newRig(t)
 	require.Equal(t, http.StatusOK, r.post(grant(), basicHeader("ci-pipeline", goodSecret)).Code)
@@ -554,6 +564,8 @@ func TestGeneratorFailures(t *testing.T) {
 }
 
 // private_key_jwt (RFC 7523), through the verification /delegate/token uses.
+//
+// okf-feature: oauth-clients
 func TestPrivateKeyJWT(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

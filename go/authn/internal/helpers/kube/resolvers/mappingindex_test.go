@@ -84,6 +84,7 @@ func found(t *testing.T, rc *rest.Config, index *MappingIndex, sa, name string, 
 	assert.Equal(t, sa, got.Spec.ServiceAccountRef.Name)
 }
 
+// okf-feature: service-account-sign-in
 func TestMappingIsFoundWithoutAList(t *testing.T) {
 	api := mappingtest.New(t, map[string]string{"bot": "sa", "x": "other"})
 	rc := serve(t, api)
@@ -159,6 +160,7 @@ func TestAnOldIndexDecidesNothing(t *testing.T) {
 	}
 }
 
+// okf-feature: service-account-sign-in
 func TestTwoMappingsOfOneServiceAccountAreAmbiguous(t *testing.T) {
 	api := mappingtest.New(t, map[string]string{"bot": "sa", "bot2": "sa", "x": "other"})
 	rc := serve(t, api)

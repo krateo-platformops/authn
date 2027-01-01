@@ -20,6 +20,8 @@ import (
 // A basic sign-in is a person's: its session credential carries the marker,
 // in the certificate's groups (the identity handed to the generator) and in
 // the token's alike, once, even when the User's spec.groups assert it.
+//
+// okf-feature: groups-in-credentials
 func TestLoginMarksThePersonHuman(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	for _, tc := range []struct {

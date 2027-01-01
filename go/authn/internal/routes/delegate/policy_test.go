@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// okf-feature: namespace-delegation
 func TestParsePolicies(t *testing.T) {
 	p := func(extra string) string {
 		return `{"reservedPrefixes":["krateo:ia:"],"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"krateo:ia:","namespaces":["t-.*"]` + extra + `}]}`
@@ -105,6 +106,8 @@ func TestReservedPrefixesAreSticky(t *testing.T) {
 }
 
 // F3: the audience is required and must be a token audience.
+//
+// okf-feature: namespace-delegation
 func TestPolicyAudienceIsRequired(t *testing.T) {
 	for name, aud := range map[string]string{"missing": "", "not a token audience": "has space"} {
 		doc := `{"reservedPrefixes":["krateo:ia:"],` + fmt.Sprintf(onePolicyDoc, `"t"`) + `}`
@@ -156,6 +159,8 @@ func TestClusterNamespaces(t *testing.T) {
 // A groupPrefix must be krateo:<name>: so it can never build the name of a
 // group that exists ("cluster-" + "admins" = "cluster-admins"). Each refusal
 // names the rule; the control is accepted.
+//
+// okf-feature: namespace-delegation
 func TestGroupPrefixMustBeKrateoName(t *testing.T) {
 	doc := func(prefix string) string {
 		return `{"reservedPrefixes":["` + prefix + `"],"policies":[{"name":"ia","callers":{"usernames":["a"]},"audience":"ia-aud","groupPrefix":"` + prefix + `","namespaces":["x"]}]}`

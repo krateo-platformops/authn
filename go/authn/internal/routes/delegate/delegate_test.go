@@ -204,6 +204,8 @@ func issued(t *testing.T, k keys, rec *httptest.ResponseRecorder) (exchanged, jw
 
 // A service that opted in gets a token naming the person as subject and
 // itself as actor, without the person's step-up group, as RFC 8693 answers it.
+//
+// okf-feature: delegation
 func TestDelegationIssuesActorToken(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
@@ -236,6 +238,8 @@ func TestDelegationIssuesActorToken(t *testing.T) {
 // krateo:loa:2). Delegation of an ordinary person still works: both are
 // stripped, so neither the delegated certificate's groups (what the generator
 // is asked to mint) nor the delegated token's carry either.
+//
+// okf-feature: delegation
 func TestDelegationStripsThePersonsMarkers(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
@@ -288,6 +292,8 @@ func TestDelegationCarriesPrincipals(t *testing.T) {
 }
 
 // A delegated token never outlives the person's own token.
+//
+// okf-feature: delegation
 func TestDelegationNeverOutlivesTheSubject(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
@@ -299,6 +305,8 @@ func TestDelegationNeverOutlivesTheSubject(t *testing.T) {
 }
 
 // Exchanging a delegated token again nests the chain, current actor first.
+//
+// okf-feature: delegation
 func TestDelegationNestsAChain(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
@@ -312,6 +320,8 @@ func TestDelegationNestsAChain(t *testing.T) {
 }
 
 // A token signed before a key rotation is still accepted as the subject.
+//
+// okf-feature: signing-key-rotation
 func TestDelegationAcceptsAPreviousKey(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
@@ -369,6 +379,7 @@ func TestDelegationRefusalsAreRecorded(t *testing.T) {
 	assert.Empty(t, records.Records(), "no actor was verified, so there is no record")
 }
 
+// okf-feature: delegation
 func TestDelegationRefusals(t *testing.T) {
 	k := newKeys(t)
 	valid := func(t *testing.T) string { return token(t, k.current, "current", time.Hour, nil) }

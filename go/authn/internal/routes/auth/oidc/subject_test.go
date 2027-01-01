@@ -13,6 +13,8 @@ import (
 // The identity issued is named by the ID token's iss and sub, which no
 // RESTAction or UserInfo answer can change. A step-up credential names the
 // same identity as the session it raises.
+//
+// okf-feature: oidc-sign-in
 func TestLoginNamesTheIDTokensSubject(t *testing.T) {
 	want := userinfo.Subject{Issuer: testIssuer, ID: "idp-user-1"}
 

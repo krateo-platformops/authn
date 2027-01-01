@@ -133,6 +133,7 @@ func (s *signOutCase) call(t *testing.T, change func(*http.Request), token func(
 	return rec
 }
 
+// okf-feature: provider-sign-out
 func TestLogoutEndsTheProvidersSession(t *testing.T) {
 	s := newSignOut()
 	rec := s.call(t, nil, nil)
@@ -156,6 +157,8 @@ func TestLogoutAtAProviderWithAPrivateCA(t *testing.T) {
 }
 
 // Somebody else signed in at the provider in the same browser: theirs stays.
+//
+// okf-feature: provider-sign-out
 func TestLogoutNeverEndsSomebodyElsesSession(t *testing.T) {
 	for name, change := range map[string]func(*signOutCase){
 		"another account": func(s *signOutCase) { s.subject = "idp-user-2" },
@@ -179,6 +182,8 @@ func TestLogoutNeverEndsSomebodyElsesSession(t *testing.T) {
 }
 
 // Whatever leaves it open whether the session ended is said so, never "ended".
+//
+// okf-feature: provider-sign-out
 func TestLogoutSaysWhenItIsNotCertain(t *testing.T) {
 	for name, change := range map[string]func(*signOutCase){
 		"the code is refused":                    func(s *signOutCase) { s.tokens = http.StatusBadRequest },
@@ -198,6 +203,7 @@ func TestLogoutSaysWhenItIsNotCertain(t *testing.T) {
 	}
 }
 
+// okf-feature: provider-sign-out
 func TestLogoutRefusals(t *testing.T) {
 	header := func(k, v string) func(*http.Request) {
 		return func(r *http.Request) { r.Header.Set(k, v) }
@@ -233,6 +239,7 @@ func TestLogoutRefusals(t *testing.T) {
 	}
 }
 
+// okf-feature: provider-sign-out
 func TestSignOutExtensions(t *testing.T) {
 	on := &oidcv1alpha1.OIDCProviderSignOut{Sessions: "Current"}
 	ext, err := SignOutExtensions(on, "https://idp/end", "https://idp/auth?client_id=portal&acr_values=gold&max_age=0&prompt=login&state=s")

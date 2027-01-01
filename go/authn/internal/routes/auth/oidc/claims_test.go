@@ -14,6 +14,8 @@ import (
 // A claim of the wrong type is a malformed ID token: 403 IDTokenInvalid,
 // answered as a Status, nothing minted. It used to panic the request, which
 // dropped the connection with no answer at all.
+//
+// okf-feature: oidc-sign-in
 func TestWronglyTypedClaimsAreRefused(t *testing.T) {
 	for name, claims := range map[string]map[string]any{
 		"groups a string":       {"groups": "devs"},
@@ -59,6 +61,8 @@ func TestLoginNamesItsStrategy(t *testing.T) {
 // UserInfo is asked only for the profile claims the ID token omits; what it
 // answers is checked the same way, and a bad answer is authn's IdP failing:
 // 500 UserInfoFailed.
+//
+// okf-feature: oidc-sign-in
 func TestUserInfoAnswers(t *testing.T) {
 	userInfo := func(code int, body string) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

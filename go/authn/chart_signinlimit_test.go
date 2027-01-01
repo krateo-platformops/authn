@@ -9,6 +9,8 @@ import (
 
 // signInLimit reaches authn only when it limits something: without it the
 // ConfigMap, and so its checksum, is what it was.
+//
+// okf-feature: sign-in-limit
 func TestChartSignInLimit(t *testing.T) {
 	for _, flags := range [][]string{nil, {"--set-json", "signInLimit=null"}, {"--set-json", `signInLimit={"people":0,"services":0}`}} {
 		out, err := renderChartWith(t, flags)

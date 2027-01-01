@@ -20,6 +20,8 @@ import (
 
 // The index main runs reaches the ServiceAccount login: once it is filled, a
 // login no longer lists the mappings.
+//
+// okf-feature: service-account-sign-in
 func TestServiceAccountLoginUsesTheMappingIndex(t *testing.T) {
 	api := mappingtest.New(t, map[string]string{"bot": "sa"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

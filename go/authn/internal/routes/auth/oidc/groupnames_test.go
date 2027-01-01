@@ -35,6 +35,8 @@ var groupNameCases = []struct {
 // The IdP's groups claim is checked by the real generator: refused with
 // nothing minted, stored or answered, and one denied record. The authn marker an
 // IdP tries to assert (krateo:loa:2, dropped) never counts as a bare name.
+//
+// okf-feature: reserved-group-names
 func TestLoginRefusesAReservedGroupName(t *testing.T) {
 	for _, tc := range groupNameCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,6 +59,8 @@ func TestLoginRefusesAReservedGroupName(t *testing.T) {
 }
 
 // The step-up carries the same rules.
+//
+// okf-feature: reserved-group-names
 func TestStepUpRefusesAReservedGroupName(t *testing.T) {
 	for _, tc := range groupNameCases {
 		t.Run(tc.name, func(t *testing.T) {

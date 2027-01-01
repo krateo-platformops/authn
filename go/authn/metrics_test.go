@@ -34,6 +34,8 @@ func (r testRoute) Handler() http.HandlerFunc { return r.h }
 // The metrics and the server spans name authn's own routes and no other path or
 // method, and a request whose caller has gone is no error, through the chain
 // main serves.
+//
+// okf-feature: metrics-and-traces
 func TestRequestTelemetry(t *testing.T) {
 	t.Setenv(telemetry.EnvMetricsEnabled, "true")
 	reader := sdkmetric.NewManualReader()

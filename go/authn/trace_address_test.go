@@ -51,6 +51,8 @@ func assertNoAddress(t *testing.T, span sdktrace.ReadOnlySpan, addresses ...stri
 
 // A server span doesn't carry what X-Forwarded-For says, and the handler gets
 // the request as it was sent.
+//
+// okf-feature: metrics-and-traces
 func TestServerSpanHasNoForwardedAddress(t *testing.T) {
 	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
 	for name, forwarded := range map[string][]string{

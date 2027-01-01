@@ -1,0 +1,223 @@
+component: authn
+features:
+  - id: basic-sign-in
+    name: Sign in with a username and password
+    description: A User object and the Secret with its password define a person who signs in with HTTP Basic authentication. Setting spec.disabled stops new sign-ins; credentials already issued stay valid until they expire.
+    group: Sign in
+    doc: api.md#the-crds
+    levels: [unit]
+  - id: ldap-sign-in
+    name: Sign in with an LDAP directory
+    description: An LDAPConfig object points authn at an LDAP server for sign-ins, with an optional search for the groups of the person and a private CA.
+    group: Sign in
+    doc: api.md#ldap-group-search
+    levels: [unit]
+  - id: oidc-sign-in
+    name: Sign in with an OpenID Connect provider
+    description: An OIDCConfig object lets people sign in at an OpenID Connect provider with an authorization code and PKCE. The identity comes from the ID token, with UserInfo and a RESTAction as additions.
+    group: Sign in
+    doc: api.md#the-http-surface
+    levels: [unit]
+  - id: oauth-sign-in
+    name: Sign in with an OAuth2 provider
+    description: An OAuthConfig object lets people sign in at an OAuth2 provider. A snowplow RESTAction says who the person is.
+    group: Sign in
+    doc: api.md#the-http-surface
+    levels: [unit]
+  - id: sign-in-methods
+    name: List the ways to sign in
+    description: GET /strategies returns the configured sign-in methods, with the button graphics, so that a sign-in page can show them.
+    group: Sign in
+    doc: behavior.md#strategies
+    levels: [unit]
+  - id: service-account-sign-in
+    name: Sign a service in with its ServiceAccount token
+    description: A service in the cluster exchanges its projected ServiceAccount token for a Krateo identity, if a ServiceAccount mapping allows it.
+    group: Sign in
+    since: "0.23.0"
+    doc: api.md#the-http-surface
+    levels: [unit]
+  - id: oauth-clients
+    name: Get a token for a script or CI job
+    description: A client declared in the chart gets a token at POST /token with the OAuth 2.0 client credentials grant, using a secret or a signed assertion. Off by default.
+    group: Sign in
+    doc: api.md#oauth-clients-post-token
+    levels: [unit]
+  - id: client-certificate
+    name: Get a client certificate for the cluster
+    description: A sign-in issues a short-lived client certificate through the Kubernetes CSR API, and the sign-in token does not live longer than it. The answer includes the kubeconfig only with signIn.returnKubeconfig, off by default.
+    group: Tokens and certificates
+    doc: overview.md#the-login-path
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: jwt-jwks
+    name: Verify sign-in tokens with published keys
+    description: authn signs its tokens with RS256 and publishes the public keys at /.well-known/jwks.json, for other services to verify them.
+    group: Tokens and certificates
+    doc: jwt-jwks.md#the-jwks-endpoint
+    levels: [unit]
+  - id: signing-key-rotation
+    name: Rotate the signing key
+    description: jwt.previousKeys keeps retired keys published, so that tokens signed before a rotation can still be verified until they expire.
+    group: Tokens and certificates
+    doc: jwt-jwks.md#rotating-the-signing-key
+    levels: [unit]
+  - id: own-certificate-renewal
+    name: Renew authn's own certificate
+    description: authn renews its own client certificate in the background. With several replicas, one of them does it.
+    group: Tokens and certificates
+    doc: certificate-renewal.md#authn-clientconfig-is-renewed-in-the-background
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: step-up
+    name: Ask a person to authenticate again
+    description: Where an OIDCConfig has spec.stepUp, POST /oidc/stepup issues a separate short-lived credential after a recent, stronger authentication at the provider.
+    group: Step-up and second factor
+    doc: api.md#the-http-surface
+    levels: [unit]
+  - id: second-factor
+    name: Ask chosen groups for a second factor
+    description: People in the groups listed in secondFactor.requiredGroups need a second factor to sign in with an OIDC provider. authn goes by what the provider says about the sign-in. Off by default.
+    group: Step-up and second factor
+    doc: behavior.md#the-second-factor-secondfactorrequiredgroups-authn255
+    levels: [unit]
+  - id: delegation
+    name: Let a service act for a person
+    description: A service that its ServiceAccount mapping allows exchanges the token of a person for a short-lived token that names both the person and the service.
+    group: Agents and delegation
+    doc: api.md#the-http-surface
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: namespace-delegation
+    name: Give a service an identity for one namespace
+    description: A delegation policy lets a named service get a short-lived identity with one group for a namespace that the policy matches. Off by default.
+    group: Agents and delegation
+    doc: configuration.md#helm-values-top-level
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: groups-in-credentials
+    name: Bind Kubernetes roles to users and groups
+    description: The certificate carries the username and the groups of the person, so that ordinary RBAC bindings apply to them.
+    group: Groups and usernames
+    doc: rbac.md#1-what-the-generated-certificate-carries
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: allowed-groups
+    name: Admit only members of chosen groups
+    description: spec.allowedGroups on an OIDCConfig admits only members of the listed groups. With spec.onlyAllowedGroups, only those groups are issued.
+    group: Groups and usernames
+    doc: configuration.md#issuing-only-the-admitted-groups-speconlyallowedgroups
+    levels: [unit]
+  - id: reserved-group-names
+    name: Refuse reserved group names
+    description: groups.reserved lists group names that no identity may carry, and groups.requireFullPath requires a leading slash from identity sources. Both are off by default.
+    group: Groups and usernames
+    doc: behavior.md#group-names-the-installation-reserves
+    levels: [unit]
+  - id: one-identity-per-username
+    name: Keep a username with one identity
+    description: authn refuses a sign-in whose username belongs to another identity, and the status of a User says whether its name is available.
+    group: Groups and usernames
+    doc: api.md#is-a-users-name-its-own
+    levels: [unit]
+  - id: username-checks
+    name: Check and reserve usernames
+    description: A mapped service that opted in can check, look up, reserve and release usernames on the internal listener.
+    group: Groups and usernames
+    doc: behavior.md#checking-a-username-for-a-new-identity
+    levels: [unit]
+  - id: refused-usernames
+    name: Give chosen usernames to nobody new
+    description: usernames.refusedPrefixes and usernames.refusedParts list beginnings and parts of usernames that are given to nobody new. Both lists are empty by default.
+    group: Groups and usernames
+    doc: behavior.md#usernames-given-to-nobody-new
+    levels: [unit]
+  - id: sign-out
+    name: Sign out of Krateo
+    description: With POST /logout a person ends their own sign-ins to Krateo. A client certificate that was already issued works until it expires.
+    group: Sign-out and removal
+    doc: behavior.md#logout
+    levels: [unit]
+  - id: provider-sign-out
+    name: End the session at the identity provider
+    description: With spec.providerSignOut on an OIDCConfig, the portal can also end the session at the provider for the browser that signs out, and authn says whether the provider confirmed it.
+    group: Sign-out and removal
+    doc: behavior.md#logout
+    levels: [unit]
+  - id: end-and-block
+    name: End the sign-ins of a person or block them
+    description: A mapped service that opted in can end the sign-ins of a person, block the person and lift the block. A client certificate that was already issued works until it expires.
+    group: Sign-out and removal
+    doc: behavior.md#ending-a-sign-in-and-blocking-a-person-authn260
+    levels: [unit]
+  - id: blocked-people-policy
+    name: Refuse Kubernetes changes by blocked people
+    description: people.blockedPolicy.mode makes Kubernetes report or refuse the changes that blocked people try to make. Reading is not covered. Off by default.
+    group: Sign-out and removal
+    since: "0.120.0"
+    doc: rbac.md#refusing-the-changes-of-blocked-people
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: strip-expired-credentials
+    name: Remove expired credentials from Secrets
+    description: With expiredCredentials.strip, authn removes the expired certificate and key of a person from their Secret and keeps the Secret. Off by default.
+    group: Sign-out and removal
+    doc: behavior.md#expired-credentials-are-stripped-never-deleted
+    levels: [unit]
+  - id: audit-records
+    name: Record sign-ins in the audit log
+    description: authn writes audit records about the credentials it issues and the sign-ins it refuses, and sends them as OpenTelemetry logs. The binary keeps this off; the chart turns it on.
+    group: Records and operations
+    doc: behavior.md#audit-records
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: client-address
+    name: Record the client's address
+    description: With edge.clientAddress.enabled, audit records carry the address of the client as established by a trusted edge proxy. Off by default.
+    group: Records and operations
+    doc: configuration.md#turning-on-the-client-address-authn252
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: metrics-and-traces
+    name: Watch requests with metrics and traces
+    description: authn sends request metrics and traces over OpenTelemetry. The binary keeps this off; the chart turns it on.
+    group: Records and operations
+    doc: behavior.md#request-metrics-and-traces
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: person-objects
+    name: See what authn knows about each username
+    description: With people.namespace set, authn keeps one Person object for each username, with its state and until when its credential is valid. Off by default.
+    group: Records and operations
+    doc: behavior.md#the-person-object
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: tls
+    name: Serve authn over TLS
+    description: With a cert-manager issuer, authn serves its public routes on TLS ports as well, and its internal listener over TLS only. Both are off by default.
+    group: Records and operations
+    doc: behavior.md#tls-on-the-public-surface
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.
+  - id: sign-in-limit
+    name: Limit the sign-ins in progress
+    description: signInLimit sets how many sign-ins one pod works on at a time, and one more is answered with 503 and Retry-After. Off by default.
+    group: Records and operations
+    since: "0.113.0"
+    doc: behavior.md#too-many-sign-ins-at-a-time
+    levels: [unit]
+  - id: one-installation
+    name: Notice a second authn in a cluster
+    description: oneInstallation.mode makes a second installation of authn in a cluster say so, or refuse to start. Off by default.
+    group: Records and operations
+    since: "0.119.0"
+    doc: behavior.md#one-authn-per-cluster
+    levels: [unit]
+  - id: connection-encryption-status
+    name: See whether a sign-in configuration uses TLS
+    description: LDAPConfig, OAuthConfig and OIDCConfig objects have a ConnectionEncrypted condition, which is false when an address in them is called without TLS. Nothing is refused because of it.
+    group: Sign in
+    since: "0.109.0"
+    doc: behavior.md#is-the-connection-encrypted
+    levels: [unit]
+    notCovered: The tests cover only part of this feature.

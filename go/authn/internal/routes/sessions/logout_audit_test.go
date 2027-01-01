@@ -23,6 +23,8 @@ import (
 
 // Every decision about a verified token is one record whose actor is the token's
 // holder and which names nobody else. A token that doesn't verify has none.
+//
+// okf-feature: sign-out
 func TestLogoutRecords(t *testing.T) {
 	for _, tc := range []struct {
 		name                       string

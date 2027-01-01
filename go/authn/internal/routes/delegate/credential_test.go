@@ -39,6 +39,8 @@ func (k keys) withGenerator(t *testing.T, rc *rest.Config, lookup kubeconfig.Nam
 // credential for exactly the token's username and groups, through the actor:
 // her step-up group is in neither. It records alice's session identity, and
 // its write is its own record.
+//
+// okf-feature: delegation
 func TestDelegatedTokenAndCredentialCarryTheSameGroups(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
@@ -99,6 +101,8 @@ func TestDelegatedTokenNeverOutlivesItsCredential(t *testing.T) {
 // No credential, no token: a credential that fails is a failed exchange,
 // and one refused is a refused exchange. Both are recorded twice, the write
 // and the decision.
+//
+// okf-feature: delegation
 func TestNoTokenWithoutItsCredential(t *testing.T) {
 	refused := kubeconfig.Refused(kubeconfig.RefusalHeldLegacy,
 		status.Refused(status.CauseUsernameUnavailable, errors.New("held")))

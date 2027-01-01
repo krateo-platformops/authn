@@ -87,6 +87,8 @@ func attr(t *testing.T, attrs []attribute.KeyValue, key string) (attribute.Value
 
 // Every record shape an issuance can produce conforms for the request writer,
 // and Check catches each required key's removal (acceptance 3 and 4).
+//
+// okf-feature: audit-records
 func TestIssuanceRecordsConform(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -242,6 +244,8 @@ func TestRequestURIDropsCallbackQueries(t *testing.T) {
 // site can see besides the identity it records: the error, the query, the
 // credential headers. Neither may appear in the body or in any attribute, and
 // the body is a closed set.
+//
+// okf-feature: audit-records
 func TestNoSentinelLeaks(t *testing.T) {
 	const identity, token = "SENTINEL-IDENTITY-6f3a", "eyJSENTINELTOKEN.abc.def"
 	for _, tc := range []struct {

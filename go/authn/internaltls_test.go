@@ -65,6 +65,8 @@ func bump(t *testing.T, dir string, by time.Duration) {
 // Neither file is plain HTTP, as before; one alone, or a pair that doesn't
 // load, refuses to start rather than quietly serving the internal port
 // without the TLS it was configured for.
+//
+// okf-feature: tls
 func TestInternalTLSConfig(t *testing.T) {
 	cfg, err := internalTLSConfig("", "", zerolog.Nop())
 	require.NoError(t, err)
@@ -93,6 +95,8 @@ func TestInternalTLSConfig(t *testing.T) {
 
 // The internal listener built with TLS, served as main serves it, answers
 // HTTPS and refuses plain HTTP: the request never reaches the handler.
+//
+// okf-feature: tls
 func TestInternalListenerServesOnlyTLS(t *testing.T) {
 	dir := t.TempDir()
 	cert := writePair(t, dir, 1)
@@ -135,6 +139,8 @@ func TestInternalListenerServesOnlyTLS(t *testing.T) {
 // handshake serves the new certificate, with no restart. A pair read
 // mid-swap (a certificate whose key hasn't followed yet) keeps the last
 // good one in service and is retried.
+//
+// okf-feature: tls
 func TestCertReloaderPicksUpRotation(t *testing.T) {
 	dir := t.TempDir()
 	writePair(t, dir, 1)

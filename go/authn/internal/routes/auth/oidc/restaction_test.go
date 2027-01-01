@@ -20,6 +20,8 @@ import (
 // fields authn reads override the ID token's, any other status field is
 // ignored, and a failure is 500 RESTActionFailed. authn never writes to the
 // cluster to resolve it (the legacy copy path is gone).
+//
+// okf-feature: oidc-sign-in
 func TestRESTActionCompletesTheIdentity(t *testing.T) {
 	type call struct{ method, path, token string }
 	run := func(t *testing.T, code int, body string) (*httptest.ResponseRecorder, *stepUpGenerator, []call) {

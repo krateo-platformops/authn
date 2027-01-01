@@ -11,6 +11,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// okf-feature: blocked-people-policy
 func TestBlockedListMode(t *testing.T) {
 	for value, want := range map[string]people.ListMode{"": people.ListOff, "off": people.ListOff, "report": people.ListReport, "refuse": people.ListRefuse} {
 		got, err := blockedListMode(value, "people")

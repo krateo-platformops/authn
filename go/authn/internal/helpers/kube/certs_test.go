@@ -36,6 +36,8 @@ func pendingCSR() *certv1.CertificateSigningRequest {
 
 // A login waits on this, so it must end when the certificate exists. It used
 // to sit out a fixed 3s before its first look.
+//
+// okf-feature: client-certificate
 func TestWaitForCertificateReturnsWhenIssued(t *testing.T) {
 	cli := fake.NewClientset(pendingCSR())
 
@@ -77,6 +79,8 @@ func TestWaitForCertificateAlreadyIssued(t *testing.T) {
 }
 
 // A CSR that will never be issued ends the wait at once, not at the timeout.
+//
+// okf-feature: client-certificate
 func TestWaitForCertificateRefused(t *testing.T) {
 	for _, tc := range []struct {
 		cond certv1.RequestConditionType

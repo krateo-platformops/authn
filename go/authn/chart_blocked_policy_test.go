@@ -56,6 +56,8 @@ func renderBlockedPolicy(t *testing.T, mode string) map[string]map[string]any {
 
 // Off by default: nothing is rendered for it, with and without the Person
 // objects, and the guard of the Person objects is as it was.
+//
+// okf-feature: blocked-people-policy
 func TestChartBlockedPolicyIsOffByDefault(t *testing.T) {
 	for _, base := range [][]string{nil, {"people.namespace=people"}, {"people.namespace=people", "people.includeGroups=true"}} {
 		plain, err := renderChart(t, base...)
@@ -74,6 +76,8 @@ func TestChartBlockedPolicyIsOffByDefault(t *testing.T) {
 
 // On, it adds its own objects and one key of the ConfigMap, and changes nothing
 // else: the policy and the Role of the Person objects are as without it.
+//
+// okf-feature: blocked-people-policy
 func TestChartBlockedPolicyAddsExactlyThat(t *testing.T) {
 	const configMap, deployment = "ConfigMap//authn", "Deployment//authn"
 	for _, mode := range []string{"report", "refuse"} {
@@ -200,6 +204,7 @@ func TestChartBlockedPolicyGrantsAuthnExactlyThat(t *testing.T) {
 	}
 }
 
+// okf-feature: blocked-people-policy
 func TestChartBlockedPolicyValues(t *testing.T) {
 	for _, mode := range []string{"report", "refuse"} {
 		for _, none := range []string{"people.includeGroups=false", "people.namespace="} {

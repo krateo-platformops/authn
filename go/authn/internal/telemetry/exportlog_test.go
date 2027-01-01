@@ -63,6 +63,8 @@ func failure() error {
 // A failed export is a JSON line with the signal, the endpoint's host and
 // port and the error's class: the first of an outage at once, then at most
 // one a minute carrying the number of failures it stands for.
+//
+// okf-feature: metrics-and-traces
 func TestFailuresAreOneLineAMinute(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://user:pw@collector.krateo-system.svc:4318/some/path?"+secret)
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
@@ -107,6 +109,8 @@ func TestFailuresAreOneLineAMinute(t *testing.T) {
 
 // One line when the signal works again, with how long it was down and the
 // records lost; none when nothing failed.
+//
+// okf-feature: metrics-and-traces
 func TestRecoveryIsOneLine(t *testing.T) {
 	r, buf, clk := newTestReporter(t)
 	r.OK(SignalAudit)

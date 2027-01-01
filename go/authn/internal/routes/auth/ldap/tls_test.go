@@ -101,6 +101,8 @@ func tlsCAServer(t *testing.T, caPEM []byte, secretCode int) *rest.Config {
 // A CA authn can't read is its failure (LDAPConfigLookupFailed); a key that
 // holds no certificate is a misconfigured LDAPConfig (LDAPConfigInvalid).
 // Both are found before any connection.
+//
+// okf-feature: ldap-sign-in
 func TestGetConfigReadsTheTLSCA(t *testing.T) {
 	ca := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(ca.Close)
@@ -124,6 +126,8 @@ func TestGetConfigReadsTheTLSCA(t *testing.T) {
 }
 
 // The login hands the verifying config to the dial (ldaps://) and to StartTLS.
+//
+// okf-feature: ldap-sign-in
 func TestLoginUsesTheVerifyingTLSConfig(t *testing.T) {
 	want, err := verifyingTLSConfig("ldap://ldap.corp.example:389", nil)
 	require.NoError(t, err)
@@ -147,6 +151,8 @@ func TestLoginUsesTheVerifyingTLSConfig(t *testing.T) {
 // TLS handshake happens at dial time, before any LDAP exchange, so a TLS
 // server that speaks no LDAP is enough to prove it. Trusted, the dial
 // succeeds; with the system roots, the test CA isn't trusted and it fails.
+//
+// okf-feature: ldap-sign-in
 func TestDialVerifiesAnLDAPSServer(t *testing.T) {
 	srv := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)

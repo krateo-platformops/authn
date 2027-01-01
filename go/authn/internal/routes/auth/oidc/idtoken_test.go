@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// okf-feature: oidc-sign-in
 func TestValidateIDToken(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	valid := func() map[string]any {
@@ -76,6 +77,8 @@ func TestValidateIDToken(t *testing.T) {
 
 // doLogin must refuse an ID token that fails validation, before reading any
 // identity from it.
+//
+// okf-feature: oidc-sign-in
 func TestDoLoginRejectsInvalidIDToken(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		payload, _ := json.Marshal(map[string]any{

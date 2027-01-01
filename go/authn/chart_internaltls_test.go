@@ -24,6 +24,8 @@ func docOfKind(rendered, kind, name string) string {
 // Certificate for the internal Service's names, mounts its Secret, and points
 // authn at the files; an issuerRef whose kind isn't Issuer or ClusterIssuer
 // refuses to render.
+//
+// okf-feature: tls
 func TestChartInternalTLS(t *testing.T) {
 	out, err := renderChart(t)
 	require.NoError(t, err, out)

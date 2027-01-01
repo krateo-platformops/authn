@@ -69,6 +69,7 @@ func through(t *testing.T, wrap func(http.Handler) http.Handler, kind string, he
 
 func edge(h http.Handler) http.Handler { return EdgeClientAddress(testHeader, zerolog.Nop(), h) }
 
+// okf-feature: client-address
 func TestClientAddressIsRecordedOnEveryKindOnlyFromTheEdge(t *testing.T) {
 	for kind := range recordKinds {
 		t.Run(kind, func(t *testing.T) {
@@ -88,6 +89,7 @@ func TestClientAddressIsRecordedOnEveryKindOnlyFromTheEdge(t *testing.T) {
 	}
 }
 
+// okf-feature: client-address
 func TestClientAddressForms(t *testing.T) {
 	canon := map[string]string{
 		"203.0.113.7":           "203.0.113.7",
@@ -121,6 +123,8 @@ func TestClientAddressRepeatedHeaderIsLeftOut(t *testing.T) {
 }
 
 // X-Forwarded-For never sets it, and source_ips stays what it was.
+//
+// okf-feature: client-address
 func TestForwardedForNeverSetsTheClientAddress(t *testing.T) {
 	_, ok, ips := through(t, edge, "exchange", [][2]string{{"X-Forwarded-For", "203.0.113.7"}})
 	assert.False(t, ok)

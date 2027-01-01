@@ -232,6 +232,8 @@ func idpForm(subject string, audience ...string) url.Values {
 // agent's mapping may exchange, for an authn token naming alice as subject,
 // the agent as actor and "agentiko" as audience, never outliving the access
 // token. Its record names both, and the audience.
+//
+// okf-feature: delegation
 func TestExchangeOfAnIdentityProvidersToken(t *testing.T) {
 	k, kc := newKeys(t), newRealm(t)
 	rc := idpAPIServer(t, kc, idpDelegation, []string{"tenants", "platform-admins"})
@@ -286,6 +288,8 @@ func TestExchangeOfAUserNamedLikeAServiceAccount(t *testing.T) {
 // Every refusal of the exchange (authn#155): the answer the bridge maps, and
 // a conformant denied record with its reason. A subject the provider
 // verified is named on the record; one that didn't verify isn't.
+//
+// okf-feature: delegation
 func TestExchangeRefusals(t *testing.T) {
 	k, kc := newKeys(t), newRealm(t)
 	stranger := k.stranger

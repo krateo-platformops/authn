@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// okf-feature: basic-sign-in
 func TestComparePassword(t *testing.T) {
 	assert.True(t, comparePassword("s3cret", []byte("s3cret")))
 	for _, got := range []string{"", "s3cre", "s3cret ", "S3cret", "s3cret\x00"} {
@@ -97,6 +98,8 @@ func loginWithDecoy(t *testing.T, srv *httptest.Server, username, password strin
 
 // A known and an unknown user each cost one Secret read, so the Secret read
 // doesn't tell them apart.
+//
+// okf-feature: basic-sign-in
 func TestUnknownUserReadsTheDecoy(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	srv, reads := decoyAPIServer(t, reply{code: 200, body: secretWith(DecoyKey, "decoy")})

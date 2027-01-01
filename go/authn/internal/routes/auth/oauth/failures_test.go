@@ -23,6 +23,8 @@ import (
 // that says whose failure it is and a cause that says which one, keeps the
 // provider's error_description out of the answer (and the log: only the error
 // code is repeated), and mints nothing.
+//
+// okf-feature: oauth-sign-in
 func TestLoginFailuresCarryCauses(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

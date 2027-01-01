@@ -15,6 +15,8 @@ import (
 // authn passes the claim through verbatim, into the certificate's groups and
 // the token's, and allowedGroups matches exactly, so "/admins" admits and the
 // bare "admins" does not (and the reverse).
+//
+// okf-feature: groups-in-credentials
 func TestLoginPassesFullPathGroupsVerbatim(t *testing.T) {
 	fullPath := map[string]any{"groups": []any{"/admins", "/team/dev"}}
 	want := []string{"/admins", "/team/dev", userinfo.HumanGroup}

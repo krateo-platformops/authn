@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// okf-feature: service-account-sign-in
 func TestParseServiceAccountUsername(t *testing.T) {
 	cases := []struct {
 		in       string
@@ -37,6 +38,7 @@ func TestParseServiceAccountUsername(t *testing.T) {
 	}
 }
 
+// okf-feature: service-account-sign-in
 func TestContainsAudience(t *testing.T) {
 	if !containsAudience([]string{"a", "authn", "b"}, "authn") {
 		t.Error("expected audience found")

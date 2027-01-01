@@ -70,6 +70,7 @@ func names(t *testing.T, c *fake.Clientset, ns string) []string {
 	return out
 }
 
+// okf-feature: step-up
 func TestSweepDeletesOnlyExpiredStepUpSecrets(t *testing.T) {
 	expired := certData(t, now.Add(-time.Hour))
 	c := fake.NewSimpleClientset(

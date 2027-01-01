@@ -51,6 +51,8 @@ func (r *rig) assertionFor(id string, signWith *rsa.PrivateKey) url.Values {
 // apiserver is asked the same number of times: a client that exists must not
 // be told apart by the status (a 500 for a missing Secret), the body, or the
 // cost of the refusal (a Secret read the unknown client doesn't cost).
+//
+// okf-feature: oauth-clients
 func TestRefusalsAreIndistinguishable(t *testing.T) {
 	// The Secret-based client.
 	r := newRig(t)
@@ -140,6 +142,8 @@ func TestRefusalsAreIndistinguishable(t *testing.T) {
 // request is a 429 and costs the apiserver nothing, and the limit is per
 // client_id, the same whether the client exists or not. A refill lets it
 // through again.
+//
+// okf-feature: oauth-clients
 func TestRequestsAreLimitedBeforeAuthentication(t *testing.T) {
 	now := time.Now()
 	r := newRigWith(t, func(o *Options) {

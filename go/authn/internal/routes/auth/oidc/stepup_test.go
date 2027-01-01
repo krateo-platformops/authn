@@ -42,6 +42,7 @@ func TestResolveStepUp(t *testing.T) {
 	assert.Equal(t, 30*time.Minute, cfg.ttl)
 }
 
+// okf-feature: step-up
 func TestCheckStepUp(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	enabled := &stepUpConfig{acrValues: []string{"gold", "urn:krateo:loa:2"}, maxAge: 5 * time.Minute, ttl: 15 * time.Minute}
@@ -91,6 +92,7 @@ func TestCheckStepUp(t *testing.T) {
 	}
 }
 
+// okf-feature: step-up
 func TestStepUpExtensions(t *testing.T) {
 	const login = "https://idp.example/auth?client_id=portal&redirect_uri=https%3A%2F%2Fportal.example%2Fauth&response_type=code&scope=openid+email&state=xyz"
 
@@ -253,6 +255,8 @@ const stepUpGold = `{"acrValues":["gold"],"ttl":"20m"}`
 // token is bounded by the step-up certificate. Its audit record, as the route
 // writes it, conforms: a success naming the step-up Secret it stored, with the
 // status the generator reported for that write (the apiserver's, in production).
+//
+// okf-feature: step-up
 func TestStepUpGrantsAShortLivedCredential(t *testing.T) {
 	rc := stepUpEnv(t, stepUpGold, map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix())})
 	gen := &stepUpGenerator{notAfter: time.Now().Add(12 * time.Minute)} // the signer granted less than asked
@@ -298,6 +302,7 @@ func TestStepUpGrantsAShortLivedCredential(t *testing.T) {
 	assert.Equal(t, int64(201), code, "the status the generator reported for the step-up Secret's create, passed through")
 }
 
+// okf-feature: step-up
 func TestStepUpRefusals(t *testing.T) {
 	fresh := float64(time.Now().Add(-time.Minute).Unix())
 	cases := []struct {
@@ -589,6 +594,8 @@ func TestStepUpRouteWithoutSendMaxAge(t *testing.T) {
 // certificate: a ttl far longer than the certificate the signer granted (24h against
 // a certificate with 15 minutes left) still ends at the certificate's NotAfter
 // (authn#217). With the default ttl (15m) and a shorter grant, the same holds.
+//
+// okf-feature: step-up
 func TestStepUpTokenIsClampedToTheStepUpCertificate(t *testing.T) {
 	for name, tc := range map[string]struct {
 		spec     string
@@ -624,6 +631,8 @@ func TestStepUpTokenIsClampedToTheStepUpCertificate(t *testing.T) {
 // StaleAuthentication) and nothing is minted; the same flow with auth_time
 // present is issued (the control). Each case reads the clock inside its own
 // subtest.
+//
+// okf-feature: step-up
 func TestStepUpTokenCarriesTheIDTokensAuthTime(t *testing.T) {
 	claimOf := func(t *testing.T, body []byte, name string) (any, bool) {
 		t.Helper()

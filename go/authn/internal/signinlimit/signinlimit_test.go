@@ -43,6 +43,7 @@ func holder(t *testing.T) (r route, entered chan struct{}, release func()) {
 	return route{func(http.ResponseWriter, *http.Request) { entered <- struct{}{}; <-gate }}, entered, release
 }
 
+// okf-feature: sign-in-limit
 func TestOneMoreIsRefusedAtOnceAndTheNextIsTaken(t *testing.T) {
 	var logs bytes.Buffer
 	reader := sdkmetric.NewManualReader()
@@ -119,6 +120,8 @@ func TestAPanicGivesThePlaceBack(t *testing.T) {
 
 // Many at once: never more than the limit inside, every one served or refused,
 // and all places free at the end.
+//
+// okf-feature: sign-in-limit
 func TestNeverMoreThanTheLimit(t *testing.T) {
 	const limit = 4
 	l, err := New(Limits{Services: limit}, zerolog.Nop())
@@ -199,6 +202,7 @@ func TestTheBodyIsUnchanged(t *testing.T) {
 	}
 }
 
+// okf-feature: sign-in-limit
 func TestLimits(t *testing.T) {
 	r := route{}
 	l, err := New(Limits{}, zerolog.Nop())

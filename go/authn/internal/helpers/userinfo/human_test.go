@@ -8,6 +8,8 @@ import (
 
 // No identity source may assert HumanGroup, whichever way the identity is
 // built: admission policies match it positively, and only authn adds it.
+//
+// okf-feature: groups-in-credentials
 func TestHumanGroupIsDroppedFromEverySource(t *testing.T) {
 	for _, source := range []string{
 		"an IdP groups claim",
@@ -42,6 +44,8 @@ func TestHumanGroupIsExact(t *testing.T) {
 
 // NewHumanUser is how a person's sign-in gets the marker: once, whatever the
 // source asserted, and without touching the base identity.
+//
+// okf-feature: groups-in-credentials
 func TestNewHumanUser(t *testing.T) {
 	base := NewDefaultUser("alice", "1", []string{"devs", HumanGroup}, Extensions{"name": {"Alice"}})
 	base.Subject = Subject{Issuer: "kc", ID: "a"}

@@ -15,6 +15,8 @@ import (
 // authn#260: once a person's sign-in was ended, an identity provider's token
 // counts only if the person signed in there at or after that moment. A renewed
 // token has a new iat and keeps its auth_time, so auth_time decides.
+//
+// okf-feature: end-and-block
 func TestExchangeAfterTheSignInWasEnded(t *testing.T) {
 	k, kc := newKeys(t), newRealm(t)
 	rc := idpAPIServer(t, kc, idpDelegation, nil)

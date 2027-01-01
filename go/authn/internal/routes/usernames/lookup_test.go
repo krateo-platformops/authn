@@ -25,6 +25,8 @@ const mayLookUp = `,"usernameLookup":{"allowed":true}`
 
 // Every answer of POST /usernames/lookup and its record. No record and no
 // refusal names a username.
+//
+// okf-feature: username-checks
 func TestLookup(t *testing.T) {
 	const asked = `{"identity":{"strategy":"oidc","issuer":"kc","subject":"me"}}`
 	claim := storage.EncodeClaim(storage.StrategyOIDC, "kc", "me")
