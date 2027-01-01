@@ -5,25 +5,110 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/audit"
+	"github.com/krateo-platformops/audit/audittest"
 	"github.com/krateo-platformops/plumbing/jwtutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Without the audit library's action the move can't be switched on and writes no
-// record that says something else. The release that sets the action replaces this
-// test with one of conformant records (as TestSessionRecords).
-func TestUsernameMoveHasNoRecordYet(t *testing.T) {
-	require.Empty(t, actionUsernameMove, "set: test the records")
-	require.Error(t, UsernameMoveReady())
-	r, rec := newRecorder(t)
-	r.UsernameMove(post("/usernames/move"), MoveRecord{Caller: "root-admin", Outcome: audit.OutcomeSuccess, Username: "alice"})
-	assert.Empty(t, rec.Records())
-	r.UsernameMove(post("/usernames/move"), MoveRecord{Outcome: audit.OutcomeDenied, Why: MoveTokenInvalid})
-	r.Wait()
-	assert.Empty(t, rec.Records())
+// Each kind of record the route writes holds against the audit library's rules:
+// it is complete, and nothing of what authn says was left out.
+func TestUsernameMoveRecords(t *testing.T) {
+	old, now := `["oidc","kc","old"]`, `["oidc","kc","new"]`
+	base := MoveRecord{Caller: "root-admin", Roles: []string{"admins"}, Principal: jwtutil.PrincipalHuman, Methods: []string{"password", "otp"},
+		AuthTime: time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC), Username: "alice", HeldClaim: old, NewClaim: now, Reason: "account_recreated", Reference: "OPS-1"}
+	refused := func(why MoveDenial, more ...func(*MoveRecord)) func(*MoveRecord) {
+		return func(m *MoveRecord) {
+			m.Outcome, m.Why = audit.OutcomeDenied, why
+			for _, f := range more {
+				f(m)
+			}
+		}
+	}
+	unlooked := func(m *MoveRecord) { m.HeldClaim, m.NewClaim = "", "" }
+	own := func(m *MoveRecord) { unlooked(m); m.Username = m.Caller }
+	cases := map[string]struct {
+		change func(*MoveRecord)
+		opts   []audittest.Option
+		person string
+	}{
+		"moved": {func(m *MoveRecord) {
+			m.Outcome, m.StatusCode, m.Counted, m.Removed = audit.OutcomeSuccess, 200, true, 3
+		}, nil, "alice"},
+		"moved, no ticket": {func(m *MoveRecord) {
+			m.Outcome, m.StatusCode, m.Counted, m.Reference = audit.OutcomeSuccess, 200, true, ""
+		}, nil, "alice"},
+		"again": {func(m *MoveRecord) {
+			m.Outcome, m.StatusCode, m.NoChange, m.HeldClaim = audit.OutcomeSuccess, 200, true, ""
+		},
+			[]audittest.Option{audittest.AllowIncomplete(audit.KeyAffectedUserClaim)}, "alice"},
+		"checked": {func(m *MoveRecord) { m.Outcome, m.StatusCode, m.DryRun = audit.OutcomeSuccess, 200, true }, nil, "alice"},
+		"failed":  {func(m *MoveRecord) { m.Outcome, m.StatusCode = audit.OutcomeFailure, 503 }, nil, "alice"},
+		"failed in part": {func(m *MoveRecord) {
+			m.Outcome, m.StatusCode, m.Counted, m.Removed, m.Remaining = audit.OutcomeFailure, 503, true, 1, 2
+		}, nil, "alice"},
+		"failed, own name":        {func(m *MoveRecord) { own(m); m.Outcome, m.StatusCode = audit.OutcomeFailure, 503 }, nil, ""},
+		"own account":             {refused(MoveOwnAccount, own), nil, "root-admin"},
+		"own name, old step-up":   {refused(MoveStepUpStale, own), nil, ""},
+		"a check that is refused": {refused(MoveToHasName, func(m *MoveRecord) { m.DryRun = true }), nil, "alice"},
+		"not readable": {refused(MoveInvalidRequest, unlooked, func(m *MoveRecord) { m.Username, m.Reason, m.Reference, m.DryRunUnknown = "", "", "", true }),
+			[]audittest.Option{audittest.AllowIncomplete(audit.KeyDryRun)}, ""},
+		"a service": {refused(MoveStepUpMissing, unlooked, func(m *MoveRecord) { m.Principal = jwtutil.PrincipalService }), nil, "alice"},
+	}
+	for _, why := range []MoveDenial{MoveStepUpMissing, MoveStepUpStale, MoveCallerEnded, MoveCallerBlocked, MoveNotAllowed, MoveNotAPerson, MoveNameReserved,
+		MoveNameNotIssued, MoveToNotConfigured, MoveNotHeld} {
+		c := cases["a service"]
+		c.change, c.opts = refused(why, unlooked), nil
+		cases[string(why)] = c
+	}
+	for _, why := range []MoveDenial{MoveUserBlocked, MoveFromMismatch, MoveToHasName, MoveLookupIncomplete} {
+		c := cases["a service"]
+		c.change, c.opts = refused(why), nil
+		cases[string(why)] = c
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := base
+			tc.change(&rec)
+			r, out := newRecorder(t)
+			r.UsernameMove(post("/usernames/move"), rec)
+			r.Wait()
+			got := out.Only(t)
+			audittest.AssertConformant(t, audit.WriterRequest, got, tc.opts...)
+			audittest.AssertNothingLeftOut(t, r.usernameMoveEvent(post("/usernames/move"), rec), got)
+			// Without its outcome or its dry_run such a record breaks a second rule, too.
+			if len(tc.opts) == 0 && rec.Why != MoveOwnAccount && !rec.DryRun {
+				audittest.AssertRequiredKeysDetected(t, audit.WriterRequest, got)
+			}
+			attrs := audittest.Attributes(got)
+			person, _ := attr(t, attrs, audit.KeyAffectedUser)
+			assert.Equal(t, tc.person, person.AsString())
+			to, has := attr(t, attrs, audit.KeyMovedToClaim)
+			assert.Equal(t, rec.NewClaim != "", has)
+			assert.Equal(t, rec.NewClaim, to.AsString())
+			dry, has := attr(t, attrs, audit.KeyDryRun)
+			assert.Equal(t, !rec.DryRunUnknown, has)
+			assert.Equal(t, rec.DryRun, has && dry.AsBool())
+		})
+	}
 	var none *Recorder
 	none.UsernameMove(post("/usernames/move"), MoveRecord{})
+}
+
+// Whoever sent a token that didn't verify is unknown: one record, which names
+// nobody and says nothing of the request.
+func TestUsernameMoveRecordOfAnUnverifiedToken(t *testing.T) {
+	for _, why := range []MoveDenial{MoveTokenExpired, MoveTokenInvalid} {
+		r, out := newRecorder(t)
+		r.UsernameMove(post("/usernames/move"), MoveRecord{Outcome: audit.OutcomeDenied, Why: why, Username: "alice", NewClaim: `["oidc","kc","new"]`})
+		r.Wait()
+		got := out.Only(t)
+		audittest.AssertConformant(t, audit.WriterRequest, got, audittest.AllowIncomplete(audit.KeyDryRun))
+		for _, k := range []string{audit.KeyUserName, audit.KeyAffectedUser, audit.KeyMovedToClaim, audit.KeyMoveReason} {
+			_, has := attr(t, audittest.Attributes(got), k)
+			assert.False(t, has, k)
+		}
+	}
 }
 
 // What a record says.
@@ -44,6 +129,8 @@ func TestUsernameMoveEvent(t *testing.T) {
 	assert.Equal(t, "root-admin", moved.UserName, "the administrator did it")
 	assert.Equal(t, "alice", moved.AffectedUser)
 	assert.Equal(t, base.HeldClaim, moved.AffectedUserClaim)
+	assert.Equal(t, base.NewClaim, moved.MovedToClaim)
+	assert.Equal(t, base.Reason, moved.MoveReason)
 	assert.Equal(t, at, moved.AuthenticationTime)
 	assert.Equal(t, base.Methods, moved.AuthenticationMethods)
 	assert.Equal(t, 200, moved.StatusCode)

@@ -2086,7 +2086,9 @@ curl -X POST https://<authn>/usernames/move -H "Authorization: Bearer <step-up t
   A log line names nobody. A pod that is killed between the writes and the record leaves no record, only the log line `username move starts` with no line about the
   result after it: repeat the call, which finishes the move and records that.
 
-**This version of authn can't record a move yet, so it refuses to start with `usernames.move.enabled: true`.**
+The record is `authn.username.move` (audit library 0.38.0): the administrator is `user.name`, the username `krateo.audit.affected_user.name`, the account
+authn found on it `krateo.audit.affected_user.claim`, and the one the administrator named `krateo.audit.moved_to.claim`. `krateo.audit.dry_run` says whether
+it was only a check. A call whose token isn't valid is recorded without a name. An older audit reader reports the action as unknown.
 
 #### By hand
 
