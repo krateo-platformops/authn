@@ -1,7 +1,6 @@
 package auditlog
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/krateo-platformops/audit"
@@ -10,23 +9,6 @@ import (
 	"github.com/krateo-platformops/plumbing/jwtutil"
 )
 
-// PLACEHOLDER: the audit library has no action for POST /usernames/retire yet.
-// While actionUsernameRetire is empty, UsernameRetireReady fails and the route
-// isn't served. What the library lacks is in this file and nowhere else.
-//
-// Never put another action here to have it served: the records would say that
-// something else happened.
-const actionUsernameRetire = ""
-
-// UsernameRetireReady fails while the audit library has no action for the
-// retire. A retire that leaves no record must not be possible.
-func UsernameRetireReady() error {
-	if actionUsernameRetire == "" {
-		return errors.New("POST /usernames/retire isn't served: this version of authn has no audit record for it")
-	}
-	return nil
-}
-
 // RetireDenial is why a retire was refused, as the record's denial reason.
 type RetireDenial string
 
@@ -34,13 +16,13 @@ const (
 	RetireInvalidRequest RetireDenial = audit.DenialReasonInvalidRequest
 
 	// The action's own.
-	RetireNotAllowed       RetireDenial = "retire_not_allowed"
-	RetireNotAPerson       RetireDenial = "retire_not_a_person"
-	RetireNotBlocked       RetireDenial = "retire_not_blocked"
-	RetireNotEnded         RetireDenial = "retire_not_ended"
-	RetireClaimantMismatch RetireDenial = "retire_claimant_mismatch"
+	RetireNotAllowed       RetireDenial = audit.DenialReasonRetireNotAllowed
+	RetireNotAPerson       RetireDenial = audit.DenialReasonRetireNotAPerson
+	RetireNotBlocked       RetireDenial = audit.DenialReasonRetireNotBlocked
+	RetireNotEnded         RetireDenial = audit.DenialReasonRetireNotEnded
+	RetireClaimantMismatch RetireDenial = audit.DenialReasonRetireClaimantMismatch
 	// RetireIdentityUnknown: a Secret of the name doesn't say whose it is.
-	RetireIdentityUnknown RetireDenial = "retire_identity_unknown"
+	RetireIdentityUnknown RetireDenial = audit.DenialReasonRetireIdentityUnknown
 )
 
 // The record bodies.
@@ -91,11 +73,11 @@ type RetireRecord struct {
 // the TokenReview verified. The actor is the service, the person is
 // affected_user, and the object their Person.
 func (r *Recorder) UsernameRetire(req *http.Request, rec RetireRecord) {
-	if r == nil || r.req == nil || UsernameRetireReady() != nil {
+	if r == nil || r.req == nil {
 		return
 	}
 	if rec.Caller == nil {
-		r.unmappedAs(req, actionUsernameRetire, rec.User, rec.Outcome, rec.Unmapped, rec.MappingStatus, msgRetireRefused, msgRetireFailed)
+		r.unmappedAs(req, audit.ActionAuthnUsernameRetire, rec.User, rec.Outcome, rec.Unmapped, rec.MappingStatus, msgRetireRefused, msgRetireFailed)
 		return
 	}
 	r.req.Emit(req.Context(), r.usernameRetireEvent(req, rec))
@@ -107,7 +89,7 @@ func (r *Recorder) usernameRetireEvent(req *http.Request, rec RetireRecord) audi
 	ev := audit.Event{
 		UserName:      rec.Caller.Name,
 		UserRoles:     rec.Caller.Spec.Groups,
-		Action:        actionUsernameRetire,
+		Action:        audit.ActionAuthnUsernameRetire,
 		Outcome:       rec.Outcome,
 		Verb:          "update",
 		HTTPMethod:    http.MethodPost,
@@ -135,7 +117,7 @@ func (r *Recorder) usernameRetireEvent(req *http.Request, rec RetireRecord) audi
 			break
 		}
 		ev.StatusCode, ev.ObjectUID, ev.AffectedUserClaim = rec.StatusCode, rec.UID, rec.Claim
-		// PLACEHOLDER: rec.NoClaim isn't on the event yet.
+		ev.AffectedUserNoClaim = rec.NoClaim
 	case audit.OutcomeDenied:
 		ev.Message, ev.DenialReason = msgRetireRefused, string(rec.Why)
 		switch rec.Why {

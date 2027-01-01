@@ -128,6 +128,7 @@ func TestRetireRefusalsAreAnsweredAndRecorded(t *testing.T) {
 		"no username":          {mayRetire, `{}`, endedSecret(), blockedAlice(), 400, "MissingUsername", auditlog.RetireInvalidRequest, ""},
 		"an unknown field":     {mayRetire, strings.Replace(retireBody, "{", `{"force":true,`, 1), endedSecret(), blockedAlice(), 400, "InvalidRequestBody", auditlog.RetireInvalidRequest, ""},
 		"a service's name":     {mayRetire, strings.Replace(retireBody, "alice", "system:x", 1), endedSecret(), blockedAlice(), 409, "NotAPerson", auditlog.RetireNotAPerson, ""},
+		"the caller's own":     {mayRetire, strings.ReplaceAll(retireBody, `"alice"`, `"identity-lifecycle-controller"`), endedSecret(), blockedAlice(), 409, "NotAPerson", auditlog.RetireNotAPerson, ""},
 		"another's":            {mayRetire, another, endedSecret(), blockedAlice(), 409, "NameClaimed", auditlog.RetireClaimantMismatch, ""},
 		"nobody's":             {mayRetire, retireBody, noClaim, blockedAlice(), 409, "IdentityUnknown", auditlog.RetireIdentityUnknown, ""},
 		"not blocked":          {mayRetire, retireBody, endedSecret(), active, 409, "NotBlocked", auditlog.RetireNotBlocked, ""},

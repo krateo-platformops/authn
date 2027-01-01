@@ -101,6 +101,9 @@ func (r *retireRoute) Handler() http.HandlerFunc {
 		}
 		var res sessions.RetireResult
 		o, err := r.options(*log)
+		if in.username == caller.Name {
+			err = sessions.ErrNotAPerson // the caller's own name: a service's, and the record couldn't say who is affected
+		}
 		if err == nil {
 			res, err = sessions.Retire(req.Context(), o, sessions.RetireRequest{Username: in.username, Claimant: *in.claimant, Longest: r.longest})
 		}

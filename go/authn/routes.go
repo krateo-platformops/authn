@@ -77,10 +77,6 @@ type routeOptions struct {
 	Persons usernames.PersonReader
 	// PersonsNamespace is where the Person objects are, for the retire's record.
 	PersonsNamespace string
-	// RetireRecord writes the audit record of POST /usernames/retire, for tests;
-	// nil uses Audit's, and serves no such route while there is none
-	// (auditlog.UsernameRetireReady).
-	RetireRecord func(*http.Request, auditlog.RetireRecord)
 	// SessionLookup reads a person's session Secrets for the exchanges that
 	// check valid-after (authn#260); nil builds one from RestConfig.
 	SessionLookup kubeconfig.NameLookup
@@ -416,19 +412,6 @@ func sessionsOptions(o routeOptions) sessionsroute.Options {
 	return opts
 }
 
-// usernameRetireRoute is POST /usernames/retire, nil without an audit record for
-// it: a retire that leaves none isn't served.
-func usernameRetireRoute(o routeOptions) routes.Route {
-	record := o.RetireRecord
-	if record == nil {
-		if auditlog.UsernameRetireReady() != nil {
-			return nil
-		}
-		record = o.Audit.UsernameRetire
-	}
-	return sessionsroute.RetireRoute(o.RestConfig, sessionsroute.RetireOptions{Options: sessionsOptions(o), PeopleNamespace: o.PersonsNamespace, Longest: o.longestLifetime, Record: record})
-}
-
 // longestLifetime is how long a token or credential issued to a person lives at
 // most, as authn is set now: a sign-in's, a step-up's by the OIDCConfigs, a
 // delegated one's, and those of /exchange and /pam/exchange. A new kind of token
@@ -515,13 +498,11 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// service that opted in (spec.sessionEnd), authn#260.
 		sessionsroute.EndRoute(o.RestConfig, sessionsOptions(o)),
 		sessionsroute.UnblockRoute(o.RestConfig, sessionsOptions(o)),
+		// Only the name of a blocked person is kept, for a service that opted in
+		// (spec.usernameRetire).
+		sessionsroute.RetireRoute(o.RestConfig, sessionsroute.RetireOptions{Options: sessionsOptions(o), PeopleNamespace: o.PersonsNamespace, Longest: o.longestLifetime, Record: o.Audit.UsernameRetire}),
 		// What this listener serves, as OpenAPI.
 		openapi.InternalRoute(),
-	}
-	// Only the name of a blocked person is kept, for a service that opted in
-	// (spec.usernameRetire).
-	if r := usernameRetireRoute(o); r != nil {
-		all = append(all, r)
 	}
 	// The exchange for a service that signs a client assertion
 	// (spec.clientAssertion): a gateway's built-in token exchange. A

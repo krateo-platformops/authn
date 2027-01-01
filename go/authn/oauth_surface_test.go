@@ -244,7 +244,6 @@ func TestOpenAPIMatchesTheRouteTable(t *testing.T) {
 func TestInternalOpenAPIMatchesTheRouteTable(t *testing.T) {
 	o := oauthOptions(t, true)
 	o.InternalTLS = true
-	o.RetireRecord = func(*http.Request, auditlog.RetireRecord) {} // described although it isn't served yet
 	all := buildInternalRoutes(o)
 
 	rec := get(routes.Serve(all, testLogger()), openapi.InternalPath)

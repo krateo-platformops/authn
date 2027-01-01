@@ -2400,7 +2400,7 @@ minute).
 
 `POST /usernames/retire`, on the internal listener, comes after a block: **authn keeps only the name, and a retired name isn't
 given to anybody again.** A service may call it only if its `ServiceAccount` mapping sets
-`spec.usernameRetire.allowed: true`. It is not served until the audit library has an action for it.
+`spec.usernameRetire.allowed: true`; no mapping has it by default.
 
 - **What it needs.** The person is blocked (`POST /sessions/end` with `block: true`), every Secret of the username carries the
   `claimant`'s claim, and everything issued to the person has ended: the latest valid-after plus the longest lifetime authn gives
@@ -2417,6 +2417,11 @@ given to anybody again.** A service may call it only if its `ServiceAccount` map
   object as it is, and the admission policy lets nobody delete it, as for every `Blocked` one.
 - **A blocked name is taken** too: when no Secret says whose it is, `/usernames/check` and `/usernames/reserve` answer as for a name
   another identity holds. Where a Secret says whose it is, the block changes nothing in their answers.
+
+**What is recorded.** Each call of a verified service is one record, `authn.username.retire`: the service is `user.name`, the
+`Person` is the object, and the username is `krateo.audit.affected_user.name`. The identity is the one authn read on a Secret, never
+the `claimant`; a username without one has `krateo.audit.affected_user.no_claim`. It says how many credentials were removed, and
+`krateo.audit.no_change` when the username was retired already. An older audit reader reports the action as unknown.
 
 **Taking back a retired name** is an administrator's work by hand: delete the ValidatingAdmissionPolicyBinding
 `<release>-people-writers`, delete the `Person` object, and run `helm upgrade` so that the binding is there again. In between the

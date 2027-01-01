@@ -3,12 +3,10 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/routes"
 	"github.com/krateo-platformops/authn/internal/routes/sessions"
 	"github.com/stretchr/testify/assert"
@@ -16,31 +14,16 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// POST /usernames/retire is served on the internal listener only, and not at all
-// while the audit library has no action for it. When it has, internalSurface and
-// internalTLSSurface get the route and this test says the opposite.
+// POST /usernames/retire is served on the internal listener only, and to nobody
+// without a token.
 func TestUsernameRetireSurface(t *testing.T) {
-	require.Error(t, auditlog.UsernameRetireReady())
 	o := testRouteOptions(t)
 	ask := func(rs []routes.Route) int {
 		rec := httptest.NewRecorder()
 		routes.Serve(rs, testLogger()).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, sessions.RetirePath, strings.NewReader(`{"username":"alice"}`)))
 		return rec.Code
 	}
-	assert.Equal(t, http.StatusNotFound, ask(buildInternalRoutes(o)))
-
-	o.RetireRecord = func(*http.Request, auditlog.RetireRecord) {}
-	all := buildInternalRoutes(o)
-	var got []string
-	for _, r := range all {
-		got = append(got, r.Method()+" "+r.Pattern())
-	}
-	sort.Strings(got)
-	want := append(append([]string{}, internalSurface...), "POST /usernames/retire")
-	sort.Strings(want)
-	assert.Equal(t, want, got)
-	assert.Equal(t, http.StatusUnauthorized, ask(all), "to nobody without a token")
-
+	assert.Equal(t, http.StatusUnauthorized, ask(buildInternalRoutes(o)))
 	public, err := buildRoutes(o)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, ask(public))
