@@ -68,6 +68,8 @@ func TestPutSaysWhatBecameOfThePreviousCredential(t *testing.T) {
 		left   time.Duration // 0: two hours
 		change func(*corev1.Secret)
 		want   PreviousState
+		// refused: with exact naming the write refuses such a Secret.
+		refused bool
 	}{
 		"the same":          {want: PreviousValid},
 		"a second left":     {left: time.Second, want: PreviousValid},
@@ -89,7 +91,7 @@ func TestPutSaysWhatBecameOfThePreviousCredential(t *testing.T) {
 		}, want: PreviousChanged},
 		"another username": {change: func(s *corev1.Secret) {
 			s.Data[ClientCertLabel], s.Data[ClientKeyLabel] = credentialFor(t, "al.ice", []string{"devs", "ops"}, t0.Add(-time.Hour), t0.Add(time.Hour))
-		}, want: PreviousChanged},
+		}, want: PreviousChanged, refused: true},
 		"another strategy":       {change: set(StrategyAnnotation, "ldap"), want: PreviousChanged},
 		"no claim":               {change: func(s *corev1.Secret) { delete(s.Annotations, ClaimAnnotation) }, want: PreviousChanged},
 		"the claim spaced":       {change: set(ClaimAnnotation, `["oidc", "t", "c"]`), want: PreviousValid},
@@ -99,7 +101,7 @@ func TestPutSaysWhatBecameOfThePreviousCredential(t *testing.T) {
 		"expired, other server":  {left: -time.Minute, change: data(ServerUrlLabel, "s2"), want: PreviousEnded},
 		"no time of issue":       {change: func(s *corev1.Secret) { delete(s.Annotations, IssuedAtAnnotation) }, want: PreviousUnknown},
 		"time of issue unclear":  {change: set(IssuedAtAnnotation, "soon"), want: PreviousUnknown},
-		"certificate unreadable": {change: data(ClientCertLabel, "x"), want: PreviousUnknown},
+		"certificate unreadable": {change: data(ClientCertLabel, "x"), want: PreviousUnknown, refused: true},
 		"no credential, no mark": {change: func(s *corev1.Secret) { s.Data = nil }, want: PreviousUnknown},
 		"another key": {change: func(s *corev1.Secret) {
 			_, s.Data[ClientKeyLabel] = credentialFor(t, "alice", nil, t0, t0.Add(time.Hour))
@@ -120,6 +122,11 @@ func TestPutSaysWhatBecameOfThePreviousCredential(t *testing.T) {
 			for _, naming := range []Naming{{}, exactNaming} {
 				api, rc := newSecretsAPI(t, sec)
 				w, err := NewStore(rc, naming).Put("alice", nfoFor(t, StrategyOIDC, "alice", claimC, "devs", "ops"))
+				if tc.refused && naming.Exact {
+					require.ErrorIs(t, err, ErrClaimedByAnother)
+					assert.Zero(t, w.Previous)
+					continue
+				}
 				require.NoError(t, err)
 				want := Previous{State: tc.want}
 				if tc.want == PreviousValid {
