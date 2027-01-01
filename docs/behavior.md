@@ -2151,14 +2151,26 @@ name, in one place that a reader can list: `kubectl get people -n <namespace> -l
   signed in) or `Blocked` (written by a later step, never by a sign-in). `status.strategy`, `status.principal`,
   `status.credentialUntil` (when the credential of the last sign-in ends), `status.stepUpUntil` (when the last
   step-up's credential ends), `status.validAfter` (reserved for the removal process).
+- `status.signInEnded`: `true` when the last sign-in was ended (a sign-out or `POST /sessions/end`) and nobody has signed
+  in with the name since, `false` when it was not. **Missing means unknown** (an object that an older authn wrote and the
+  leader hasn't gone through yet, or a name nobody has signed in with). `credentialUntil` stays as it is, because the
+  certificate is accepted until then. A rule that prepares something for a person who is signed in needs both:
+  `signInEnded` there and `false`, and `credentialUntil` in the future.
 - `status.issuedGroups`, **only with `people.includeGroups: true`** (default false): exactly the groups issued with
   the last session credential, after `onlyAllowedGroups` and every check, without authn's own `krateo:principal:*` and
   `krateo:loa:*` marks. **They are as issued at the last sign-in, valid at most until `credentialUntil`, and not what
   the identity provider says today.** At most 256 groups of at most 256 characters (a longer group is left out, the
   257th and later are cut). A step-up never changes it. With the option off a value that is there is removed at the
   next write.
+- `status.account`, **only with `people.includeAccount: true`** (default false): `issuer` and `id`, the account at the
+  identity provider that last signed in with this name, for oidc sign-ins only. A rule that prepares something for a new
+  person can compare it to notice a different account with the same username. A sign-in with another strategy removes it,
+  a step-up never changes it, and an id that is too long (issuer 1024, id 255 characters) or has control characters is
+  left out, never cut. With the option off a value that is there is removed at the next write.
+- A `Blocked` object has neither `issuedGroups` nor `account`: they go with the block, and come back with the next
+  sign-in, or the next reconcile, after an unblock.
 - No last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no credential, no
-  address, no identity provider id.
+  address.
 - There is **no status subresource**: the label and the status are written in one update, so a reader never sees a
   label that says one thing and a status another.
 
@@ -2166,7 +2178,7 @@ What writes it, all as authn's own ServiceAccount:
 
 | Event | Effect |
 |---|---|
-| A successful sign-in of a person (basic, oidc, ldap, oauth) | `Active`, with `strategy`, `principal`, `credentialUntil`. Created if missing; a `Reserved` object becomes `Active`. |
+| A successful sign-in of a person (basic, oidc, ldap, oauth) | `Active`, with `strategy`, `principal`, `credentialUntil`, `signInEnded: false`. Created if missing; a `Reserved` object becomes `Active`. |
 | A successful step-up | `stepUpUntil`; created `Active` if missing; `Reserved` becomes `Active`. |
 | `POST /usernames/reserve` | `Reserved`, only if there is no object. A repeat of the same reserve creates it if a write failed earlier. A person who has signed in is never turned back into a reservation. |
 | `POST /usernames/release` that deleted the reservation | the object is **deleted**, with the uid and resourceVersion it read as preconditions, and only when it is `Reserved`. A person who signs in between the read and the delete wins. |
@@ -2187,7 +2199,7 @@ one), at most once a minute.
   dropped with a log line (`person not recorded: the retries failed`).
 - The leader reconciles from the truth at start and about every 5 minutes (`people reconcile done` on the first pass and
   whenever it wrote). It compares the session Secrets with the objects, reading only their annotations (username,
-  strategy, groups, `certificate-not-after`, claim) and, for a reservation, its shape. It creates or corrects what is
+  strategy, groups, `certificate-not-after`, `issued-at`, `valid-after`, claim) and, for a reservation, its shape. It creates or corrects what is
   missing or wrong, **writes only a real difference, never touches a `Blocked` state or `validAfter`, never moves
   `credentialUntil` back, and deletes nothing except a `Reserved` object whose reservation is gone.** The Secrets are
   listed page by page and the objects once per pass, page by page, and compared in memory: only what differs goes

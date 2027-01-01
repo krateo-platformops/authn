@@ -290,7 +290,7 @@ loginTimes:
 # writes it at every successful sign-in of a person, at step-up (stepUpUntil), when a name is reserved, and deletes a
 # Reserved one when its name is released. The object carries labels authn.krateo.io/username-label and
 # authn.krateo.io/state, spec.username, and status: state, strategy, principal, credentialUntil, stepUpUntil. No
-# credential, no last sign-in, no identity provider id, and groups only with includeGroups. It is a copy written by authn alone: a rule
+# credential, no last sign-in, groups only with includeGroups, and the account at the identity provider only with includeAccount. It is a copy written by authn alone: a rule
 # may act on it (prepare something for a new person), but it is no answer to whether somebody may do something now: the token and the
 # certificate are. A failed write is logged (without a name, once a minute), retried in the background after about 5, 15
 # and 45 seconds, and never fails or delays a sign-in beyond two seconds. The leader also reconciles the objects from the
@@ -310,6 +310,10 @@ people:
   # no answer to whether somebody may do something now. Off (the default): the list is not written, and an existing one is removed at the
   # next write. Needs people.namespace.
   includeGroups: false
+  # Also write status.account: the issuer and the account id (sub) of the last sign-in, for oidc sign-ins only, so that a rule can tell
+  # a different account with the same username. Personal data: give the reader Role only to who needs it. Off (the default): not written,
+  # and an existing one is removed at the next write. Needs people.namespace, and the authn-crds chart of this version first.
+  includeAccount: false
   # Kubernetes refuses the changes of a person blocked with POST /sessions/end: create, update, delete, and connections such as exec.
   # authn writes the names into one object (kind BlockedPeople, named "blocked", in people.namespace), and a
   # ValidatingAdmissionPolicy for the whole cluster compares them with who asks. It looks only at certificates authn issued for a

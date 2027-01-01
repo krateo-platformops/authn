@@ -124,6 +124,9 @@ func main() {
 	peopleIncludeGroups := flag.Bool("people-include-groups",
 		env.Bool("AUTHN_PEOPLE_INCLUDE_GROUPS", false),
 		"write the groups issued with the last session credential on each Person object (status.issuedGroups)")
+	peopleIncludeAccount := flag.Bool("people-include-account",
+		env.Bool("AUTHN_PEOPLE_INCLUDE_ACCOUNT", false),
+		"write the issuer and the account id of the last oidc sign-in on each Person object (status.account)")
 	authnUsername := flag.String("authn-username",
 		env.String("AUTHN_USERNAME", "authn"), "authn username for clientconfig for restaction api calls")
 	signKeyFile := flag.String("jwt-sign-key-file", env.String("JWT_SIGN_KEY_FILE", ""), "path to the PEM-encoded RSA private key used to sign JWT tokens (mounted from a Secret)")
@@ -414,24 +417,25 @@ func main() {
 
 	// Everything that writes or reads session Secrets, with the naming.
 	comps := newComponents(componentConfig{
-		RestConfig:          cfg,
-		Naming:              naming,
-		Log:                 log,
-		Audit:               auditCtl,
-		KubernetesURL:       *kubernetesURL,
-		ClusterName:         *clusterName,
-		CertDuration:        lifetime.CertDuration,
-		SelfUsername:        *authnUsername,
-		StorageNamespace:    *storageNamespace,
-		LoginTimesNamespace: *loginTimesNamespace,
-		PeopleNamespace:     *peopleNamespace,
-		PeopleIncludeGroups: *peopleIncludeGroups,
-		BlockedList:         blockedList,
-		ReservedPrefixes:    delegationPolicies.Prefixes(),
-		GroupNames:          groupNames,
-		RefusedNames:        refusedNames,
-		ServiceCertDuration: *serviceCertExpiresIn,
-		RenewalThreshold:    *certRenewalThreshold,
+		RestConfig:           cfg,
+		Naming:               naming,
+		Log:                  log,
+		Audit:                auditCtl,
+		KubernetesURL:        *kubernetesURL,
+		ClusterName:          *clusterName,
+		CertDuration:         lifetime.CertDuration,
+		SelfUsername:         *authnUsername,
+		StorageNamespace:     *storageNamespace,
+		LoginTimesNamespace:  *loginTimesNamespace,
+		PeopleNamespace:      *peopleNamespace,
+		PeopleIncludeGroups:  *peopleIncludeGroups,
+		PeopleIncludeAccount: *peopleIncludeAccount,
+		BlockedList:          blockedList,
+		ReservedPrefixes:     delegationPolicies.Prefixes(),
+		GroupNames:           groupNames,
+		RefusedNames:         refusedNames,
+		ServiceCertDuration:  *serviceCertExpiresIn,
+		RenewalThreshold:     *certRenewalThreshold,
 	})
 	gen := comps.Generator
 
@@ -612,13 +616,14 @@ func main() {
 		// was set, and a reservation whose object is missing or gone.
 		if comps.People != nil && comps.PeopleReconcileStore != nil {
 			go people.RunReconcile(lctx, people.ReconcileOptions{
-				Client:        leaderClient,
-				Namespaces:    []string{operatorNamespace, *storageNamespace},
-				Store:         comps.PeopleReconcileStore,
-				BlockedList:   comps.ReconcileBlockedList,
-				IncludeGroups: comps.People.IncludeGroups,
-				Naming:        naming,
-				Log:           log,
+				Client:         leaderClient,
+				Namespaces:     []string{operatorNamespace, *storageNamespace},
+				Store:          comps.PeopleReconcileStore,
+				BlockedList:    comps.ReconcileBlockedList,
+				IncludeGroups:  comps.People.IncludeGroups,
+				IncludeAccount: comps.People.IncludeAccount,
+				Naming:         naming,
+				Log:            log,
 			})
 		}
 

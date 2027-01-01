@@ -38,6 +38,9 @@ type Recorder struct {
 	// IncludeGroups writes status.issuedGroups (the chart's
 	// people.includeGroups). Off, an existing value is removed at the next write.
 	IncludeGroups bool
+	// IncludeAccount writes status.account (the chart's people.includeAccount).
+	// Off, an existing value is removed at the next write.
+	IncludeAccount bool
 	// Now is the clock for the log's rate limit; nil is time.Now.
 	Now func() time.Time
 	// Delays are the waits before each retry of a failed write; nil is
@@ -95,9 +98,12 @@ func (r *Recorder) warn(what string, err error) {
 
 // SignedIn records a successful sign-in of a person: Active, with the strategy,
 // the principal, when the session credential ends and, with IncludeGroups, the
-// groups it was issued with. A Blocked object keeps its state and its validAfter.
-func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal string, credentialUntil time.Time, groups []string) {
-	issued := IssuedGroups(groups)
+// groups it was issued with, and, with IncludeAccount, the account claim names
+// (AccountOf). arrived is when the sign-in's request arrived: a sign-out that
+// came between the sign-in and this record is seen by it. A Blocked object
+// keeps its state and its validAfter.
+func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal string, arrived, credentialUntil time.Time, groups []string, claim string) {
+	issued, account := IssuedGroups(groups), AccountOf(claim)
 	r.record(ctx, username, event{kind: "sign-in", apply: func(cur *Person, retry bool) *Person {
 		next := Person{}
 		if cur != nil {
@@ -113,7 +119,8 @@ func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal s
 		}
 		next.Strategy, next.Principal = strategy, principal
 		next.CredentialUntil = Stamp(credentialUntil)
-		next.IssuedGroups = issued
+		next.SignInEnded = endedAt(arrived, next.ValidAfter)
+		next.IssuedGroups, next.Account = issued, account
 		return &next
 	}})
 }
@@ -210,6 +217,10 @@ func (r *Recorder) do(ctx context.Context, username string, events []event, retr
 		if !r.IncludeGroups {
 			next.IssuedGroups = nil
 		}
+		if !r.IncludeAccount {
+			next.Account = Account{}
+		}
+		next.bare()
 		return next
 	})
 }

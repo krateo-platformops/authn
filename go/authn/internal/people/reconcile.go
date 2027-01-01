@@ -34,6 +34,8 @@ type ReconcileOptions struct {
 	BlockedList *BlockedList
 	// IncludeGroups is the Recorder's: with it off a recorded value is removed.
 	IncludeGroups bool
+	// IncludeAccount is the Recorder's: with it off a recorded value is removed.
+	IncludeAccount bool
 	// Naming is how session Secrets are named.
 	Naming   storage.Naming
 	Interval time.Duration
@@ -57,8 +59,9 @@ type ReconcileResult struct {
 // certificate is needed, and a stripped Secret says the same.
 type session struct {
 	username, strategy, principal string
-	until                         time.Time
+	until, issuedAt               time.Time
 	groups                        []string
+	account                       Account
 	// validAfter is the Secret's authn.krateo.io/valid-after, as stored ("" for none).
 	validAfter string
 	// blocked is the Secret's authn.krateo.io/blocked, as stored ("" for none).
@@ -89,7 +92,7 @@ func readSession(sec *corev1.Secret) (s session, isPerson, named bool) {
 		return session{}, true, false
 	}
 	principal, _ := storage.PrincipalFor(strategy, "")
-	s = session{username: username, strategy: string(strategy), principal: principal, groups: groups}
+	s = session{username: username, strategy: string(strategy), principal: principal, groups: groups, account: AccountOf(ann[storage.ClaimAnnotation]), issuedAt: storage.IssuedAtOf(sec)}
 	s.blocked = ann[storage.BlockedAnnotation]
 	if v := ann[endpoints.ValidAfterAnnotation]; v != "" {
 		if _, err := time.Parse(time.RFC3339, v); err == nil {
@@ -108,13 +111,14 @@ func readSession(sec *corev1.Secret) (s session, isPerson, named bool) {
 func sameContent(a, b *Person) bool {
 	return a.State == b.State && a.Strategy == b.Strategy && a.Principal == b.Principal &&
 		a.CredentialUntil == b.CredentialUntil && a.StepUpUntil == b.StepUpUntil && a.ValidAfter == b.ValidAfter &&
-		slices.Equal(a.IssuedGroups, b.IssuedGroups)
+		a.SignInEnded == b.SignInEnded &&
+		a.Account == b.Account && slices.Equal(a.IssuedGroups, b.IssuedGroups)
 }
 
 // applySession is what a session Secret makes of an object. It never touches
 // a Blocked state, moves validAfter forward only, never moves credentialUntil back (a Secret
 // older than the object is a stale read), and returns nil when nothing differs.
-func applySession(s session, includeGroups bool) func(cur *Person) *Person {
+func applySession(s session, includeGroups, includeAccount bool) func(cur *Person) *Person {
 	return func(cur *Person) *Person {
 		var next Person
 		if cur != nil {
@@ -139,17 +143,24 @@ func applySession(s session, includeGroups bool) func(cur *Person) *Person {
 			if !s.until.IsZero() {
 				next.CredentialUntil = Stamp(s.until)
 			}
-			next.IssuedGroups = IssuedGroups(s.groups)
+			next.IssuedGroups, next.Account = IssuedGroups(s.groups), s.account
 		}
 		if !includeGroups {
 			next.IssuedGroups = nil
 		}
+		if !includeAccount {
+			next.Account = Account{}
+		}
+		next.bare()
 		// valid-after is a copy of the Secret's: it moves forward only, whatever
 		// the object says, and a Secret without one never removes it.
 		if s.validAfter != "" {
 			if later, err := endpoints.LaterValidAfter(next.ValidAfter, s.validAfter); err == nil {
 				next.ValidAfter = later
 			}
+		}
+		if !stale {
+			next.SignInEnded = endedAt(s.issuedAt, next.ValidAfter)
 		}
 		if cur != nil && sameContent(cur, &next) {
 			return nil
@@ -169,6 +180,7 @@ func applyBlocked(cur *Person) *Person {
 		next = *cur
 	}
 	next.State = Blocked
+	next.bare()
 	return &next
 }
 
@@ -325,7 +337,7 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 				case isPerson && named:
 					res.Sessions++
 					held[s.username] = true
-					write(s.username, blockFrom(sec, applySession(s, o.IncludeGroups)))
+					write(s.username, blockFrom(sec, applySession(s, o.IncludeGroups, o.IncludeAccount)))
 					// An object Blocked on a Secret that doesn't say so: the Secret
 					// is told, never the other way round.
 					if s.blocked == "" {

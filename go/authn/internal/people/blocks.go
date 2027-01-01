@@ -83,7 +83,11 @@ func Block(ctx context.Context, s Store, username, validAfter string) (bool, err
 		if cur != nil {
 			next = *cur
 			next.State = Blocked
+			next.bare()
 			next.ValidAfter = laterOf(cur.ValidAfter, validAfter)
+			if cur.State != Reserved && cur.Strategy != "" {
+				next.SignInEnded = EndedYes
+			}
 			if sameContent(cur, &next) {
 				return nil
 			}
@@ -126,15 +130,19 @@ func Unblock(ctx context.Context, s Store, username string, hasSession, hasReser
 }
 
 // NoteValidAfter records validAfter on username's object when there is one,
-// moving it forward only. A missing object is left missing: nothing is written
-// ahead of the person.
-func NoteValidAfter(ctx context.Context, s Store, username, validAfter string) error {
+// moving it forward only, and, with ended, that the last sign-in was ended.
+// Without ended that is left to the reconcile, which knows when the last sign-in
+// was. A missing object is left missing: nothing is written ahead of the person.
+func NoteValidAfter(ctx context.Context, s Store, username, validAfter string, ended bool) error {
 	return s.Upsert(ctx, username, func(cur *Person) *Person {
 		if cur == nil {
 			return nil
 		}
 		next := *cur
 		next.ValidAfter = laterOf(cur.ValidAfter, validAfter)
+		if ended && cur.State != Reserved {
+			next.SignInEnded = EndedYes
+		}
 		if sameContent(cur, &next) {
 			return nil
 		}

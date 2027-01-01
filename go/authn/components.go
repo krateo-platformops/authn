@@ -54,6 +54,8 @@ type componentConfig struct {
 	PeopleNamespace string
 	// PeopleIncludeGroups writes status.issuedGroups on the Person object.
 	PeopleIncludeGroups bool
+	// PeopleIncludeAccount writes status.account on the Person object.
+	PeopleIncludeAccount bool
 	// BlockedList is what is done with the list of blocked people, in PeopleNamespace.
 	BlockedList people.ListMode
 
@@ -131,7 +133,7 @@ func newComponents(c componentConfig) components {
 		if cli, err := dynamic.NewForConfig(forRequests); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
 		} else {
-			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups}
+			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups, IncludeAccount: c.PeopleIncludeAccount}
 			blocker := &people.Blocker{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log}
 			blocks = blocker
 			blockedList = people.NewBlockedList(c.BlockedList, cli, c.PeopleNamespace, recorder.Store, c.Log)

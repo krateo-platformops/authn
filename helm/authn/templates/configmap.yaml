@@ -65,10 +65,16 @@ data:
   {{- if hasKey (.Values.env | default dict) "AUTHN_PEOPLE_INCLUDE_GROUPS" }}
   {{- fail "env.AUTHN_PEOPLE_INCLUDE_GROUPS is set: set people.includeGroups instead" }}
   {{- end }}
+  {{- if hasKey (.Values.env | default dict) "AUTHN_PEOPLE_INCLUDE_ACCOUNT" }}
+  {{- fail "env.AUTHN_PEOPLE_INCLUDE_ACCOUNT is set: set people.includeAccount instead" }}
+  {{- end }}
   {{- if (.Values.people).namespace }}
   AUTHN_PEOPLE_NAMESPACE: {{ .Values.people.namespace | quote }}
   {{- if (.Values.people).includeGroups }}
   AUTHN_PEOPLE_INCLUDE_GROUPS: "true"
+  {{- end }}
+  {{- if (.Values.people).includeAccount }}
+  AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"
   {{- end }}
   {{- end }}
   {{- /* The list of blocked people for the admission policy: see values.yaml, people.blockedPolicy. Off, nothing is rendered. */}}

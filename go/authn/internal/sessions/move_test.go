@@ -143,6 +143,7 @@ func TestMoveGivesTheNameToTheNewAccountAndEndsTheOldOne(t *testing.T) {
 			assert.False(t, letIn(t, c, tc.naming, thirdAccount))
 			assert.Equal(t, ended, st.objs[mover].ValidAfter)
 			assert.Equal(t, people.Active, st.objs[mover].State)
+			assert.Equal(t, people.EndedYes, st.objs[mover].SignInEnded)
 			assert.Equal(t, bystander.Annotations, get(t, c, "alice-clientconfig").Annotations, "nobody else's")
 			assert.True(t, storage.HasCredential(get(t, c, "alice-clientconfig")))
 		})
@@ -202,8 +203,11 @@ func TestMoveRepeatedAfterTheNewAccountSignedIn(t *testing.T) {
 		delegatedTo("agent", oldAccount, limit.Add(-time.Minute)), // left over
 		delegatedTo("agent-2", newAccount, limit),                 // the new account's
 	)
-	res, err := Move(t.Context(), opts(c, newMem()), theMove)
+	st := newMem()
+	st.objs[mover] = &people.Person{Username: mover, State: people.Active, SignInEnded: people.EndedNo}
+	res, err := Move(t.Context(), opts(c, st), theMove)
 	require.NoError(t, err)
+	assert.Equal(t, people.EndedNo, st.objs[mover].SignInEnded, "the new account's sign-in goes on")
 	assert.False(t, res.Moved)
 	assert.True(t, res.Changed)
 	assert.Equal(t, 1, res.CredentialsRemoved)

@@ -168,6 +168,24 @@ func TestChartPeopleIncludeGroups(t *testing.T) {
 	assert.Error(t, err, "the schema wants a boolean:\n%s", out)
 }
 
+func TestChartPeopleIncludeAccount(t *testing.T) {
+	for _, off := range [][]string{{"people.namespace=people"}, {"people.namespace=people", "people.includeGroups=true"}, {"people.includeAccount=true"}} {
+		out, err := renderChart(t, off...)
+		require.NoError(t, err, out)
+		assert.NotContains(t, out, "AUTHN_PEOPLE_INCLUDE_ACCOUNT", "%v", off)
+	}
+	out, err := renderChart(t, "people.namespace=people", "people.includeAccount=true")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, `AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"`)
+	assert.NotContains(t, out, "AUTHN_PEOPLE_INCLUDE_GROUPS")
+
+	out, err = renderChart(t, "people.namespace=people", "env.AUTHN_PEOPLE_INCLUDE_ACCOUNT=yes")
+	require.Error(t, err, out)
+	assert.Contains(t, out, "set people.includeAccount instead")
+	out, err = renderChart(t, "people.namespace=people", "people.includeAccount=yes-please")
+	assert.Error(t, err, "the schema wants a boolean:\n%s", out)
+}
+
 // Nobody deletes a Blocked person object, an administrator with every right
 // and authn included: it is the only record of the block for a person with no
 // session Secret. The namespace controller is the one exception, so that
