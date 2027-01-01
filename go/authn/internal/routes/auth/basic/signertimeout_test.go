@@ -22,8 +22,9 @@ import (
 )
 
 // A signer that issues nothing in time is 503 SignerTimeout, with when to try
-// again; a denied or failed CSR stays 500 IssuanceFailed. The audit record is
-// the same for all of them: a failure, with every attribute it had.
+// again; a denied or failed CSR stays 500 IssuanceFailed. The audit record is a
+// failure with the same attributes for all of them, and only the timeout's has
+// an error.type.
 func TestLoginWithoutACertificate(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	login := func(t *testing.T, conditions ...certv1.RequestConditionType) (*httptest.ResponseRecorder, map[string]string, *logtest.Buffer) {
@@ -53,6 +54,8 @@ func TestLoginWithoutACertificate(t *testing.T) {
 	}
 
 	rec, timedOut, logs := login(t)
+	assert.Equal(t, audit.ErrorTypeSignerTimeout, timedOut[audit.KeyErrorType])
+	delete(timedOut, audit.KeyErrorType)
 	configtest.AssertSignerTimeout(t, rec)
 	assert.Contains(t, logs.String(), `"cause":"SignerTimeout"`)
 	assert.Contains(t, logs.String(), `"reason":"waiting for the CSR's certificate: timed out"`)

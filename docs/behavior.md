@@ -881,7 +881,8 @@ When the wait for a certificate ends, authn reads the CSR once more, for 2 secon
   (`exchange_failed` on `/pam/exchange`), as without a timeout.
 
 A request that has no time left before a CSR is created is `500 IssuanceFailed` too: the signer was never asked. The audit
-record of a `SignerTimeout` is a `failure`, as for every issuance that fails.
+record of a `SignerTimeout` is a `failure`, as for every issuance that fails, with `error.type` `signer_timeout`, which no
+other record of authn has ([audit records](#audit-records)).
 
 Two counters say how often it happens. They are exported with the other metrics (`OTEL_METRICS_ENABLED`), have the unit
 `{request}` and one attribute, `listener`: `public` (the public and the edge listener, with or without TLS) or `internal`. Both
@@ -1389,6 +1390,11 @@ or a log line.
 | identity backfill at startup (background) | `authn.identity.backfilled` | a user's `-clientconfig` Secret it stamped | `update` |
 | identity backfill at startup, exact naming on (background) | `authn.identity.inconsistent` | a `-clientconfig` Secret holding an identity key with another value, left as found | `update` (denied, `kept_existing_value`, one per key; no method, no status code) |
 | authn's own identity annotations (background) | `authn.servicecert.annotated` | authn's `-clientconfig` Secret | `update` |
+
+**A certificate that didn't come in time** (`SignerTimeout`, authn#328). The `failure` record of that issuance
+(`authn.login.*`, `authn.stepup.oidc`, `authn.delegate.credential`, `grant.exchange`) has `error.type` `signer_timeout`;
+the `authn.delegate` record next to a delegated credential's has none. An audit library older than v0.38.0 doesn't know
+the value for authn: its schema check reports the key on such a record.
 
 **Is a record complete?** Some records name no person or no object on purpose. For a reader that counts gaps:
 
