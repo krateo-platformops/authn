@@ -77,7 +77,7 @@ func TestNothingChangesARetiredObject(t *testing.T) {
 			assert.True(t, already)
 			return err
 		},
-		"valid-after": func(ctx context.Context, st Store) error { return NoteValidAfter(ctx, st, "alice", Stamp(later)) },
+		"valid-after": func(ctx context.Context, st Store) error { return NoteValidAfter(ctx, st, "alice", Stamp(later), true) },
 		"unblock": func(ctx context.Context, st Store) error {
 			changed, err := Unblock(ctx, st, "alice", false, false)
 			assert.False(t, changed)
