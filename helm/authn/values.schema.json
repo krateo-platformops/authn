@@ -1314,6 +1314,27 @@
     "affinity": {
       "type": "object"
     },
+    "topologySpreadConstraints": {
+      "type": "array",
+      "title": "Topology spread constraints",
+      "items": {
+        "type": "object"
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "title": "Pod disruption budget",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxUnavailable": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
     "otel": {
       "type": "object",
       "additionalProperties": false,

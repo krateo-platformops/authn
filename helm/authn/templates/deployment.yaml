@@ -196,6 +196,13 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        {{- $own := dict "labelSelector" (dict "matchLabels" (include "authn.selectorLabels" $ | fromYaml)) }}
+        - {{- merge (deepCopy .) (ternary (dict) $own (hasKey . "labelSelector")) | toYaml | nindent 10 }}
+        {{- end }}
+      {{- end }}
       {{- with .Values.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}

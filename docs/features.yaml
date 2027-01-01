@@ -206,6 +206,14 @@ features:
     since: "0.113.0"
     doc: behavior.md#too-many-sign-ins-at-a-time
     levels: [unit]
+  - id: several-copies
+    name: Spread several copies over machines
+    description: topologySpreadConstraints spreads the pods over machines, and podDisruptionBudget limits how many of them a drain takes away at once. Both are off by default.
+    group: Records and operations
+    since: "0.127.0"
+    doc: configuration.md#several-copies
+    levels: [unit]
+    notCovered: The tests cover the rendered chart, not a cluster with several machines.
   - id: one-installation
     name: Notice a second authn in a cluster
     description: oneInstallation.mode makes a second installation of authn in a cluster say so, or refuse to start. Off by default.

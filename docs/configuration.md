@@ -100,7 +100,9 @@ changes. Every flag of the binary has an env fallback (`go/authn/main.go:49-80`)
 | `oneInstallation.takeOverFrom` | `""` | The namespace of the installation this one takes over from, for a handover: this one is then the first in its place. Written as the annotation `authn.krateo.io/take-over-from` on authn's ClusterRoleBinding, whatever the mode. |
 | `delegation.reuseMinRemaining` | `""` (off) | For a person's exchange at `POST /delegate`: a stored delegated credential that ends before the token would is used again when it has at least this long left. No certificate is requested, and the token ends with the stored credential, so **tokens can be shorter than 15 minutes, down to about this value: callers must go by `expires_in`**. Nothing lives longer than without it. At least `1m` and less than `15m`, in seconds (`90s`) or minutes (`5m`); authn refuses to start with another value. Empty: a stored credential is used only when it lasts as long as the token. See [behavior](./behavior.md#serviceaccount-serviceaccountauthnkrateoio--apisauthnserviceaccountv1alpha1typesgo). Feeds `AUTHN_DELEGATION_REUSE_MIN_REMAINING` (flag `--delegation-reuse-min-remaining`), rendered only when set; set this value, never the `env.*` key: the chart refuses it. |
 | `delegation.rateLimit` | `{perMinute: 30, burst: 10}` | Per-caller token bucket on scoped issuance (each grant costs a certificate signing request): over it, `429 RateLimited` with `Retry-After`. The bucket is per route instance and per pod (two routes), so with N replicas the effective rate is up to 2 x N times this. |
-| `replicaCount` | `1` | With `autoscaling.enabled: false` (default). |
+| `replicaCount` | `1` | With `autoscaling.enabled: false` (default). For two or more copies see [Several copies](#several-copies). |
+| `topologySpreadConstraints` | `[]` | How the pods are spread, as in a pod. An item without `labelSelector` counts this release's pods. |
+| `podDisruptionBudget` | `enabled: false`, `maxUnavailable: 1` | How many pods a drain may take away at once, at least 1: the chart refuses `0`, which would keep a machine from ever being emptied. |
 | `terminationGracePeriodSeconds` | `60` | How long Kubernetes lets a pod stop before it kills it; at least 30. authn needs up to 50: 30 for its requests, 20 to deliver the audit records, metrics and traces that still wait. It ends as soon as it is done. |
 | `livenessProbe` / `readinessProbe` | `GET /health` | `/health` flips 200 once the listener goroutine starts, 503 on shutdown — process lifecycle only ([gotchas](./gotchas.md)). |
 | `resources` | requests `cpu: 100m`, `memory: 64Mi`; no limits | See [Memory and CPU](#memory-and-cpu). `resources: null` renders none. |
@@ -110,6 +112,28 @@ changes. Every flag of the binary has an env fallback (`go/authn/main.go:49-80`)
 | `jwt.previousKeys` | `[]` | Keys retired by a rotation: `{kid, secretName, secretKey}` (default `private.pem`). Published in the JWKS for verification only, never used to sign ([jwt-jwks](./jwt-jwks.md#rotating-the-signing-key)). |
 | `serviceAccount.create` | `true` | The SA the CSR/TokenReview ClusterRoles bind to. |
 | `env.*` | see below | Rendered into the ConfigMap. |
+
+## Several copies
+
+Every copy serves sign-ins; one at a time does the background work ([gotchas](./gotchas.md)). Limits such as `delegation.rateLimit`
+and `signInLimit` count per copy. To keep two copies on two machines, and at least one of them running while a machine is emptied:
+
+```yaml
+replicaCount: 2
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    matchLabelKeys: [pod-template-hash]
+podDisruptionBudget:
+  enabled: true
+```
+
+- `matchLabelKeys` counts only the pods of the same version, so the copies are on two machines after an update too.
+- `DoNotSchedule` needs two machines that can take the pod. While there is only one, the second copy waits. `ScheduleAnyway` puts both on
+  one machine instead.
+- A required `podAntiAffinity` on the host name needs one machine more than there are copies: an update starts the new pod first.
+- With one copy, the budget doesn't keep authn running during a drain.
 
 ## Memory and CPU
 

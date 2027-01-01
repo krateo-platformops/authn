@@ -1,0 +1,18 @@
+{{- with .Values.podDisruptionBudget }}
+{{- if .enabled }}
+# Limits how many of authn's pods a drain may take away at once. At least one may always go, so a machine can be emptied;
+# a pod that isn't ready doesn't hold it up (AlwaysAllow).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "authn.fullname" $ | quote }}
+  labels:
+    {{- include "authn.labels" $ | nindent 4 }}
+spec:
+  maxUnavailable: {{ .maxUnavailable | default 1 }}
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "authn.selectorLabels" $ | nindent 6 }}
+{{- end }}
+{{- end }}
