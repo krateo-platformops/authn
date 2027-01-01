@@ -24,6 +24,7 @@ import (
 	"github.com/krateo-platformops/authn/apis/core"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/certrenewal"
+	"github.com/krateo-platformops/authn/internal/credentialreaders"
 	"github.com/krateo-platformops/authn/internal/credentialstrip"
 	"github.com/krateo-platformops/authn/internal/env"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
@@ -422,6 +423,11 @@ func main() {
 		log.Fatal().Err(err).Msg("building the audit recorders")
 	}
 
+	readerRoles, err := credentialreaders.LoadRoles(os.Getenv(credentialreaders.EnvRoles))
+	if err != nil {
+		log.Fatal().Err(err).Msg("the credential readers")
+	}
+
 	// Everything that writes or reads session Secrets, with the naming.
 	comps := newComponents(componentConfig{
 		RestConfig:           cfg,
@@ -443,6 +449,7 @@ func main() {
 		GroupNames:           groupNames,
 		RefusedNames:         refusedNames,
 		ServiceCertDuration:  *serviceCertExpiresIn,
+		ReaderRoles:          readerRoles,
 		RenewalThreshold:     *certRenewalThreshold,
 	})
 	gen := comps.Generator
@@ -637,6 +644,11 @@ func main() {
 				Naming:         naming,
 				Log:            log,
 			})
+		}
+
+		// Keep the names in the credential readers' Roles (credentialReaders).
+		if comps.ReconcileReaders != nil {
+			go comps.ReconcileReaders.Run(lctx, 0)
 		}
 
 		// Say on each basic User whether its name is its own (authn#275).

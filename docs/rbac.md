@@ -14,8 +14,9 @@ short-lived **client-certificate kubeconfig** whose certificate *is* the identit
 that identity is allowed to do is decided entirely by ordinary Kubernetes **RBAC** that
 **you** (or a Krateo blueprint) bind to it. authn never creates a `Role`, `ClusterRole`,
 `RoleBinding` or `ClusterRoleBinding` for a person's access to the cluster — see [behavior](./behavior.md)
-(`spec.groups[]` "become the issued cert's `O=` … authn never authors RBAC"). The one exception is
-opt-in and narrow: with `loginTimes.namespace` set, authn gives each person a Role and RoleBinding in that
+(`spec.groups[]` "become the issued cert's `O=` … authn never authors RBAC"). Two exceptions are
+opt-in and narrow. With [`credentialReaders`](#accounts-that-may-read-credential-secrets) set, authn writes the names of credential Secrets into
+Roles of the chart, for the accounts listed there. And with `loginTimes.namespace` set, authn gives each person a Role and RoleBinding in that
 namespace that let them `get` the one ConfigMap holding their own sign-in times, and nothing else; the RoleBinding owns the ConfigMap and the Role, so deleting it removes them
 ([behavior](./behavior.md#sign-in-times-previouslogin-and-lastlogin)).
 
@@ -360,6 +361,34 @@ chart refuses it. If the list shuts everybody out, a cluster administrator can s
 
 The policies don't cover who may write the Secret a User's password is in, request tokens for a mapped ServiceAccount, or write
 authn's sign-in configurations: give those rights only to administrators.
+
+### Accounts that may read credential Secrets
+
+`credentialReaders` (default `[]`) lists accounts that may read single credential Secrets by name:
+
+```yaml
+credentialReaders:
+- name: reader
+  namespace: apps
+  serviceIdentities: [nightly-job]   # optional
+```
+
+| Who | Gets | Where |
+|---|---|---|
+| each listed account | `get` on the credential Secrets of persons, by name: `<username>-clientconfig`, `<username>-clientconfig-stepup`, `delegated-<hash>` | 16 Roles `<release>-credential-readers-<0 to 15>` in authn's namespace, whose rules authn writes |
+| an account with `serviceIdentities` | `get` on `<username>-clientconfig` of each of them | one Role `<release>-credential-reader-<hash>`, written by the chart, for that account alone |
+| authn | `get` and `update` on exactly those 16 Roles | its own Role |
+
+- **A reader can act as any person who is signed in:** a credential Secret holds the certificate and its key. List an account only if
+  that is what it is for, and run nothing else under it. There is no `list` and no `watch`, and no right on any other Secret.
+- authn may already read every Secret in its namespace, so Kubernetes lets it grant this (it refuses a Role that grants more than its
+  author holds). If you take `get` on Secrets from authn, these writes are refused.
+- A Role here has no rule while it has no name: a rule without `resourceNames` would be every Secret.
+- The chart renders the 16 Roles without a `rules` key, so an upgrade leaves the names alone. `helm upgrade --force` replaces the
+  objects, and then the names are missing until the leader's next pass, at most 5 minutes.
+- To see what a reader may do: `kubectl auth can-i get secret/<name> -n <authn's namespace> --as system:serviceaccount:<namespace>:<name>`.
+
+How the names get there, and what you see of it: [behavior](./behavior.md#accounts-that-may-read-credential-secrets-credentialreaders).
 
 ### Refusing the changes of blocked people
 

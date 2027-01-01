@@ -661,6 +661,16 @@ signInLimit:
   people: 0
   services: 0
 
+# Accounts that may read single credential Secrets by name: ServiceAccounts, each with get on exactly the credential Secrets
+# of persons that exist (sign-in, step-up and delegated), by name, and nothing else: no list, no watch.
+#   name, namespace:    the ServiceAccount.
+#   serviceIdentities:  usernames of service identities whose credential Secret this account may read too. Each must be a plain name:
+#                       a-z, 0-9 and "-", at most 63 characters. Not authn's own, and none that ends in -stepup.
+# authn keeps the names up to date: a new one is there before the sign-in is answered, one whose Secret is gone goes within about
+# 10 minutes. Empty (the default): nothing is rendered, read or written. Set this value, never
+# env.AUTHN_CREDENTIAL_READER_ROLES: the chart refuses it. See docs/rbac.md.
+credentialReaders: []
+
 # One authn per cluster: a second installation reports it and doesn't issue. An installation is a namespace; the
 # first is the one whose ClusterRoleBinding is the oldest. authn needs no more rights for it (docs/behavior.md).
 #   mode:         off (nothing is checked), report (the second one says so in its log and its metric, and issues) or

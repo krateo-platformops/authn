@@ -714,6 +714,51 @@
         }
       }
     },
+    "credentialReaders": {
+      "type": "array",
+      "title": "Credential readers",
+      "default": [],
+      "maxItems": 32,
+      "uniqueItems": true,
+      "description": "Accounts that may read single credential Secrets by name. Each gets get on exactly the credential Secrets of persons that exist (sign-in, step-up and delegated), and on those of the service identities it lists; no list and no watch. authn keeps the names up to date in Roles of its own namespace. Empty: nothing is rendered, read or written. Rendered as AUTHN_CREDENTIAL_READER_ROLES when it is not empty.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "namespace"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "ServiceAccount",
+            "maxLength": 253,
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+            "description": "The ServiceAccount's name. Not authn's own."
+          },
+          "namespace": {
+            "type": "string",
+            "title": "Namespace",
+            "maxLength": 63,
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+            "description": "The ServiceAccount's namespace."
+          },
+          "serviceIdentities": {
+            "type": "array",
+            "title": "Service identities",
+            "default": [],
+            "maxItems": 256,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "description": "Usernames of service identities whose credential Secret, <username>-clientconfig, this account may read too. Plain names only: a-z, 0-9 and -, at most 63 characters. Not authn's own username, and none that ends in -stepup."
+          }
+        }
+      }
+    },
     "oneInstallation": {
       "type": "object",
       "title": "One authn per cluster",
