@@ -133,9 +133,12 @@ type Options struct {
 	// Now is the clock a reservation is stamped with; nil is time.Now.
 	Now func() time.Time
 	// People writes the Person object of a reserved name and deletes that of a
-	// released one (a Reserved object only); nil writes none. A failure never
-	// fails the call.
+	// released one (a Reserved object only); nil writes none. Only a release whose
+	// object holds the name fails with it (people.keepOwner).
 	People PersonRecorder
+	// Owners reads whose a username is from its Person object, for the cluster's
+	// Lookup; nil when people.keepOwner is off.
+	Owners storage.OwnerReader
 	// Persons says what the Person object says of a username; nil (no
 	// people.namespace): nothing.
 	Persons PersonReader
@@ -148,10 +151,11 @@ type PersonReader interface {
 }
 
 // PersonRecorder is what a reserve and a release do to the Person object
-// (internal/people.Recorder).
+// (internal/people.Recorder). claim is the identity's that the name was reserved
+// for. An error of Released means that the object still holds the name.
 type PersonRecorder interface {
-	Reserved(ctx context.Context, username string)
-	Released(ctx context.Context, username string)
+	Reserved(ctx context.Context, username, claim string)
+	Released(ctx context.Context, username, claim string) error
 }
 
 // Route returns POST /usernames/check.
@@ -203,7 +207,7 @@ func (r *route) Handler() http.HandlerFunc {
 
 		lookup := r.opts.Lookup
 		if lookup == nil {
-			if lookup, err = kubeconfig.NewNameLookup(r.rc); err != nil {
+			if lookup, err = kubeconfig.NewNameLookup(r.rc, r.opts.Owners); err != nil {
 				record(audit.OutcomeFailure, "", auditlog.NoCheckDenial, 0)
 				fail(checkFailed(kerr.Wrap("building the name lookup", err)), "username check failed")
 				return

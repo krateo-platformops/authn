@@ -52,11 +52,12 @@ type RetireResult struct {
 	Retired bool
 	// UID is the Person object's.
 	UID string
-	// Claim is the identity on the Secrets found, never the request's; with an
-	// ErrNameClaimed it is the other one's. "" when none says.
+	// Claim is the identity on the Secrets found, or the one the Person object
+	// says the name is, never just the request's; with an ErrNameClaimed it is the
+	// other one's. "" when none says.
 	Claim string
-	// NoAccount: this call retired the username and found no Secret of it, so
-	// authn knows no identity that had it. Claim is "" otherwise when it wasn't
+	// NoAccount: this call retired the username and found no Secret of it, and no
+	// owner on its object, so authn knows no identity that had it. Claim is "" otherwise when it wasn't
 	// read, or a Secret doesn't say.
 	NoAccount bool
 	// SecretsRemoved is how many Secrets this call deleted, SecretsRemaining how
@@ -103,6 +104,13 @@ func retire(ctx context.Context, o Options, req RetireRequest) (RetireResult, er
 	}
 	if err != nil {
 		return res, err
+	}
+	owner, err := o.owner(ctx, req.Username, found)
+	if err != nil {
+		return res, err
+	}
+	if claim := req.Claimant.claim(); res.Claim == "" && owner.Is(claim) {
+		res.Claim = claim
 	}
 	person, err := o.People.Get(ctx, req.Username)
 	switch {

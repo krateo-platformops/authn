@@ -734,6 +734,10 @@ type limitLookup struct {
 	err error
 }
 
+func (limitLookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (l limitLookup) SessionSecret(context.Context, string) (*corev1.Secret, error) {
 	return l.sec, l.err
 }
@@ -771,6 +775,10 @@ type countingLookup struct {
 	reads *int
 	after int
 	later *corev1.Secret
+}
+
+func (countingLookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
 }
 
 func (l countingLookup) SessionSecret(ctx context.Context, u string) (*corev1.Secret, error) {

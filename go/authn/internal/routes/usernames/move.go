@@ -126,6 +126,8 @@ type MoveOptions struct {
 	// namespace.
 	People          people.Store
 	PeopleNamespace string
+	// Owners reads the Person objects' owners; nil when people.keepOwner is off.
+	Owners storage.OwnersReader
 	// Lookup and Blocks say whether the caller's own sign-in was ended, and
 	// whether the caller is blocked.
 	Lookup kubeconfig.NameLookup
@@ -368,7 +370,7 @@ func (r *moveRoute) serve(ctx context.Context, req *http.Request, log zerolog.Lo
 	if err := r.allowed(ctx, claims, in.Username); err != nil {
 		return nil, err
 	}
-	o := sessions.Options{Client: r.opts.Client, Namespace: r.opts.Namespace, Naming: r.opts.Naming, People: r.opts.People, Log: log, Now: r.opts.Now}
+	o := sessions.Options{Client: r.opts.Client, Namespace: r.opts.Namespace, Naming: r.opts.Naming, People: r.opts.People, Owners: r.opts.Owners, Log: log, Now: r.opts.Now}
 	if o.Namespace == "" {
 		if o.Namespace, err = util.GetOperatorNamespace(); err != nil {
 			return nil, moveFailed(err)
@@ -550,7 +552,7 @@ func (r *moveRoute) noOtherName(ctx context.Context, ns string, to kubeconfig.Cl
 // otherName reports whether to has another username than this one, and whether
 // some Secret doesn't let authn tell.
 func (r *moveRoute) otherName(ctx context.Context, ns string, to kubeconfig.Claimant, username string) (other, incomplete bool, err error) {
-	names, err := kubeconfig.NamesOf(ctx, r.opts.Client, ns, to)
+	names, err := kubeconfig.NamesOf(ctx, r.opts.Client, ns, r.opts.Owners, to)
 	if err != nil {
 		return false, false, err
 	}

@@ -127,6 +127,9 @@ func main() {
 	peopleIncludeAccount := flag.Bool("people-include-account",
 		env.Bool("AUTHN_PEOPLE_INCLUDE_ACCOUNT", false),
 		"write the issuer and the account id of the last oidc sign-in on each Person object (status.account)")
+	peopleKeepOwner := flag.Bool("people-keep-owner",
+		env.Bool("AUTHN_PEOPLE_KEEP_OWNER", false),
+		"keep on each Person object whose username it is (status.ownerHash), and use it when the sign-in Secret is missing")
 	authnUsername := flag.String("authn-username",
 		env.String("AUTHN_USERNAME", "authn"), "authn username for clientconfig for restaction api calls")
 	signKeyFile := flag.String("jwt-sign-key-file", env.String("JWT_SIGN_KEY_FILE", ""), "path to the PEM-encoded RSA private key used to sign JWT tokens (mounted from a Secret)")
@@ -405,6 +408,10 @@ func main() {
 		log.Fatal().Err(err).Msg("the list of blocked people")
 	}
 
+	if err := checkKeepOwner(*peopleKeepOwner, *peopleNamespace); err != nil {
+		log.Fatal().Err(err).Msg("keeping whose a username is")
+	}
+
 	// One flag feeds the certificate request and the token lifetime (loginlifetime.go).
 	lifetime := newLoginLifetime(*certExpiresIn)
 
@@ -430,6 +437,7 @@ func main() {
 		PeopleNamespace:      *peopleNamespace,
 		PeopleIncludeGroups:  *peopleIncludeGroups,
 		PeopleIncludeAccount: *peopleIncludeAccount,
+		PeopleKeepOwner:      *peopleKeepOwner,
 		BlockedList:          blockedList,
 		ReservedPrefixes:     delegationPolicies.Prefixes(),
 		GroupNames:           groupNames,
@@ -477,6 +485,7 @@ func main() {
 		People:                 comps.People,
 		Blocks:                 comps.Blocks,
 		Persons:                comps.Persons,
+		Owners:                 comps.Owners,
 		PersonsNamespace:       *peopleNamespace,
 		BlockedList:            comps.BlockedList,
 	}
@@ -624,13 +633,14 @@ func main() {
 				BlockedList:    comps.ReconcileBlockedList,
 				IncludeGroups:  comps.People.IncludeGroups,
 				IncludeAccount: comps.People.IncludeAccount,
+				KeepOwner:      comps.People.KeepOwner,
 				Naming:         naming,
 				Log:            log,
 			})
 		}
 
 		// Say on each basic User whether its name is its own (authn#275).
-		runUserStatus(lctx, cfg, operatorNamespace, naming, refusedNames, log)
+		runUserStatus(lctx, cfg, operatorNamespace, naming, refusedNames, comps.Owners, log)
 
 		// Say on each sign-in configuration whether authn's connection to its
 		// server is encrypted.

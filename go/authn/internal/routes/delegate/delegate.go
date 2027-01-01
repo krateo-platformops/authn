@@ -140,6 +140,9 @@ type Options struct {
 	// claim-first rule (authn#155); nil builds one from the route's rest
 	// config.
 	Lookup kubeconfig.NameLookup
+	// Owners reads whose a username is from its Person object, for the cluster's
+	// Lookup; nil when people.keepOwner is off.
+	Owners storage.OwnerReader
 	// Naming is how session Secrets are named (authn#140): the claim-first
 	// rule reads the Secrets a sign-in reads.
 	Naming storage.Naming
@@ -596,7 +599,7 @@ func (r *route) nameLookup() (kubeconfig.NameLookup, error) {
 	if r.opts.Lookup != nil {
 		return r.opts.Lookup, nil
 	}
-	return kubeconfig.NewNameLookup(r.rc)
+	return kubeconfig.NewNameLookup(r.rc, r.opts.Owners)
 }
 
 // response is RFC 8693's token exchange response (§2.2.1).

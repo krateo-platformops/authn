@@ -43,6 +43,10 @@ func (l *apiLookup) Secret(_ context.Context, name string) (*corev1.Secret, erro
 	return l.api.stored[name].DeepCopy(), nil
 }
 
+func (*apiLookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (l *apiLookup) SessionSecret(ctx context.Context, username string) (*corev1.Secret, error) {
 	return l.Secret(ctx, storage.ClientConfigSecretName(username))
 }

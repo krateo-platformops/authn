@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/auditlog"
@@ -57,6 +58,9 @@ type componentConfig struct {
 	PeopleIncludeGroups bool
 	// PeopleIncludeAccount writes status.account on the Person object.
 	PeopleIncludeAccount bool
+	// PeopleKeepOwner keeps whose a username is on the Person object, and uses it
+	// when there is no session Secret (checkKeepOwner).
+	PeopleKeepOwner bool
 	// BlockedList is what is done with the list of blocked people, in PeopleNamespace.
 	BlockedList people.ListMode
 
@@ -85,6 +89,9 @@ type components struct {
 	// Persons reads whether a username is blocked, and retired, for the check and
 	// the reserve routes; nil when people.namespace is empty.
 	Persons usernames.PersonReader
+	// Owners reads whose a username is from the Person objects, for everything
+	// that decides about a name; nil when people.keepOwner is off.
+	Owners storage.OwnersReader
 	// PeopleReconcileStore is the leader's reconcile's own Store, on its own
 	// client; nil when people.namespace is empty.
 	PeopleReconcileStore people.Store
@@ -94,6 +101,15 @@ type components struct {
 	ReconcileBlockedList *people.BlockedList
 	Renewer              certrenewal.Options
 	Backfill             identitybackfill.Options
+}
+
+// checkKeepOwner refuses to keep the owner without the namespace of the Person
+// objects, where it is kept.
+func checkKeepOwner(keep bool, peopleNamespace string) error {
+	if keep && peopleNamespace == "" {
+		return errors.New("AUTHN_PEOPLE_KEEP_OWNER (people.keepOwner) needs people.namespace (AUTHN_PEOPLE_NAMESPACE)")
+	}
+	return nil
 }
 
 // requestConfig is a copy of rc without client-go's own limit of 5 requests a
@@ -134,13 +150,20 @@ func newComponents(c componentConfig) components {
 	var persons usernames.PersonReader
 	var reconcileStore people.Store
 	var blockedList, reconcileBlockedList *people.BlockedList
+	var owners storage.OwnersReader
+	if c.PeopleKeepOwner {
+		owners = &people.Blocker{} // without a client nobody can tell, and nobody gets a name without a Secret
+	}
 	if c.PeopleNamespace != "" {
 		if cli, err := dynamic.NewForConfig(forRequests); err != nil {
 			c.Log.Warn().Err(kerr.Wrap("building the Person client", err)).Msg("people are not recorded")
 		} else {
-			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups, IncludeAccount: c.PeopleIncludeAccount}
+			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups, IncludeAccount: c.PeopleIncludeAccount, KeepOwner: c.PeopleKeepOwner}
 			blocker := &people.Blocker{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log}
 			blocks, persons = blocker, blocker
+			if c.PeopleKeepOwner {
+				owners = blocker
+			}
 			blockedList = people.NewBlockedList(c.BlockedList, cli, c.PeopleNamespace, recorder.Store, c.Log)
 			genOpts = append(genOpts, kubeconfig.People(recorder), kubeconfig.Blocks(blocker), kubeconfig.Retired(blocker))
 		}
@@ -153,10 +176,14 @@ func newComponents(c componentConfig) components {
 			reconcileBlockedList = people.NewBlockedList(c.BlockedList, cli, c.PeopleNamespace, reconcileStore, c.Log)
 		}
 	}
+	if owners != nil {
+		genOpts = append(genOpts, kubeconfig.Owners(owners))
+	}
 	return components{
 		People:               recorder,
 		Blocks:               blocks,
 		Persons:              persons,
+		Owners:               owners,
 		PeopleReconcileStore: reconcileStore,
 		BlockedList:          blockedList,
 		ReconcileBlockedList: reconcileBlockedList,

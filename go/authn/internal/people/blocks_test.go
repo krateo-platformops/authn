@@ -47,7 +47,7 @@ func (m *memStore) Upsert(_ context.Context, u string, apply func(*Person) *Pers
 	return nil
 }
 
-func (m *memStore) DeleteReserved(_ context.Context, u string) (bool, error) {
+func (m *memStore) DeleteReserved(_ context.Context, u, _ string) (bool, error) {
 	if p := m.objs[u]; p != nil && p.State == Reserved {
 		delete(m.objs, u)
 		m.deleted = append(m.deleted, u)

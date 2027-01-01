@@ -426,6 +426,10 @@ type secretLookup struct {
 	err error
 }
 
+func (secretLookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (l secretLookup) SessionSecret(context.Context, string) (*corev1.Secret, error) {
 	return l.sec, l.err
 }

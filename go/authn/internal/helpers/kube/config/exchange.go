@@ -9,7 +9,6 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
 	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/rs/zerolog"
-	corev1 "k8s.io/api/core/v1"
 )
 
 // VouchForExchange decides whether user, a person an identity provider
@@ -92,7 +91,7 @@ func VouchForExchange(ctx context.Context, lookup NameLookup, naming storage.Nam
 	}
 	// authn#260: the block on a Secret refuses before anything else is decided
 	// from it (the Person object's is read by the route).
-	if secretsBlocked(held) {
+	if secretsBlocked(held.secrets) {
 		log.Warn().Str("refusal", string(RefusalAccountBlocked)).Msg("exchange refused: the account is blocked")
 		return "", refused(RefusalAccountBlocked, status.Refused(status.CauseAccountBlocked, errAccountBlocked))
 	}
@@ -102,24 +101,28 @@ func VouchForExchange(ctx context.Context, lookup NameLookup, naming storage.Nam
 	}
 	// authn#260: a token issued before the person's sign-in was ended counts for nothing.
 	if o.CheckIat {
-		if err := checkHeld(held, o.Iat); err != nil {
+		if err := checkHeld(held.secrets, o.Iat); err != nil {
 			return "", err
 		}
 	}
 	return claim, nil
 }
 
-// claimFirst decides an exchange from the username's held Secrets: another
-// identity's claim on any refuses, as at a sign-in; this identity's claim
+// claimFirst decides an exchange from who holds the username: another
+// identity's claim on any Secret, or another owner on the Person object, refuses,
+// as at a sign-in; this identity's claim
 // admits; Secrets with no claim are held, not claimed; and none at all means
 // the person never signed in.
-func claimFirst(held []*corev1.Secret, claim string, refuse func(Refusal, string, ...any) error) (string, error) {
-	if len(held) == 0 {
+func claimFirst(held holder, claim string, refuse func(Refusal, string, ...any) error) (string, error) {
+	if held.owner.Known() && !held.owner.Is(claim) {
+		return "", refuse(RefusalClaimed, "belongs to another identity, as its Person object says")
+	}
+	if len(held.secrets) == 0 {
 		return "", refused(RefusalNotSignedIn, status.Refused(status.CauseSubjectNotSignedIn,
 			errors.New("the person has no credential yet: sign in to the portal once, then retry")))
 	}
 	mine, reserved := false, false
-	for _, sec := range held {
+	for _, sec := range held.secrets {
 		switch have := sec.GetAnnotations()[storage.ClaimAnnotation]; {
 		case have == "":
 		case storage.SameClaim(have, claim) && storage.IsReservation(sec):
@@ -178,22 +181,25 @@ func SessionIdentity(ctx context.Context, lookup NameLookup, naming storage.Nami
 	if err != nil {
 		return "", "", err
 	}
-	if len(held) == 0 {
+	if len(held.secrets) == 0 {
 		return "", "", refused(RefusalNotSignedIn, status.Refused(status.CauseSubjectNotSignedIn,
 			errors.New("the person has no credential: sign in to the portal again, then retry")))
 	}
-	if storage.IsReservation(held[0]) {
+	ann := held.secrets[0].GetAnnotations()
+	if held.owner.Known() && !held.owner.Is(ann[storage.ClaimAnnotation]) {
+		return "", "", refuse(RefusalClaimed, "belongs to another identity, as its Person object says")
+	}
+	if storage.IsReservation(held.secrets[0]) {
 		// Reserved for an identity that hasn't signed in: no credential was
 		// issued under the name, so nothing to exchange.
 		return "", "", refused(RefusalNotSignedIn, status.Refused(status.CauseSubjectNotSignedIn,
 			errors.New("the person has no credential: sign in to the portal again, then retry")))
 	}
 	if o := NewIssueOptions(opts...); o.CheckIat {
-		if err := checkHeld(held, o.Iat); err != nil {
+		if err := checkHeld(held.secrets, o.Iat); err != nil {
 			return "", "", err
 		}
 	}
-	ann := held[0].GetAnnotations()
 	strategy := storage.Strategy(ann[storage.StrategyAnnotation])
 	if strategy == "" {
 		return "", "", refuse(RefusalHeldLegacy, "has a credential that records no strategy")

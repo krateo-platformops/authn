@@ -55,6 +55,7 @@ type MoveResult struct {
 	SignInOpen bool
 	// Held is the claim found on the username's session Secrets that isn't To's,
 	// "" when there is none: who authn says held the name, never what was typed.
+	// Without a session Secret it is From's when the Person object says so.
 	Held string
 
 	// CredentialsRemoved is how many credentials were taken out or deleted.
@@ -78,6 +79,10 @@ func claimOn(sec *corev1.Secret) string { return sec.GetAnnotations()[storage.Cl
 // the delegated ones come after that: their tokens count for nothing once
 // valid-after is written.
 //
+// The field of the Person object that says whose the name is comes last: until
+// then the Secrets decide. A username without a session Secret that its object says
+// is From's is moved on the object alone (Options.Owners).
+//
 // The first failure stops it, so that two different moves at the same time can't
 // each win a Secret: they begin with the same one. A failure after the first
 // write is an ErrPartial, and the same request again finishes the job. It
@@ -85,11 +90,17 @@ func claimOn(sec *corev1.Secret) string { return sec.GetAnnotations()[storage.Cl
 // ends a sign-in To has made since.
 func Move(ctx context.Context, o Options, req MoveRequest) (MoveResult, error) {
 	var res MoveResult
-	found, err := o.checkMove(ctx, req, &res)
+	found, owner, err := o.checkMove(ctx, req, &res)
 	if err != nil || req.DryRun {
 		return res, err
 	}
 	var limit time.Time
+	if owner.Known() {
+		if limit, err = o.limitOnPerson(ctx, req, owner); err != nil {
+			return res, err
+		}
+		res.Changed = !owner.Is(req.To.claim()) // valid-after is written
+	}
 	// begun is the error of a call that stopped: an ErrPartial once it has written.
 	begun := func(err error) error {
 		if !res.Changed {
@@ -134,14 +145,64 @@ func Move(ctx context.Context, o Options, req MoveRequest) (MoveResult, error) {
 	if err != nil {
 		return res, begun(err)
 	}
+	validAfter := ""
 	if o.People != nil && !limit.IsZero() {
-		validAfter := endpoints.FormatValidAfter(limit)
+		validAfter = endpoints.FormatValidAfter(limit)
 		err := people.NoteValidAfter(ctx, o.People, req.Username, validAfter, o.signInEnded(ctx, req.Username, validAfter))
 		if err != nil && !errors.Is(err, people.ErrKindMissing) {
 			return res, begun(err)
 		}
 	}
+	if o.People != nil {
+		noted, err := people.NoteOwner(ctx, o.People, req.Username, req.To.claim(), validAfter, o.Owners != nil,
+			func(cur *people.Person) error { return o.moved(ctx, req, cur) })
+		if err != nil && !(o.Owners == nil && errors.Is(err, people.ErrKindMissing)) {
+			return res, begun(err)
+		}
+		res.Changed = res.Changed || noted
+		res.Moved = res.Moved || noted && owner.Is(req.From.claim())
+	}
 	return res, nil
+}
+
+// limitOnPerson is the valid-after of a move without a session Secret. What From
+// was given ends first: the object gets it before anything says that the name is
+// To's. One that is To's already keeps what it has.
+func (o Options) limitOnPerson(ctx context.Context, req MoveRequest, owner storage.Owner) (time.Time, error) {
+	validAfter := owner.ValidAfter
+	if !owner.Is(req.To.claim()) {
+		validAfter = o.limit(time.Time{})
+		if err := people.NoteValidAfter(ctx, o.People, req.Username, validAfter, true); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if validAfter == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339, validAfter)
+}
+
+// moved is nil when the username is To's, so that the object may say it: each of
+// its session Secrets does, or, without any, the object cur still says From.
+func (o Options) moved(ctx context.Context, req MoveRequest, cur *people.Person) error {
+	found, err := o.find(ctx, req.Username, nil)
+	if err != nil {
+		return err
+	}
+	secrets := false
+	for _, f := range found {
+		if f.kind == kindStepUp {
+			continue
+		}
+		secrets = true
+		if !storage.SameClaim(claimOn(f.sec), req.To.claim()) {
+			return people.ErrChanged
+		}
+	}
+	if !secrets && (cur == nil || cur.OwnerHash != storage.OwnerHash(req.Username, req.From.claim())) {
+		return people.ErrChanged
+	}
+	return nil
 }
 
 // oldDelegated reports whether a delegated Secret of the username was issued to
@@ -178,19 +239,21 @@ func (o Options) moveLeft(ctx context.Context, req MoveRequest, limit time.Time)
 }
 
 // checkMove makes every check a move makes before its first write, and returns
-// the username's Secrets.
-func (o Options) checkMove(ctx context.Context, req MoveRequest, res *MoveResult) ([]owned, error) {
+// the username's Secrets, and, when none of them is a session's or a reservation,
+// the owner its Person object says.
+func (o Options) checkMove(ctx context.Context, req MoveRequest, res *MoveResult) ([]owned, storage.Owner, error) {
+	var owner storage.Owner
 	switch {
 	case notAPerson(req.Username):
-		return nil, ErrNotAPerson
+		return nil, owner, ErrNotAPerson
 	case usernames.Reserved(req.Username):
-		return nil, ErrNameReserved
+		return nil, owner, ErrNameReserved
 	case !o.Naming.Issuable(req.Username):
-		return nil, ErrNameNotIssued
+		return nil, owner, ErrNameNotIssued
 	}
 	found, err := o.find(ctx, req.Username, nil)
 	if err != nil {
-		return nil, err
+		return nil, owner, err
 	}
 	to := req.To.claim()
 	signedIn, blocked := false, false
@@ -206,7 +269,17 @@ func (o Options) checkMove(ctx context.Context, req MoveRequest, res *MoveResult
 		}
 	}
 	if !signedIn {
-		return nil, ErrNotHeld
+		if owner, err = o.owner(ctx, req.Username, found); err != nil {
+			return nil, owner, err
+		}
+		switch {
+		case !owner.Known(), !owner.SignedIn:
+			return nil, owner, ErrNotHeld
+		case owner.Is(req.From.claim()):
+			res.Held = req.From.claim()
+		case !owner.Is(to):
+			return nil, owner, ErrNotFrom
+		}
 	}
 	for _, f := range found {
 		if f.kind == kindStepUp {
@@ -216,20 +289,20 @@ func (o Options) checkMove(ctx context.Context, req MoveRequest, res *MoveResult
 			if errors.Is(err, ErrNoIdentity) {
 				res.Held = "" // whose the name is isn't known, whatever another Secret says
 			}
-			return nil, err
+			return nil, owner, err
 		}
 	}
 	if !blocked && o.People != nil {
 		p, err := o.People.Get(ctx, req.Username)
 		if err != nil && !errors.Is(err, people.ErrKindMissing) {
-			return nil, err
+			return nil, owner, err
 		}
 		blocked = p != nil && p.State == people.Blocked
 	}
 	if blocked {
-		return nil, ErrBlocked
+		return nil, owner, ErrBlocked
 	}
-	return found, nil
+	return found, owner, nil
 }
 
 // movable is nil for a session Secret whose claim is From's, or To's already.

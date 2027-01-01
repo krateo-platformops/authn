@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/rs/zerolog"
 )
 
@@ -42,6 +43,9 @@ type Recorder struct {
 	// IncludeAccount writes status.account (the chart's people.includeAccount).
 	// Off, an existing value is removed at the next write.
 	IncludeAccount bool
+	// KeepOwner writes status.ownerHash where it is missing (the chart's
+	// people.keepOwner). Off, an existing value stays.
+	KeepOwner bool
 	// Now is the clock for the log's rate limit; nil is time.Now.
 	Now func() time.Time
 	// Delays are the waits before each retry of a failed write; nil is
@@ -63,8 +67,9 @@ type event struct {
 	kind  string
 	id    uint64 // set when it is recorded: tells one event from another of its kind
 	apply func(cur *Person, retry bool) *Person
-	// del is a release: delete the object if Reserved.
-	del bool
+	// del is a release: delete the object if Reserved, and owner's if it says whose.
+	del   bool
+	owner string
 }
 
 // pending is the retry of one person: the events that failed, one per kind,
@@ -100,13 +105,13 @@ func (r *Recorder) warn(what string, err error) {
 // SignedIn records a successful sign-in of a person: Active, with the strategy,
 // the principal, when the session credential ends and, with IncludeGroups, the
 // groups it was issued with, and, with IncludeAccount, the account claim names
-// (AccountOf). arrived is when the sign-in's request arrived: a sign-out that
+// (AccountOf), and, with KeepOwner, that the name is claim's. arrived is when the sign-in's request arrived: a sign-out that
 // came between the sign-in and this record is seen by it. A Blocked object
 // keeps its state and its validAfter.
 func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal string, arrived, credentialUntil time.Time, groups []string, claim string) {
 	issued, incomplete := IssuedGroups(groups)
 	account := AccountOf(claim)
-	r.record(ctx, username, event{kind: "sign-in", apply: func(cur *Person, retry bool) *Person {
+	_ = r.record(ctx, username, event{kind: "sign-in", apply: func(cur *Person, retry bool) *Person {
 		next := Person{}
 		if cur != nil {
 			next = *cur
@@ -114,6 +119,7 @@ func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal s
 		if next.State != Blocked {
 			next.State = Active
 		}
+		r.keepOwner(&next, username, claim, retry)
 		// A retry runs up to a minute after the sign-in: the person may have
 		// signed in again, at another replica, since. It never goes back.
 		if retry && cur != nil && cur.CredentialUntil > Stamp(credentialUntil) {
@@ -132,7 +138,7 @@ func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal s
 // has signed in, so a missing object is created as Active. The groups of a
 // step-up are not the session's: they are never recorded.
 func (r *Recorder) SteppedUp(ctx context.Context, username, strategy, principal string, stepUpUntil time.Time) {
-	r.record(ctx, username, event{kind: "step-up", apply: func(cur *Person, retry bool) *Person {
+	_ = r.record(ctx, username, event{kind: "step-up", apply: func(cur *Person, retry bool) *Person {
 		next := Person{State: Active, Strategy: strategy, Principal: principal}
 		if cur != nil {
 			next = *cur
@@ -148,29 +154,51 @@ func (r *Recorder) SteppedUp(ctx context.Context, username, strategy, principal 
 	}})
 }
 
-// Reserved records that a name is held for an identity. It creates the object
-// when there is none, and touches one that exists never: a person who has
-// signed in is not a reservation again, and a block stays.
-func (r *Recorder) Reserved(ctx context.Context, username string) {
-	r.record(ctx, username, event{kind: "reserve", apply: func(cur *Person, retry bool) *Person {
+// keepOwner notes on p that username is claim's, with KeepOwner and where
+// nothing is noted. A retry doesn't: the name may have been moved or released
+// since, and the reconcile reads the Secret.
+func (r *Recorder) keepOwner(p *Person, username, claim string, retry bool) {
+	if r.KeepOwner && !retry && p.OwnerHash == "" {
+		p.OwnerHash = storage.OwnerHash(username, claim)
+	}
+}
+
+// Reserved records that a name is held for the identity claim names. It creates
+// the object when there is none. One that exists it only gives its owner, when
+// that is missing: a person who has signed in is not a reservation again, and a
+// block stays.
+func (r *Recorder) Reserved(ctx context.Context, username, claim string) {
+	_ = r.record(ctx, username, event{kind: "reserve", apply: func(cur *Person, retry bool) *Person {
+		next := Person{State: Reserved}
 		if cur != nil {
+			next = *cur
+		}
+		r.keepOwner(&next, username, claim, retry)
+		if cur != nil && next.OwnerHash == cur.OwnerHash {
 			return nil
 		}
-		return &Person{State: Reserved}
+		return &next
 	}})
 }
 
-// Released deletes the object of a name that is released, when it is Reserved
-// and only then: an active or blocked object is left alone.
-func (r *Recorder) Released(ctx context.Context, username string) {
-	r.record(ctx, username, event{kind: "release", del: true})
+// Released deletes the object of a name that claim's identity released, when it
+// is Reserved and only then: an active or blocked object is left alone. With
+// KeepOwner the object holds the name, so a failure is returned, and repeating the
+// release finishes it; without, it is nil and the retries do.
+func (r *Recorder) Released(ctx context.Context, username, claim string) error {
+	err := r.record(ctx, username, event{kind: "release", del: true, owner: storage.OwnerHash(username, claim)})
+	if r == nil || !r.KeepOwner {
+		return nil
+	}
+	return err
 }
 
-// record does one event inside the deadline. A failure is logged and kept for
-// the retries; a success drops what waited for the person that it supersedes.
-func (r *Recorder) record(ctx context.Context, username string, e event) {
+// record does one event inside the deadline. A failure is logged, returned and
+// kept for the retries; a success drops what waited for the person that it
+// supersedes.
+func (r *Recorder) record(ctx context.Context, username string, e event) error {
 	if !r.active() {
-		return
+		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -184,19 +212,19 @@ func (r *Recorder) record(ctx context.Context, username string, e event) {
 	cancel()
 	if err == nil {
 		r.settle(username, e)
-		return
+		return nil
 	}
 	r.warn(e.kind, err)
-	if errors.Is(err, ErrNameHeld) {
-		return // a retry can't change it
+	if !errors.Is(err, ErrNameHeld) { // a retry can't change that
+		r.enqueue(username, e)
 	}
-	r.enqueue(username, e)
+	return err
 }
 
 // do applies events, in order, in one write.
 func (r *Recorder) do(ctx context.Context, username string, events []event, retry bool) error {
 	if len(events) == 1 && events[0].del {
-		_, err := r.Store.DeleteReserved(ctx, username)
+		_, err := r.Store.DeleteReserved(ctx, username, events[0].owner)
 		return err
 	}
 	err := r.Store.Upsert(ctx, username, func(cur *Person) *Person {

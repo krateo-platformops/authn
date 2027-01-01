@@ -67,6 +67,8 @@ type LookupOptions struct {
 	MappingIndex *resolvers.MappingIndex
 	// Client reads the session Secrets; nil is built from the rest config.
 	Client kubernetes.Interface
+	// Owners reads the Person objects' owners; nil when people.keepOwner is off.
+	Owners storage.OwnersReader
 	// Configured reports whether authn signs people in from an issuer; nil reads
 	// the configs (resolvers.IssuerResolver).
 	Configured func(ctx context.Context, strategy storage.Strategy, issuer string) (bool, error)
@@ -163,7 +165,7 @@ func (r *lookupRoute) lookup(ctx context.Context, who kubeconfig.Claimant) (kube
 			return kubeconfig.IdentityNames{}, err
 		}
 	}
-	return kubeconfig.NamesOf(ctx, cli, ns, who)
+	return kubeconfig.NamesOf(ctx, cli, ns, r.opts.Owners, who)
 }
 
 // readIdentity reads the identity asked about. One that names no

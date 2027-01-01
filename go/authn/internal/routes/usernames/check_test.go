@@ -61,6 +61,10 @@ type lookup struct {
 	reads       int
 }
 
+func (*lookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (l *lookup) SessionSecret(context.Context, string) (*corev1.Secret, error) {
 	l.reads++
 	return l.secret, l.err

@@ -43,8 +43,18 @@ type namesLookup struct {
 	provisioned bool
 	bound       bool
 	err         error
+	// owner is what the Person object says, or why it can't be read.
+	owner    storage.Owner
+	ownerErr error
 
 	asked []string
+}
+
+func (n *namesLookup) Owner(context.Context, string) (storage.Owner, error) {
+	if n.owner != (storage.Owner{}) || n.ownerErr != nil {
+		n.asked = append(n.asked, "owner")
+	}
+	return n.owner, n.ownerErr
 }
 
 func (n *namesLookup) SessionSecret(context.Context, string) (*corev1.Secret, error) {

@@ -37,8 +37,18 @@ type fakeLookup struct {
 	provisioned bool
 	bound       bool
 	err         error
+	// owner is what the Person object says, or why it can't be read.
+	owner    storage.Owner
+	ownerErr error
 
 	asked []string
+}
+
+func (f *fakeLookup) Owner(context.Context, string) (storage.Owner, error) {
+	if f.owner != (storage.Owner{}) || f.ownerErr != nil {
+		f.asked = append(f.asked, "owner")
+	}
+	return f.owner, f.ownerErr
 }
 
 func (f *fakeLookup) SessionSecret(_ context.Context, _ string) (*corev1.Secret, error) {

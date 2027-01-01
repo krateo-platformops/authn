@@ -32,6 +32,10 @@ type lookup struct {
 	err     error
 }
 
+func (*lookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (l *lookup) SessionSecret(_ context.Context, username string) (*corev1.Secret, error) {
 	return l.secrets[username], l.err
 }
