@@ -128,6 +128,7 @@ func Unblock(ctx context.Context, s Store, username string, hasSession, hasReser
 			return nil
 		}
 		next := *cur
+		next.bare() // an object from an older version can still have them
 		switch {
 		case hasSession:
 			next.State = Active

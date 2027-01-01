@@ -30,9 +30,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
@@ -114,8 +116,12 @@ type Person struct {
 	// that doesn't say.
 	SignInEnded Ended
 	// IssuedGroups are the groups of the last session credential, as issued,
-	// without authn's marks; empty unless the option is on.
+	// without authn's marks. Nil means not known (the option is off, say); an
+	// empty list that isn't nil means that there was none.
 	IssuedGroups []string
+	// GroupsIncomplete: a group isn't in IssuedGroups, because it is too long or
+	// one too many. Never set without the list.
+	GroupsIncomplete bool
 	// Account is the oidc account of the last sign-in; zero unless the option is on.
 	Account Account
 	// RetiredAt is when the username was retired, "" when it isn't (Retired).
@@ -165,21 +171,33 @@ func IsMark(group string) bool {
 	return strings.HasPrefix(group, "krateo:principal:") || strings.HasPrefix(group, userinfo.ReservedGroupPrefix)
 }
 
-// IssuedGroups is the list the object keeps for groups: authn's marks left
-// out, a group longer than MaxGroupLen left out, at most MaxGroups, in order. Nil
-// when nothing is left.
-func IssuedGroups(groups []string) []string {
-	var out []string
+// IssuedGroups is the list the object keeps for groups, which are known: authn's
+// marks left out, a group longer than MaxGroupLen left out, at most MaxGroups, in
+// order. It is empty and never nil when nothing is left. incomplete is whether a
+// group of the person was left out or cut; a mark or an empty string is none.
+// The length is in characters, as the CRD counts it.
+func IssuedGroups(groups []string) (out []string, incomplete bool) {
+	out = []string{}
 	for _, g := range groups {
-		if g == "" || IsMark(g) || len(g) > MaxGroupLen {
-			continue
+		switch {
+		case g == "" || IsMark(g):
+		case utf8.RuneCountInString(g) > MaxGroupLen || len(out) == MaxGroups:
+			incomplete = true
+		default:
+			out = append(out, g)
 		}
-		if len(out) == MaxGroups {
-			break
-		}
-		out = append(out, g)
 	}
-	return out
+	return out, incomplete
+}
+
+// forgetGroups makes the groups unknown.
+func (p *Person) forgetGroups() { p.IssuedGroups, p.GroupsIncomplete = nil, false }
+
+// sameGroups reports whether a and b say the same about the groups. Not known
+// and none are two different things, which slices.Equal takes for one.
+func sameGroups(a, b *Person) bool {
+	return (a.IssuedGroups == nil) == (b.IssuedGroups == nil) &&
+		slices.Equal(a.IssuedGroups, b.IssuedGroups) && a.GroupsIncomplete == b.GroupsIncomplete
 }
 
 // Retired reports whether the username is retired: only the name is kept, and
@@ -191,7 +209,8 @@ func (p *Person) Retired() bool { return p != nil && p.RetiredAt != "" }
 // again.
 func (p *Person) bare() {
 	if p.State == Blocked {
-		p.IssuedGroups, p.Account = nil, Account{}
+		p.forgetGroups()
+		p.Account = Account{}
 	}
 }
 
@@ -412,7 +431,11 @@ func fromObject(u *unstructured.Unstructured) (*Person, error) {
 			p.SignInEnded = EndedYes
 		}
 	}
+	// Nil when it is missing or no list of strings, and not nil when it is empty.
 	p.IssuedGroups, _, _ = unstructured.NestedStringSlice(u.Object, "status", "issuedGroups")
+	if p.IssuedGroups != nil {
+		p.GroupsIncomplete, _, _ = unstructured.NestedBool(u.Object, "status", "issuedGroupsIncomplete")
+	}
 	p.Account = Account{Issuer: str("status", "account", "issuer"), ID: str("status", "account", "id")}
 	if v, found, _ := unstructured.NestedFieldNoCopy(u.Object, "status", "retiredAt"); found {
 		// Whatever it holds: a value that can't be read is a retired one too.
@@ -458,12 +481,15 @@ func toObject(namespace, name string, p *Person, existing *unstructured.Unstruct
 	if p.SignInEnded != EndedUnknown {
 		status["signInEnded"] = p.SignInEnded == EndedYes
 	}
-	if len(p.IssuedGroups) > 0 {
+	if p.IssuedGroups != nil {
 		gs := make([]any, len(p.IssuedGroups))
 		for i, g := range p.IssuedGroups {
 			gs[i] = g
 		}
 		status["issuedGroups"] = gs
+		if p.GroupsIncomplete {
+			status["issuedGroupsIncomplete"] = true
+		}
 	}
 	if p.Account != (Account{}) {
 		status["account"] = map[string]any{"issuer": p.Account.Issuer, "id": p.Account.ID}

@@ -306,9 +306,10 @@ people:
   namespace: ""
   # Also write status.issuedGroups: the groups issued with the last session credential, as authn issued them (after
   # onlyAllowedGroups and every check, without authn's own krateo:principal and krateo:loa marks), at most 256 groups of
-  # at most 256 characters. Valid at most until status.credentialUntil: not what the identity provider says today, and
-  # no answer to whether somebody may do something now. Off (the default): the list is not written, and an existing one is removed at the
-  # next write. Needs people.namespace.
+  # at most 256 characters. Renewed only by a sign-in and valid at most until status.credentialUntil: not what the identity provider says
+  # today, and no answer to whether somebody may do something now. An empty list: there was no group. Missing: unknown.
+  # status.issuedGroupsIncomplete is true beside it when a group was too long or one too many; it needs the authn-crds chart of this
+  # version first. Off (the default): neither is written, and existing ones are removed at the next write. Needs people.namespace.
   includeGroups: false
   # Also write status.account: the issuer and the account id (sub) of the last sign-in, for oidc sign-ins only, so that a rule can tell
   # a different account with the same username. Personal data: give the reader Role only to who needs it. Off (the default): not written,

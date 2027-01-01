@@ -35,8 +35,9 @@ const MaxPending = 1024
 type Recorder struct {
 	Store Store
 	Log   zerolog.Logger
-	// IncludeGroups writes status.issuedGroups (the chart's
-	// people.includeGroups). Off, an existing value is removed at the next write.
+	// IncludeGroups writes status.issuedGroups and issuedGroupsIncomplete (the
+	// chart's people.includeGroups). Off, existing values are removed at the next
+	// write.
 	IncludeGroups bool
 	// IncludeAccount writes status.account (the chart's people.includeAccount).
 	// Off, an existing value is removed at the next write.
@@ -103,7 +104,8 @@ func (r *Recorder) warn(what string, err error) {
 // came between the sign-in and this record is seen by it. A Blocked object
 // keeps its state and its validAfter.
 func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal string, arrived, credentialUntil time.Time, groups []string, claim string) {
-	issued, account := IssuedGroups(groups), AccountOf(claim)
+	issued, incomplete := IssuedGroups(groups)
+	account := AccountOf(claim)
 	r.record(ctx, username, event{kind: "sign-in", apply: func(cur *Person, retry bool) *Person {
 		next := Person{}
 		if cur != nil {
@@ -120,7 +122,8 @@ func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal s
 		next.Strategy, next.Principal = strategy, principal
 		next.CredentialUntil = Stamp(credentialUntil)
 		next.SignInEnded = endedAt(arrived, next.ValidAfter)
-		next.IssuedGroups, next.Account = issued, account
+		next.IssuedGroups, next.GroupsIncomplete = issued, incomplete
+		next.Account = account
 		return &next
 	}})
 }
@@ -215,7 +218,7 @@ func (r *Recorder) do(ctx context.Context, username string, events []event, retr
 			return nil
 		}
 		if !r.IncludeGroups {
-			next.IssuedGroups = nil
+			next.forgetGroups()
 		}
 		if !r.IncludeAccount {
 			next.Account = Account{}

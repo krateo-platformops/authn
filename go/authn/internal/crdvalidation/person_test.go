@@ -76,6 +76,25 @@ func TestPersonValidation(t *testing.T) {
 			require.Error(t, create(person("p-toomany", "gus", map[string]any{"state": "Active", "issuedGroups": groupsOf(257, 1)})), "257 groups")
 			require.Error(t, create(person("p-toolong", "gwen", map[string]any{"state": "Active", "issuedGroups": groupsOf(1, 257)})), "a 257-character group")
 
+			// None and not known are two different things, also once stored.
+			require.NoError(t, create(person("p-nogroup", "gil", map[string]any{"state": "Active", "issuedGroups": []any{}})), "no group")
+			require.NoError(t, create(person("p-cut", "gwyn", map[string]any{"state": "Active", "issuedGroups": []any{"devs"}, "issuedGroupsIncomplete": true})))
+			for name, want := range map[string]map[string]any{
+				"p-active":  {},
+				"p-nogroup": {"issuedGroups": []any{}},
+				"p-cut":     {"issuedGroups": []any{"devs"}, "issuedGroupsIncomplete": true},
+			} {
+				stored, err := client.Get(ctx, name, metav1.GetOptions{})
+				require.NoError(t, err)
+				got := map[string]any{}
+				for _, field := range []string{"issuedGroups", "issuedGroupsIncomplete"} {
+					if v, found, _ := unstructured.NestedFieldNoCopy(stored.Object, "status", field); found {
+						got[field] = v
+					}
+				}
+				require.Equal(t, want, got, name)
+			}
+
 			// account: both parts, bounded.
 			account := func(name string, a map[string]any) error {
 				return create(person(name, "u-"+name, map[string]any{"state": "Active", "account": a}))

@@ -411,7 +411,9 @@ in the background after a failure, and reconciled from the session Secrets by th
 then, and for as long as the leader is not running, a missing object does **not** mean the person has not signed in:
 read `Active` or `Blocked` as a fact and a missing object as "unknown". A rule may act on the object, since only authn writes it, but it is no answer to whether somebody may do something now: it is a copy
 of what authn knows, written after the credential was issued, and the token and the certificate are the answer. `issuedGroups`, when on, are the groups as issued at the last
-sign-in, valid at most until `credentialUntil`, not what the identity provider says today.
+sign-in, renewed only by a sign-in, valid at most until `credentialUntil`, not what the identity provider says today. `[]` means that
+there was no group, and a missing `issuedGroups` means unknown, never "no group". Look at `issuedGroupsIncomplete` too: when it is `true`, a
+group that isn't in the list may still have been issued.
 
 The admission policy needs Kubernetes 1.30 or later and an installed Person CRD; with the CRD missing every write
 fails and is logged. A removal process needs its own `delete` right on `people`: the policy leaves a delete by

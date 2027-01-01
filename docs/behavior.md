@@ -2159,9 +2159,15 @@ name, in one place that a reader can list: `kubectl get people -n <namespace> -l
 - `status.issuedGroups`, **only with `people.includeGroups: true`** (default false): exactly the groups issued with
   the last session credential, after `onlyAllowedGroups` and every check, without authn's own `krateo:principal:*` and
   `krateo:loa:*` marks. **They are as issued at the last sign-in, valid at most until `credentialUntil`, and not what
-  the identity provider says today.** At most 256 groups of at most 256 characters (a longer group is left out, the
-  257th and later are cut). A step-up never changes it. With the option off a value that is there is removed at the
-  next write.
+  the identity provider says today.** Only a sign-in renews them, a step-up never changes them, and the object doesn't
+  say when the sign-in was. `[]` means that there was no group. **Missing means unknown**: the option is off, the
+  object is `Reserved`, `Blocked` or retired, an older authn wrote it and nothing has written it since, or the session
+  Secret doesn't say when its credential ends and its certificate can't be read (a list that is there then stays as it
+  is). With the option off a value that is there is removed at the next write.
+- `status.issuedGroupsIncomplete`, only beside `issuedGroups`: `true` when a group of the person is not in the list. The
+  list has at most 256 groups of at most 256 characters: a longer group is left out, the 257th and later are cut. With
+  `[]` it means that the person had groups and none fits. authn's own marks don't count. It is never `false`: when it is
+  missing the list is complete, except on an object that an authn without this field wrote last.
 - `status.account`, **only with `people.includeAccount: true`** (default false): `issuer` and `id`, the account at the
   identity provider that last signed in with this name, for oidc sign-ins only. A rule that prepares something for a new
   person can compare it to notice a different account with the same username. A sign-in with another strategy removes it,
@@ -2170,8 +2176,8 @@ name, in one place that a reader can list: `kubectl get people -n <namespace> -l
 - `status.retiredAt`: since when the username is [retired](#retiring-a-username). Such an object is `Blocked`, has nothing
   else in its status, and authn never changes it again. The labels stay: `authn.krateo.io/username-label`, by which a rule
   finds what belongs to the name, and the one with the state.
-- A `Blocked` object has neither `issuedGroups` nor `account`: they go with the block, and come back with the next
-  sign-in, or the next reconcile, after an unblock.
+- A `Blocked` object has neither `issuedGroups` (nor `issuedGroupsIncomplete`) nor `account`: they go with the block,
+  and come back with the next sign-in, or the next reconcile, after an unblock.
 - No last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no credential, no
   address.
 - There is **no status subresource**: the label and the status are written in one update, so a reader never sees a

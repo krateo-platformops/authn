@@ -772,7 +772,7 @@
         "includeGroups": {
           "type": "boolean",
           "title": "Include groups",
-          "description": "Also write status.issuedGroups: the groups issued with the last session credential, without authn's own marks, at most 256 of at most 256 characters. As issued at the last sign-in, valid at most until credentialUntil; not what the identity provider says today. Off: not written, and an existing list is removed at the next write. Rendered as AUTHN_PEOPLE_INCLUDE_GROUPS."
+          "description": "Also write status.issuedGroups: the groups issued with the last session credential, without authn's own marks, at most 256 of at most 256 characters. As issued at the last sign-in, renewed only by a sign-in, valid at most until credentialUntil; not what the identity provider says today. An empty list: no group; missing: unknown. status.issuedGroupsIncomplete is true beside it when a group was too long or one too many. Off: neither is written, and existing ones are removed at the next write. Rendered as AUTHN_PEOPLE_INCLUDE_GROUPS."
         },
         "includeAccount": {
           "type": "boolean",
