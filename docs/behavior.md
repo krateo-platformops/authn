@@ -2162,6 +2162,8 @@ name, in one place that a reader can list: `kubectl get people -n <namespace> -l
   person can compare it to notice a different account with the same username. A sign-in with another strategy removes it,
   a step-up never changes it, and an id that is too long (issuer 1024, id 255 characters) or has control characters is
   left out, never cut. With the option off a value that is there is removed at the next write.
+- `status.retiredAt`: since when the username is [retired](#retiring-a-username). Such an object is `Blocked`, has nothing
+  else in its status, and authn never changes it again.
 - A `Blocked` object has neither `issuedGroups` nor `account`: they go with the block, and come back with the next
   sign-in, or the next reconcile, after an unblock.
 - No last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no credential, no
@@ -2303,7 +2305,9 @@ step-up Secret, the delegated Secrets issued for the person, and a reservation o
   the reconcile makes an object `Blocked` from a blocked Secret and gives a Secret the annotation its `Blocked` object
   has and it lacks, for a session with a valid-after of that moment, never the other way round; a blocked reservation is no plain reservation any more (release leaves it). With
   no Secret and no `people.namespace` there is nowhere to record the block: `409 PeopleNamespaceNotSet`.
-- The answer is `200 {"ended": …, "blocked": …, "held": …}` (`held`: a reservation still holds the name). A failure
+- The answer is `200 {"ended": …, "blocked": …, "held": …}` (`held`: a reservation still holds the name). With `block: true`
+  it also has `alreadyBlocked`: whether the person was blocked before this call, by whomever. Of two calls at the same moment
+  exactly one gets `false`, and a repeat after a lost answer gets `true`. A failure
   after the first write is `503` and **repeating the call finishes the job**. Repeat until `200`, and report a person as
   ended or blocked only then: after a `503` the block can be recorded while a Secret still has its credential and its
   old valid-after, so a consumer still serves the person.
@@ -2385,6 +2389,36 @@ The block stays when the `User` is deleted, so an account created again under th
 stays blocked by its annotation, and blocked people who have none (the object was the only record) can sign in. **A
 missing Person kind** (the CRD is not installed) counts as "nobody is blocked", with a warning in the log (at most one a
 minute).
+
+### Retiring a username
+
+`POST /usernames/retire`, on the internal listener, is the last step for a person who is gone: **authn keeps only the name, and
+a retired name isn't given to anybody again.** A service may call it only if its `ServiceAccount` mapping sets
+`spec.usernameRetire.allowed: true`. It is not served until the audit library has an action for it.
+
+- **What it needs.** The person is blocked (`POST /sessions/end` with `block: true`), every Secret of the username carries the
+  `claimant`'s claim, and everything issued to the person has ended: the latest valid-after plus the longest lifetime authn gives
+  a token or a credential now, and the end of every stored credential. Before that it is `409 NotEndedYet`, usually with
+  `notBefore`. Anything that can't be read is `503`, and nothing is written. A username nobody signed in with can be retired
+  too; then there is no Secret that says whose it is, and the `claimant` isn't compared with anything.
+- **What it does.** It writes the `Person` object first (`state: Blocked`, `retiredAt`, nothing else), takes the name off the list of
+  blocked people, and deletes the session Secret under each of its names, the step-up Secret, a reservation and the delegated
+  Secrets, each with its uid and resourceVersion as preconditions. What is not the person's is left alone. After a `503` a
+  repeat finishes it, and a username that is retired already is answered `200` again.
+- **From then on** every sign-in with the name is refused, whichever way: a person's with `403 AccountBlocked`, a service's with
+  `403 UsernameUnavailable`. `/usernames/check` answers `name_claimed` with `"retired": true`, `/usernames/reserve` is `409
+  NameClaimed`, and release and unblock are `409 NameRetired`. A move is refused as for any blocked person. authn's reconcile leaves the
+  object as it is, and the admission policy lets nobody delete it, as for every `Blocked` one.
+- **A blocked name is taken** too: when no Secret says whose it is, `/usernames/check` and `/usernames/reserve` answer as for a name
+  another identity holds. Where a Secret says whose it is, the block changes nothing in their answers.
+
+**Taking back a retired name** is an administrator's work by hand: delete the ValidatingAdmissionPolicyBinding
+`<release>-people-writers`, delete the `Person` object, and run `helm upgrade` so that the binding is there again. In between the
+policy protects no object of that namespace.
+
+**Restoring the people namespace from a backup**, in this order: the CRDs (`authn-crds`), the namespace and its `Person` objects
+as they were saved, then the `authn` chart, whose policy lets nobody but authn write them. This holds for blocked people as
+well: for one without a session Secret the object is the only record of the block.
 
 ### Expired credentials are stripped, never deleted
 A person's session Secret, `<username>-clientconfig`, holds the credential (the client

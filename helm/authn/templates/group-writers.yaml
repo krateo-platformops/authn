@@ -114,14 +114,14 @@ Every value that reaches an expression is a string of the values, limited by the
 {{- $users := dict "name" "users" "group" "basic.authn.krateo.io" "resource" "users" "kind" "User"
   "unchanged" (printf "%s && object.spec.passwordRef == oldObject.spec.passwordRef && !(has(oldObject.spec.disabled) && oldObject.spec.disabled && !(has(object.spec.disabled) && object.spec.disabled))" $same) }}
 {{- /* What a mapping gives is its whole spec but the display name: groups, whom it is for, and what it may ask authn to do. */}}
-{{- $fields := list "serviceAccountRef" "principal" "delegation" "clientAssertion" "usernameCheck" "usernameLookup" "usernameReserve" "sessionEnd" }}
+{{- $fields := list "serviceAccountRef" "principal" "delegation" "clientAssertion" "usernameCheck" "usernameLookup" "usernameReserve" "usernameRetire" "sessionEnd" }}
 {{- $eq := list $same }}
 {{- range $fields }}
 {{- $eq = append $eq (printf "(has(object.spec.%[1]s) ? dyn(object.spec.%[1]s) : dyn(null)) == (has(oldObject.spec.%[1]s) ? dyn(oldObject.spec.%[1]s) : dyn(null))" .) }}
 {{- end }}
 {{- /* What a mapping may ask authn to do, after or (without mayTakeAway) before the write: each needs an entry with it in mappingRights. */}}
 {{- $rights := list }}
-{{- range list "clientAssertion" "delegation" "sessionEnd" "usernameCheck" "usernameLookup" "usernameReserve" }}
+{{- range list "clientAssertion" "delegation" "sessionEnd" "usernameCheck" "usernameLookup" "usernameReserve" "usernameRetire" }}
 {{- $rights = append $rights (printf "(has(object.spec.%[1]s) || (!variables.takesAway && oldObject != null && has(oldObject.spec.%[1]s)) ? ['%[1]s'] : [])" .) }}
 {{- end }}
 {{- $mappings := dict "name" "mappings" "group" "serviceaccount.authn.krateo.io" "resource" "serviceaccounts" "kind" "ServiceAccount mapping" "unchanged" (join " && " $eq) "rights" (join " + " $rights) }}

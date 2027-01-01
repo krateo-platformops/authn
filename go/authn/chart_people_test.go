@@ -120,6 +120,37 @@ func TestChartPeoplePolicyNamesAuthnsServiceAccount(t *testing.T) {
 	assert.Contains(t, string(b), "Deny")
 }
 
+// Nobody deletes a Blocked object, so nobody deletes a retired one, which is
+// Blocked: authn and every administrator included. What the expressions decide is
+// tested on a real apiserver (hack/people-policy).
+func TestChartPeoplePolicyDeletes(t *testing.T) {
+	out, err := renderChart(t, "people.namespace=people")
+	require.NoError(t, err, out)
+	var policy struct {
+		Spec struct {
+			Validations []struct {
+				Expression string `json:"expression"`
+			} `json:"validations"`
+		} `json:"spec"`
+	}
+	for _, d := range docs(t, out) {
+		if k, _, _ := meta(d); k == "ValidatingAdmissionPolicy" {
+			b, _ := yaml.Marshal(d)
+			require.NoError(t, yaml.Unmarshal(b, &policy))
+		}
+	}
+	var got []string
+	for _, v := range policy.Spec.Validations {
+		got = append(got, v.Expression)
+	}
+	assert.Equal(t, []string{
+		`request.operation == 'DELETE' ? (request.userInfo.username != "system:serviceaccount:default:authn" || ` +
+			`(has(oldObject.status) && has(oldObject.status.state) && oldObject.status.state == 'Reserved')) : request.userInfo.username == "system:serviceaccount:default:authn"`,
+		`request.operation != 'DELETE' || !(has(oldObject.status) && has(oldObject.status.state) && oldObject.status.state == 'Blocked') ` +
+			`|| request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'`,
+	}, got)
+}
+
 // An older Kubernetes has no ValidatingAdmissionPolicy: the chart says so
 // rather than leave the objects unprotected.
 func TestChartPeopleNeedsKubernetes130(t *testing.T) {

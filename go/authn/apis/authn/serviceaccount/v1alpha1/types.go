@@ -70,6 +70,13 @@ type ServiceAccountSpec struct {
 	// +optional
 	SessionEnd *SessionEnd `json:"sessionEnd,omitempty"`
 
+	// UsernameRetire lets this service retire the username of a blocked person,
+	// through POST /usernames/retire on authn's internal listener (an
+	// identity-lifecycle controller, for one): only the name is kept, and nobody
+	// gets it. Omitted, or allowed false: the service can't.
+	// +optional
+	UsernameRetire *UsernameRetire `json:"usernameRetire,omitempty"`
+
 	// ClientAssertion lets this service authenticate at POST /delegate/token,
 	// on authn's internal listener, with a JWT it signs (RFC 7523 private_key_jwt)
 	// instead of its ServiceAccount token: a gateway whose built-in token
@@ -105,6 +112,12 @@ type UsernameLookup struct {
 
 // SessionEnd is a service's opt-in to end and block people's sign-ins.
 type SessionEnd struct {
+	// Allowed opts the service in.
+	Allowed bool `json:"allowed"`
+}
+
+// UsernameRetire is a service's opt-in to retire usernames.
+type UsernameRetire struct {
 	// Allowed opts the service in.
 	Allowed bool `json:"allowed"`
 }

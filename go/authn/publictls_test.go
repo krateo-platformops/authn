@@ -71,7 +71,7 @@ func TestPublicTLSPortsServeThePublicSurface(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, "the plain port stays")
 		assert.JSONEq(t, plain, jwks, "%s: the same public keys", name)
 
-		for _, path := range []string{"/usernames/check", "/usernames/release", "/sessions/end", "/sessions/unblock"} {
+		for _, path := range []string{"/usernames/check", "/usernames/release", "/usernames/retire", "/sessions/end", "/sessions/unblock"} {
 			code, _ = answerOf(t, c, http.MethodPost, base+path)
 			assert.Equal(t, http.StatusNotFound, code, "%s serves %s", name, path)
 		}

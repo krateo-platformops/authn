@@ -1,6 +1,7 @@
 package usernames
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/routes/auth/serviceaccount"
 	"github.com/krateo-platformops/authn/internal/status"
 	"github.com/rs/zerolog"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
 )
 
@@ -39,6 +41,7 @@ const (
 	CauseNameHeldLegacy            status.CauseType = "NameHeldLegacy"            // 409: a pre-claims Secret
 	CauseNameProvisioned           status.CauseType = "NameProvisioned"           // 409: an administrator's identity
 	CauseNameBound                 status.CauseType = "NameBound"                 // 409: a binding already names it
+	CauseNameRetired               status.CauseType = "NameRetired"               // 409: release, the username is retired
 	CauseNameInUse                 status.CauseType = "NameInUse"                 // 409: release, the account has signed in
 )
 
@@ -167,9 +170,9 @@ func (r *reservation) Handler() http.HandlerFunc {
 
 		var res kubeconfig.Reservation
 		if r.release() {
-			res, err = kubeconfig.ReleaseUsername(req.Context(), lookup, store, r.opts.Naming, username, who)
+			res, err = r.releaseName(req.Context(), lookup, store, username, who)
 		} else {
-			res, err = kubeconfig.ReserveUsername(req.Context(), lookup, store, r.opts.Naming, r.opts.RefusedNames, *log, username, who, now())
+			res, err = r.reserveName(req.Context(), lookup, store, *log, username, who, now())
 		}
 		if err != nil {
 			if cause, code, refused := refusalCause(err); refused {
@@ -207,6 +210,60 @@ func (r *reservation) Handler() http.HandlerFunc {
 	}
 }
 
+// errRetired is a release's refusal of a retired username.
+var errRetired = errors.New("the username is retired")
+
+// releaseName is kubeconfig.ReleaseUsername for a username that isn't retired.
+func (r *reservation) releaseName(ctx context.Context, lookup kubeconfig.NameLookup, store kubeconfig.ReservationStore, username string, who kubeconfig.Claimant) (kubeconfig.Reservation, error) {
+	if r.opts.Persons != nil {
+		_, retired, err := r.opts.Persons.State(ctx, username)
+		if err != nil {
+			return kubeconfig.Reservation{}, err
+		}
+		if retired {
+			return kubeconfig.Reservation{}, kubeconfig.Refused(kubeconfig.RefusalClaimed, errRetired)
+		}
+	}
+	return kubeconfig.ReleaseUsername(ctx, lookup, store, r.opts.Naming, username, who)
+}
+
+// reserveName is kubeconfig.ReserveUsername for a username that isn't taken by
+// what its Person object says (Options.check). It asks before, and again after a
+// reservation was created: one that was blocked or retired in between gives the
+// reservation back.
+func (r *reservation) reserveName(ctx context.Context, lookup kubeconfig.NameLookup, store kubeconfig.ReservationStore, log zerolog.Logger, username string, who kubeconfig.Claimant, now time.Time) (kubeconfig.Reservation, error) {
+	if r.opts.Persons == nil {
+		return kubeconfig.ReserveUsername(ctx, lookup, store, r.opts.Naming, r.opts.RefusedNames, log, username, who, now)
+	}
+	found, err := kubeconfig.CheckUsernameDetail(ctx, lookup, r.opts.Naming, r.opts.RefusedNames, username, who.Claim())
+	if err != nil {
+		return kubeconfig.Reservation{}, err
+	}
+	taken, _, err := r.opts.taken(ctx, username, found)
+	if err != nil {
+		return kubeconfig.Reservation{}, err
+	}
+	if taken {
+		return kubeconfig.Reservation{}, kubeconfig.NameTaken()
+	}
+	res, err := kubeconfig.ReserveUsername(ctx, lookup, store, r.opts.Naming, r.opts.RefusedNames, log, username, who, now)
+	if err != nil || !res.Changed {
+		return res, err
+	}
+	taken, _, err = r.opts.Persons.State(ctx, username)
+	if err == nil && !taken {
+		return res, nil
+	}
+	if derr := store.Delete(ctx, res.Name, res.UID, res.ResourceVersion); derr != nil && !apierrors.IsNotFound(derr) {
+		return res, derr
+	}
+	if err != nil {
+		res.Changed, res.Held = false, false
+		return res, err
+	}
+	return kubeconfig.Reservation{}, kubeconfig.NameTaken()
+}
+
 func (r *reservation) verb() string {
 	if r.release() {
 		return "released"
@@ -217,6 +274,9 @@ func (r *reservation) verb() string {
 // refusalCause is the 409 cause of a refusal of the name, whether the name
 // guard's (a Refusal) or a release's own.
 func refusalCause(err error) (status.CauseType, int, bool) {
+	if errors.Is(err, errRetired) {
+		return CauseNameRetired, http.StatusConflict, true
+	}
 	if errors.Is(err, kubeconfig.ErrInUse) {
 		return CauseNameInUse, http.StatusConflict, true
 	}

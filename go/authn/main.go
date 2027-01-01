@@ -476,6 +476,8 @@ func main() {
 		Naming:                 naming,
 		People:                 comps.People,
 		Blocks:                 comps.Blocks,
+		Persons:                comps.Persons,
+		PersonsNamespace:       *peopleNamespace,
 		BlockedList:            comps.BlockedList,
 	}
 	if n := len(audienceExchange.Audiences); n > 0 {

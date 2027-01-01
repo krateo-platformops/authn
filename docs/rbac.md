@@ -302,8 +302,8 @@ groups:
   only objects without a group. If several entries match a writer and the name, each group needs one that covers it.
 - **`protected`:** a beginning never covers one of these, only its exact name in `groups` does. `/admins` stands for `admins`,
   `/admins` and everything below, in any case; `/org/leads` also for `leads`.
-- **`mappingRights`:** a mapping may have `clientAssertion`, `delegation`, `sessionEnd`, `usernameCheck`, `usernameLookup` or
-  `usernameReserve` only if they are listed here.
+- **`mappingRights`:** a mapping may have `clientAssertion`, `delegation`, `sessionEnd`, `usernameCheck`, `usernameLookup`,
+  `usernameReserve` or `usernameRetire` only if they are listed here.
 - **`mayTakeAway`** (default `false`): the writer owns every object in `names`, and may take away groups and mapping rights it may not
   give. Only what the object has after the write is checked, not what it had before. It still can't give anything that isn't in its
   entry. Don't set it on an entry whose `names` cover objects of others.

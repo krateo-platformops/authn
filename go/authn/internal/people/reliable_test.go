@@ -529,7 +529,7 @@ func TestABlockedPersonHasNeitherGroupsNorAccount(t *testing.T) {
 	}
 	pass()
 	has(true, "active")
-	_, err := Block(ctx, st, "alice", "2026-12-23T10:00:00Z")
+	_, _, err := Block(ctx, st, "alice", "2026-12-23T10:00:00Z")
 	require.NoError(t, err)
 	has(false, "blocked")
 

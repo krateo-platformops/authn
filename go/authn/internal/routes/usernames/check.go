@@ -105,6 +105,9 @@ type Response struct {
 	// another's name and for a request with no claimant. A claim alone doesn't
 	// mean signed in.
 	SignedIn *bool `json:"signedIn,omitempty"`
+	// Retired is whether the username is retired: nobody gets it, whatever
+	// claimant the request carries. Omitted when it isn't.
+	Retired bool `json:"retired,omitempty"`
 }
 
 // Options configures the route.
@@ -133,6 +136,15 @@ type Options struct {
 	// released one (a Reserved object only); nil writes none. A failure never
 	// fails the call.
 	People PersonRecorder
+	// Persons says what the Person object says of a username; nil (no
+	// people.namespace): nothing.
+	Persons PersonReader
+}
+
+// PersonReader reads whether a username is blocked, and retired
+// (internal/people.Blocker). A read that fails is an error: it can't tell.
+type PersonReader interface {
+	State(ctx context.Context, username string) (blocked, retired bool, err error)
 }
 
 // PersonRecorder is what a reserve and a release do to the Person object
@@ -197,7 +209,7 @@ func (r *route) Handler() http.HandlerFunc {
 				return
 			}
 		}
-		found, err := kubeconfig.CheckUsernameDetail(req.Context(), lookup, r.opts.Naming, r.opts.RefusedNames, username, expected)
+		found, retired, err := r.opts.check(req.Context(), lookup, username, expected)
 		why, claimedBy := found.Unavailable, found.ClaimedBy
 		if err != nil {
 			// Fail closed: the caller can't know, so it treats the name as
@@ -215,8 +227,40 @@ func (r *route) Handler() http.HandlerFunc {
 		log.Info().Bool("available", why == "").Str("reason", string(why)).Msg("username checked")
 		wri.Header().Set("Content-Type", "application/json")
 		wri.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(wri).Encode(Response{Available: why == "", Reason: why, ClaimedBy: claimedBy, SignedIn: found.SignedIn})
+		_ = json.NewEncoder(wri).Encode(Response{Available: why == "", Reason: why, ClaimedBy: claimedBy, SignedIn: found.SignedIn, Retired: retired})
 	}
+}
+
+// check is kubeconfig.CheckUsernameDetail with what the Person object says
+// (taken): a name taken by that is answered as one that another identity holds.
+func (o Options) check(ctx context.Context, lookup kubeconfig.NameLookup, username, expected string) (kubeconfig.NameCheck, bool, error) {
+	found, err := kubeconfig.CheckUsernameDetail(ctx, lookup, o.Naming, o.RefusedNames, username, expected)
+	if err != nil {
+		return found, false, err
+	}
+	taken, retired, err := o.taken(ctx, username, found)
+	if err != nil {
+		return kubeconfig.NameCheck{}, false, err
+	}
+	if taken {
+		found = kubeconfig.NameCheck{Unavailable: kubeconfig.UnavailableClaimed}
+		if expected != "" {
+			found.ClaimedBy = kubeconfig.ClaimedByAnother
+		}
+	}
+	return found, retired, nil
+}
+
+// taken is whether username is taken by what its Person object says: retired, or
+// blocked while no Secret (found) says whose it is. Ask it after the Secrets were
+// read: a retire writes the object before it deletes them.
+func (o Options) taken(ctx context.Context, username string, found kubeconfig.NameCheck) (taken, retired bool, err error) {
+	if o.Persons == nil || username == "" {
+		return false, false, nil
+	}
+	blocked, retired, err := o.Persons.State(ctx, username)
+	free := found.Unavailable == "" || found.Unavailable == kubeconfig.UnavailableBound
+	return retired || blocked && free, retired, err
 }
 
 // checkFailed is a check authn could not complete (503): fail closed, the

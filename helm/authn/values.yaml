@@ -570,7 +570,7 @@ groups:
     #   # which groups: groups exactly as they are written in spec.groups, and beginnings of one; neither: only objects without a group
     #   groups: ["admins"]
     #   groupPrefixes: ["example:"]
-    #   # which of these a mapping may have: clientAssertion, delegation, sessionEnd, usernameCheck, usernameLookup, usernameReserve
+    #   # which of these a mapping may have: clientAssertion, delegation, sessionEnd, usernameCheck, usernameLookup, usernameReserve, usernameRetire
     #   mappingRights: []
     #   # true: this writer owns every object in names, and may take away groups and rights it may not give: only
     #   # what the object has after the write is checked. false: it also has to be allowed what the object had before.

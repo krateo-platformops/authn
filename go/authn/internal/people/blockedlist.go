@@ -66,7 +66,7 @@ func ParseListMode(s string) (ListMode, error) {
 }
 
 // BlockedList writes the list of the blocked usernames. It is a copy: the
-// Person objects say who is blocked.
+// Person objects say who is blocked. A retired username isn't in it.
 //
 // Every write reads the list first, then the Person objects, and names the list's
 // resourceVersion when it writes. Who blocks or unblocks changes the Person
@@ -187,7 +187,7 @@ func (l *BlockedList) Has(ctx context.Context, username string) (bool, error) {
 }
 
 // Follow makes the list say of username what the Person object says now: listed
-// when it is Blocked (since at, when it wasn't listed yet), else not. It always
+// when it is Blocked and not retired (since at, when it wasn't listed yet), else not. It always
 // writes, also when the entry is right already (see BlockedList).
 func (l *BlockedList) Follow(ctx context.Context, username string, at time.Time) error {
 	return l.write(ctx, func(entries map[string]string) (bool, error) {
@@ -195,7 +195,7 @@ func (l *BlockedList) Follow(ctx context.Context, username string, at time.Time)
 		if err != nil {
 			return false, err
 		}
-		if p == nil || p.State != Blocked {
+		if p == nil || p.State != Blocked || p.Retired() {
 			delete(entries, username)
 			return true, nil
 		}
@@ -232,7 +232,7 @@ func (l *BlockedList) Compare(ctx context.Context, mayRemove bool) (CompareResul
 		}
 		blocked := map[string]string{}
 		for _, p := range all {
-			if p.State != Blocked {
+			if p.State != Blocked || p.Retired() {
 				continue
 			}
 			// The object doesn't say when it was blocked: valid-after is the

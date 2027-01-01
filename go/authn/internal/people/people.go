@@ -95,6 +95,8 @@ var (
 	// ErrKindMissing: the apiserver doesn't know the Person kind (its CRD isn't
 	// installed): a different answer from "no such object".
 	ErrKindMissing = errors.New("the Person kind is not installed")
+	// ErrRetired: the username is retired. Its object is never written again.
+	ErrRetired = errors.New("the username is retired")
 )
 
 // Person is the object's content, as the status keeps it. The times are RFC 3339
@@ -113,6 +115,8 @@ type Person struct {
 	IssuedGroups []string
 	// Account is the oidc account of the last sign-in; zero unless the option is on.
 	Account Account
+	// RetiredAt is when the username was retired, "" when it isn't (Retired).
+	RetiredAt string
 
 	// UID and ResourceVersion are those of the object read; empty for a new one.
 	UID, ResourceVersion string
@@ -146,6 +150,10 @@ func IssuedGroups(groups []string) []string {
 	}
 	return out
 }
+
+// Retired reports whether the username is retired: only the name is kept, and
+// nobody gets it.
+func (p *Person) Retired() bool { return p != nil && p.RetiredAt != "" }
 
 // bare leaves out what a Blocked person's object doesn't hold: the groups and
 // the account. After an unblock the next sign-in, or the reconcile, writes them
@@ -204,7 +212,7 @@ type Store interface {
 	// apply for the next content, and writes it: a create or an update, both
 	// carrying the labels and the status together. apply returning nil writes
 	// nothing. A write that lost a race is repeated from a fresh read, up to
-	// MaxConflicts times.
+	// MaxConflicts times. A retired object is never written: ErrRetired.
 	Upsert(ctx context.Context, username string, apply func(cur *Person) *Person) error
 	// DeleteReserved deletes username's object only when its state is Reserved,
 	// with its uid and resourceVersion as preconditions. It reports whether it
@@ -260,6 +268,9 @@ func (s *dynStore) Upsert(ctx context.Context, username string, apply func(cur *
 			if cur.Username != username {
 				return kerr.Described("writing the person: the name is held by another username", ErrNameHeld)
 			}
+			if cur.Retired() {
+				return kerr.Described("writing the person: the username is retired", ErrRetired)
+			}
 		}
 		next := apply(cur)
 		if next == nil {
@@ -296,7 +307,7 @@ func (s *dynStore) DeleteReserved(ctx context.Context, username string) (bool, e
 		if err != nil {
 			return false, err
 		}
-		if p.Username != username || p.State != Reserved {
+		if p.Username != username || p.State != Reserved || p.Retired() {
 			return false, nil
 		}
 		uid, rv := k8stypes.UID(p.UID), p.ResourceVersion
@@ -366,6 +377,10 @@ func fromObject(u *unstructured.Unstructured) (*Person, error) {
 	}
 	p.IssuedGroups, _, _ = unstructured.NestedStringSlice(u.Object, "status", "issuedGroups")
 	p.Account = Account{Issuer: str("status", "account", "issuer"), ID: str("status", "account", "id")}
+	if v, found, _ := unstructured.NestedFieldNoCopy(u.Object, "status", "retiredAt"); found {
+		// Whatever it holds: a value that can't be read is a retired one too.
+		p.RetiredAt = fmt.Sprint(v)
+	}
 	if p.Username == "" {
 		return nil, kerr.Described("reading the person: the object has no username", errors.New("malformed person"))
 	}
@@ -397,6 +412,7 @@ func toObject(namespace, name string, p *Person, existing *unstructured.Unstruct
 	for k, v := range map[string]string{
 		"strategy": p.Strategy, "principal": p.Principal,
 		"credentialUntil": p.CredentialUntil, "stepUpUntil": p.StepUpUntil, "validAfter": p.ValidAfter,
+		"retiredAt": p.RetiredAt,
 	} {
 		if v != "" {
 			status[k] = v

@@ -38,12 +38,13 @@ func endedWhileUnderWay(strategy storage.Strategy, limit time.Time, log zerolog.
 }
 
 // checkBlocked refuses a blocked person, before anything is minted. Only a
-// person is looked up: a service identity has no Person object. A read that
+// person is looked up for a block; a retired username (Retired) is refused to a
+// service identity too. A read that
 // fails is refused 503 (fail closed): a person who may be blocked is not signed
 // in on a guess.
 func (g *kubeconfigGenerator) checkBlocked(strategy storage.Strategy, user userinfo.Info, log zerolog.Logger) error {
 	if !isPersonStrategy(strategy) {
-		return nil
+		return g.checkRetired(strategy, user, log)
 	}
 	// The block has two homes: the Person object (people.namespace), read here,
 	// and the annotation on the person's session Secrets, read by the name guard
@@ -60,6 +61,25 @@ func (g *kubeconfigGenerator) checkBlocked(strategy storage.Strategy, user useri
 	case blocked:
 		log.Warn().Str("strategy", string(strategy)).Str("refusal", string(RefusalAccountBlocked)).Msg("sign-in refused: the account is blocked")
 		return refused(RefusalAccountBlocked, status.Refused(status.CauseAccountBlocked, errAccountBlocked))
+	}
+	return nil
+}
+
+// checkRetired refuses a retired username to an identity that isn't a person:
+// nobody gets it. The answer is the one of any name that can't be had.
+func (g *kubeconfigGenerator) checkRetired(strategy storage.Strategy, user userinfo.Info, log zerolog.Logger) error {
+	if g.retired == nil {
+		return nil
+	}
+	retired, err := g.retired.Retired(context.Background(), user.GetUserName())
+	switch {
+	case err != nil:
+		log.Warn().Str("strategy", string(strategy)).Err(err).Msg("sign-in refused: whether the username is retired couldn't be read")
+		return status.CauseError{Code: http.StatusServiceUnavailable, Cause: status.CauseIssuanceFailed,
+			Err: errors.New("the sign-in can't be completed now: try again"), Private: err, RetryAfter: 2 * time.Second}
+	case retired:
+		log.Warn().Str("strategy", string(strategy)).Str("refusal", string(RefusalClaimed)).Msg("sign-in refused: the username is retired")
+		return refused(RefusalClaimed, status.Refused(status.CauseUsernameUnavailable, errUsernameUnavailable))
 	}
 	return nil
 }

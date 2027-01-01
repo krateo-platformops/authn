@@ -193,7 +193,7 @@ func (r *Recorder) do(ctx context.Context, username string, events []event, retr
 		_, err := r.Store.DeleteReserved(ctx, username)
 		return err
 	}
-	return r.Store.Upsert(ctx, username, func(cur *Person) *Person {
+	err := r.Store.Upsert(ctx, username, func(cur *Person) *Person {
 		var next *Person
 		if cur != nil {
 			c := *cur
@@ -220,6 +220,10 @@ func (r *Recorder) do(ctx context.Context, username string, events []event, retr
 		next.bare()
 		return next
 	})
+	if errors.Is(err, ErrRetired) {
+		return nil // nothing is recorded for a retired username
+	}
+	return err
 }
 
 // changedOrNil is next, or nil when it records nothing more than cur.

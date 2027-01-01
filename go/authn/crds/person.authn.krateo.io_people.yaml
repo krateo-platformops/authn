@@ -117,6 +117,13 @@ spec:
                 description: Principal is the kind of identity of the last sign-in
                   (human).
                 type: string
+              retiredAt:
+                description: |-
+                  RetiredAt is when the username was retired: only the name is kept, and it
+                  isn't given to anybody again. The state of a retired one is Blocked, and it
+                  has no other status field.
+                format: date-time
+                type: string
               state:
                 description: |-
                   State is Reserved (the name is held, nobody has signed in), Active (has

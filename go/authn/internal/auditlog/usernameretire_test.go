@@ -1,0 +1,77 @@
+package auditlog
+
+import (
+	"testing"
+
+	"github.com/krateo-platformops/audit"
+	sav1alpha1 "github.com/krateo-platformops/authn/apis/authn/serviceaccount/v1alpha1"
+	"github.com/krateo-platformops/plumbing/jwtutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Without the audit library's action the retire isn't served and writes no
+// record that says something else. The release that sets the action replaces this
+// test with one of conformant records (as TestSessionRecords).
+func TestUsernameRetireHasNoRecordYet(t *testing.T) {
+	require.Empty(t, actionUsernameRetire, "set: test the records")
+	require.Error(t, UsernameRetireReady())
+	r, rec := newRecorder(t)
+	r.UsernameRetire(post("/usernames/retire"), RetireRecord{Caller: &sav1alpha1.ServiceAccount{}, Outcome: audit.OutcomeSuccess, Username: "alice"})
+	r.UsernameRetire(post("/usernames/retire"), RetireRecord{User: "x", Outcome: audit.OutcomeDenied})
+	r.Wait()
+	assert.Empty(t, rec.Records())
+	var none *Recorder
+	none.UsernameRetire(post("/usernames/retire"), RetireRecord{})
+}
+
+// What a record says, case by case.
+func TestUsernameRetireEvent(t *testing.T) {
+	r, _ := newRecorder(t)
+	caller := &sav1alpha1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "lifecycle"}, Spec: sav1alpha1.ServiceAccountSpec{Groups: []string{"svc"}}}
+	held := `["oidc","kc","alice-id"]`
+	n := func(i int64) *int64 { return &i }
+	for name, tc := range map[string]struct {
+		rec  RetireRecord
+		want audit.Event
+	}{
+		"retired": {RetireRecord{Outcome: audit.OutcomeSuccess, StatusCode: 200, UID: "u", Claim: held, Counted: true, Removed: 3},
+			audit.Event{Message: msgRetired, StatusCode: 200, ObjectUID: "u", AffectedUserClaim: held, SessionCredentialsRemoved: n(3)}},
+		"retired, never used": {RetireRecord{Outcome: audit.OutcomeSuccess, StatusCode: 200, UID: "u", Counted: true},
+			audit.Event{Message: msgRetired, StatusCode: 200, ObjectUID: "u", SessionCredentialsRemoved: n(0)}},
+		"already": {RetireRecord{Outcome: audit.OutcomeSuccess, StatusCode: 200, UID: "u", Claim: held, Counted: true, NoChange: true},
+			audit.Event{Message: msgRetired, NoChange: true, SessionCredentialsRemoved: n(0)}},
+		"failed, nothing changed": {RetireRecord{Outcome: audit.OutcomeFailure, StatusCode: 503, UID: "u", Claim: held},
+			audit.Event{Message: msgRetireFailed, StatusCode: 503, AffectedUserClaim: held}},
+		"failed in part": {RetireRecord{Outcome: audit.OutcomeFailure, StatusCode: 503, UID: "u", Claim: held, Counted: true, Remaining: 2},
+			audit.Event{Message: msgRetireFailed, StatusCode: 503, AffectedUserClaim: held, SessionCredentialsRemoved: n(0), SessionCredentialsRemaining: n(2)}},
+		"failed in part, uncounted": {RetireRecord{Outcome: audit.OutcomeFailure, StatusCode: 503, Counted: true, Removed: 1},
+			audit.Event{Message: msgRetireFailed, StatusCode: 503, SessionCredentialsRemoved: n(1)}},
+		"no right":         {denied(RetireNotAllowed, held), audit.Event{Message: msgRetireRefused, DenialReason: "retire_not_allowed"}},
+		"not a person":     {denied(RetireNotAPerson, held), audit.Event{Message: msgRetireRefused, DenialReason: "retire_not_a_person"}},
+		"not readable":     {denied(RetireInvalidRequest, held), audit.Event{Message: msgRetireRefused, DenialReason: "invalid_request"}},
+		"identity unknown": {denied(RetireIdentityUnknown, held), audit.Event{Message: msgRetireRefused, DenialReason: "retire_identity_unknown"}},
+		"not blocked":      {denied(RetireNotBlocked, held), audit.Event{Message: msgRetireRefused, DenialReason: "retire_not_blocked", AffectedUserClaim: held}},
+		"not ended":        {denied(RetireNotEnded, held), audit.Event{Message: msgRetireRefused, DenialReason: "retire_not_ended", AffectedUserClaim: held}},
+		"another's":        {denied(RetireClaimantMismatch, held), audit.Event{Message: msgRetireRefused, DenialReason: "retire_claimant_mismatch", AffectedUserClaim: held}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.rec.Caller, tc.rec.Principal, tc.rec.Username = caller, jwtutil.PrincipalController, "alice"
+			tc.rec.Namespace = "people"
+			tc.rec.Cause = audit.CauseRef{Resource: "userlifecycles", Name: "x"}
+			req := post("/usernames/retire")
+			want := tc.want
+			want.UserName, want.UserRoles, want.ActorClass = "lifecycle", []string{"svc"}, audit.ClassController
+			want.Outcome, want.Verb, want.HTTPMethod, want.URLPath = tc.rec.Outcome, "update", "POST", "/usernames/retire"
+			want.Group, want.Version, want.Resource, want.Namespace, want.ObjectName = "person.authn.krateo.io", "v1alpha1", "people", "people", "alice"
+			want.AffectedUser, want.AssertedCause, want.Preview = "alice", tc.rec.Cause, audit.PreviewFalse
+			r.request(req, &want, nil)
+			assert.Equal(t, want, r.usernameRetireEvent(req, tc.rec))
+		})
+	}
+}
+
+func denied(why RetireDenial, claim string) RetireRecord {
+	return RetireRecord{Outcome: audit.OutcomeDenied, Why: why, UID: "u", Claim: claim, Counted: true, Removed: 1, Remaining: 1}
+}

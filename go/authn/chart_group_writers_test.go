@@ -37,6 +37,12 @@ func TestChartGroupWriters(t *testing.T) {
 		assert.Equal(t, want, strings.Contains(out, `\"mayTakeAway\":[\"yes\"]`), "mayTakeAway: %s", value)
 	}
 
+	out, err = render("--set", "groups.writers.mode=refuse", "--set-json",
+		`groups.writers.allowed=[{"name":"a","users":["b"],"names":["*"],"mappingRights":["usernameRetire"]}]`)
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "['usernameRetire']", "a right like the others")
+	assert.Contains(t, out, "== (has(oldObject.spec.usernameRetire) ?", "and a change of it is a change")
+
 	for name, flags := range map[string][]string{
 		"nobody is listed":            {"--set", "groups.writers.mode=refuse"},
 		"a writer who is nobody":      {"--set", "groups.writers.mode=refuse", "--set-json", `groups.writers.allowed=[{"name":"a","names":["*"],"groups":["x"]}]`},

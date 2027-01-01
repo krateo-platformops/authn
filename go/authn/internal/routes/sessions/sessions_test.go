@@ -129,8 +129,10 @@ func TestEndAnswersEndedBlockedHeld(t *testing.T) {
 	rec := call(t, optedIn, c, st, EndPath, `{"username":"alice","block":true,"cause":{"group":"identity.krateo.io","version":"v1alpha1","resource":"userlifecycles","name":"alice","uid":"u-1","generation":3}}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
-	assert.JSONEq(t, `{"ended":true,"blocked":true,"held":false}`, rec.Body.String())
+	assert.JSONEq(t, `{"ended":true,"blocked":true,"held":false,"alreadyBlocked":false}`, rec.Body.String())
 	assert.Equal(t, people.Blocked, st.objs["alice"].State)
+	rec = call(t, optedIn, c, st, EndPath, `{"username":"alice","block":true}`)
+	assert.JSONEq(t, `{"ended":true,"blocked":true,"held":false,"alreadyBlocked":true}`, rec.Body.String())
 
 	rec = call(t, optedIn, c, st, UnblockPath, `{"username":"alice"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

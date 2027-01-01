@@ -73,6 +73,12 @@ type PersonStatus struct {
 	// the sign-in was an oidc one; removed at the next write otherwise.
 	//+optional
 	Account *Account `json:"account,omitempty"`
+
+	// RetiredAt is when the username was retired: only the name is kept, and it
+	// isn't given to anybody again. The state of a retired one is Blocked, and it
+	// has no other status field.
+	//+optional
+	RetiredAt *metav1.Time `json:"retiredAt,omitempty"`
 }
 
 // Account names an account at an OpenID Connect provider. The two together are

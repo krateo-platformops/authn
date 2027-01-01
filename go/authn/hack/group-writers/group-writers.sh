@@ -103,7 +103,7 @@ for kind in user mapping; do
   $kind "g-$kind" '[]' | expect allow "a writer without groups, a $kind without one" kubectl create --as=$NOGROUP -f -
   $kind n1 '["devs"]' | expect deny "a writer without groups, a $kind with one" kubectl create --as=$NOGROUP -f -
 done
-for f in clientAssertion delegation sessionEnd usernameLookup usernameReserve usernameCheck; do
+for f in clientAssertion delegation sessionEnd usernameLookup usernameReserve usernameRetire usernameCheck; do
   V='{"allowed":true}'; [[ $f != clientAssertion ]] || V='{"certificateSecretName":"c"}'
   W=deny; [[ $f != usernameCheck ]] || W=allow
   mapping "g-right" '[]' | jq -c --arg f "$f" --argjson v "$V" '.spec[$f]=$v' | expect $W "a writer with the right usernameCheck, a mapping with $f" kubectl create --as=$NOGROUP -f -
@@ -144,7 +144,7 @@ expect deny "a User's password reference" patch $USERS old '{"spec":{"passwordRe
 expect allow "a mapping's display name" patch $MAPPINGS old '{"spec":{"displayName":"x"}}' --as=$OTHER
 expect deny "a mapping's groups" patch $MAPPINGS old '{"spec":{"groups":["devs"]}}' --as=$OTHER
 for f in '"serviceAccountRef":{"name":"t"}' '"principal":"agent"' '"delegation":{"allowed":true}' '"clientAssertion":{"certificateSecretName":"c"}' \
-  '"usernameCheck":{"allowed":true}' '"usernameLookup":{"allowed":true}' '"usernameReserve":{"allowed":true}' '"sessionEnd":{"allowed":true}'; do
+  '"usernameCheck":{"allowed":true}' '"usernameLookup":{"allowed":true}' '"usernameReserve":{"allowed":true}' '"usernameRetire":{"allowed":true}' '"sessionEnd":{"allowed":true}'; do
   expect deny "a mapping's $f" patch $MAPPINGS old "{\"spec\":{$f}}" --as=$OTHER
 done
 # The owner of an object (mayTakeAway) may take away a group or a right it may not give; another writer can't.
@@ -162,7 +162,7 @@ expect deny "the owner gives another right" patch $MAPPINGS r-owned-mapping '{"s
 expect allow "the owner takes the other right away" patch $MAPPINGS r-owned-mapping '{"spec":{"sessionEnd":null}}' --as=$CHART
 expect allow "a delete" kubectl -n $NS delete $USERS old
 # Every field of a mapping but its display name is compared: a field that a later release adds must be added to the policy.
-KNOWN="clientAssertion delegation displayName groups principal serviceAccountRef sessionEnd usernameCheck usernameLookup usernameReserve"
+KNOWN="clientAssertion delegation displayName groups principal serviceAccountRef sessionEnd usernameCheck usernameLookup usernameReserve usernameRetire"
 NOW=$(kubectl get crd $MAPPINGS -o json | jq -r '[.spec.versions[].schema.openAPIV3Schema.properties.spec.properties|keys[]]|unique|join(" ")')
 [[ $NOW == "$KNOWN" ]] || { echo "  FAILED: a mapping's fields are now: $NOW"; FAILED=1; }
 KNOWN="avatarURL disabled displayName groups passwordRef"

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"net/http"
@@ -71,6 +72,15 @@ type routeOptions struct {
 	// Blocks says whether a person is blocked (authn#260); the generator holds
 	// the same reader. Nil blocks nobody.
 	Blocks kubeconfig.BlockReader
+	// Persons reads whether a username is blocked, and retired, for the check, the
+	// reserve and the release; nil: no username is.
+	Persons usernames.PersonReader
+	// PersonsNamespace is where the Person objects are, for the retire's record.
+	PersonsNamespace string
+	// RetireRecord writes the audit record of POST /usernames/retire, for tests;
+	// nil uses Audit's, and serves no such route while there is none
+	// (auditlog.UsernameRetireReady).
+	RetireRecord func(*http.Request, auditlog.RetireRecord)
 	// SessionLookup reads a person's session Secrets for the exchanges that
 	// check valid-after (authn#260); nil builds one from RestConfig.
 	SessionLookup kubeconfig.NameLookup
@@ -406,6 +416,43 @@ func sessionsOptions(o routeOptions) sessionsroute.Options {
 	return opts
 }
 
+// usernameRetireRoute is POST /usernames/retire, nil without an audit record for
+// it: a retire that leaves none isn't served.
+func usernameRetireRoute(o routeOptions) routes.Route {
+	record := o.RetireRecord
+	if record == nil {
+		if auditlog.UsernameRetireReady() != nil {
+			return nil
+		}
+		record = o.Audit.UsernameRetire
+	}
+	return sessionsroute.RetireRoute(o.RestConfig, sessionsroute.RetireOptions{Options: sessionsOptions(o), PeopleNamespace: o.PersonsNamespace, Longest: o.longestLifetime, Record: record})
+}
+
+// longestLifetime is how long a token or credential issued to a person lives at
+// most, as authn is set now: a sign-in's, a step-up's by the OIDCConfigs, a
+// delegated one's, and those of /exchange and /pam/exchange. A new kind of token
+// for a person goes here too.
+func (o routeOptions) longestLifetime(ctx context.Context) (time.Duration, error) {
+	if o.JwtDuration <= 0 {
+		return 0, errors.New("the lifetime of a sign-in is not known")
+	}
+	longest := max(o.JwtDuration, oidc.DefaultStepUpTTL, delegate.DefaultTTL, kubeconfig.MinCertDuration, exchange.MaxDuration)
+	if o.PAM != nil {
+		longest = max(longest, o.PAM.TokenTTL)
+	}
+	configs, err := resolvers.OIDCConfigListRaw(ctx, o.RestConfig)
+	if err != nil {
+		return 0, err
+	}
+	for i := range configs.Items {
+		if s := configs.Items[i].Spec.StepUp; s != nil && s.TTL != nil {
+			longest = max(longest, s.TTL.Duration)
+		}
+	}
+	return longest, nil
+}
+
 // sessionLookup is the reader of a person's session Secrets.
 func (o routeOptions) sessionLookup() (kubeconfig.NameLookup, error) {
 	if o.SessionLookup != nil {
@@ -453,7 +500,7 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// Whether a username could be given to a new identity, for an
 		// access-request controller that opted in (spec.usernameCheck).
 		usernames.Route(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, Persons: o.Persons}),
 		// Which usernames belong to an identity, for a service that opted in
 		// (spec.usernameLookup), authn#279.
 		usernames.LookupRoute(o.RestConfig, usernames.LookupOptions{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex, Audit: o.Audit}),
@@ -461,15 +508,20 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// the reservation released while nobody has signed in under it, for
 		// a service that opted in (spec.usernameReserve).
 		usernames.ReserveRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, People: o.People}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, People: o.People, Persons: o.Persons}),
 		usernames.ReleaseRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People, Persons: o.Persons}),
 		// A person's sign-in ended, the person blocked, the block lifted, for a
 		// service that opted in (spec.sessionEnd), authn#260.
 		sessionsroute.EndRoute(o.RestConfig, sessionsOptions(o)),
 		sessionsroute.UnblockRoute(o.RestConfig, sessionsOptions(o)),
 		// What this listener serves, as OpenAPI.
 		openapi.InternalRoute(),
+	}
+	// Only the name of a blocked person is kept, for a service that opted in
+	// (spec.usernameRetire).
+	if r := usernameRetireRoute(o); r != nil {
+		all = append(all, r)
 	}
 	// The exchange for a service that signs a client assertion
 	// (spec.clientAssertion): a gateway's built-in token exchange. A
