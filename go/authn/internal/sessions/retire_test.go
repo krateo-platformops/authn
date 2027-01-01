@@ -146,7 +146,7 @@ func (a *objectAPI) react(action k8stesting.Action) (bool, runtime.Object, error
 		}
 	}
 	obj, err := a.serve(action, res, name)
-	if err == nil && a.after != nil {
+	if a.after != nil { // also after a refusal: that answer can be lost too
 		if err := a.after(call, n); err != nil {
 			return true, nil, err
 		}
@@ -433,6 +433,8 @@ func TestRetireRefusals(t *testing.T) {
 			require.NotErrorIs(t, err, ErrPartial)
 			assert.Equal(t, [3]any{false, false, 0}, [3]any{res.Changed, res.Retired, res.SecretsRemaining})
 			switch { // whose the name is, as the Secrets say
+			case len(a.secrets) == 0:
+				assert.Empty(t, res.Claim, "nothing says it")
 			case errors.Is(err, ErrNotBlocked), errors.Is(err, ErrNotEndedYet):
 				assert.Equal(t, claim(john), res.Claim)
 			case errors.Is(err, ErrNameClaimed) && strings.HasPrefix(name, "another"):
