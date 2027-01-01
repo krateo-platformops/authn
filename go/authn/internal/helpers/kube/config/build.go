@@ -102,10 +102,11 @@ type Issued struct {
 	// sign-in says nothing (every method but an OIDC one with
 	// spec.secondFactor).
 	Methods []string
-	// Record records a person's sign-in or step-up (LoginTimes, People). Set on
-	// success only. The caller runs it once the token is signed and before it
-	// answers: it takes seconds at worst, and the check of an ended sign-in
-	// (checkAfterWrite) must be the last thing before the token.
+	// Record records a person's sign-in or step-up (LoginTimes, People), and
+	// counts a sign-in (SignIns). Set on success only. The caller runs it once
+	// the token is signed and before it answers: it takes seconds at worst, and
+	// the check of an ended sign-in (checkAfterWrite) must be the last thing
+	// before the token.
 	Record func()
 	// Reused is whether a delegated credential is the stored one: no certificate
 	// was requested and nothing was written, so no issuance is recorded.
@@ -282,6 +283,20 @@ type PersonRecorder interface {
 func People(r PersonRecorder) GeneratorOption {
 	return func(g *kubeconfigGenerator) {
 		g.people = r
+	}
+}
+
+// SignInCounter counts a person's successful sign-in by what had become of their
+// previous session credential (internal/signinmetrics).
+type SignInCounter interface {
+	SignedIn(previous storage.Previous)
+}
+
+// SignIns makes Issued.Record count each person's successful sign-in with c, and
+// no step-up. Without it nothing is counted.
+func SignIns(c SignInCounter) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.signIns = c
 	}
 }
 
@@ -504,6 +519,8 @@ type kubeconfigGenerator struct {
 	// people records a person's sign-in and step-up on the Person object; nil
 	// records nothing.
 	people PersonRecorder
+	// signIns counts a person's sign-in; nil counts nothing.
+	signIns SignInCounter
 	// blocks says whether a person is blocked; nil blocks nobody.
 	blocks BlockReader
 	// readers is told of each credential stored for a person; nil: nobody is.
@@ -606,6 +623,7 @@ func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo useri
 	if err == nil {
 		issued.Record = func() {
 			o := NewIssueOptions(opts...)
+			g.countSignIn(userInfo, issued.Secret.Previous)
 			g.recordLogin(userInfo, issued.Claim, o)
 			g.recordPerson(strategy, userInfo, arrivedOr(o.Arrived, began), issued.NotAfter, issued.Claim, false)
 		}
@@ -627,6 +645,14 @@ func (g *kubeconfigGenerator) recordPerson(strategy storage.Strategy, user useri
 		return
 	}
 	g.people.SignedIn(context.Background(), user.GetUserName(), string(strategy), principal, arrived, notAfter, user.GetGroups(), claim)
+}
+
+// countSignIn counts a person's successful sign-in (SignIns): a credential for a
+// service identity carries no userinfo.HumanGroup.
+func (g *kubeconfigGenerator) countSignIn(user userinfo.Info, previous storage.Previous) {
+	if g.signIns != nil && slices.Contains(user.GetGroups(), userinfo.HumanGroup) {
+		g.signIns.SignedIn(previous)
+	}
 }
 
 // recordLogin stamps a person's successful sign-in (LoginTimes). A failure is

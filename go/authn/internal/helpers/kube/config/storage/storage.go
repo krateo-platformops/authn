@@ -43,7 +43,8 @@ const (
 	IssuedAtAnnotation = "authn.krateo.io/issued-at"
 )
 
-// now is the clock of the issued-at annotation; tests replace it.
+// now is the clock of the issued-at annotation and of previousCredential; tests
+// replace it.
 var now = time.Now
 
 // IssuedAt is the value of IssuedAtAnnotation for a credential issued now.
@@ -222,6 +223,9 @@ type Written struct {
 	// issued: the person's sign-in before this one. Zero at a first sign-in,
 	// and when the replaced one doesn't say or came from another strategy.
 	PreviousLogin time.Time
+	// Previous is what had become of the person's session credential before this
+	// one. Set by the write of a person's sign-in that stored one, else zero.
+	Previous Previous
 	// Blocked is whether the Secret stored carries the block
 	// (BlockedAnnotation): one set between the check and the write.
 	Blocked bool
@@ -304,7 +308,7 @@ func (st *secretStore) Put(name string, nfo *AuthInfo) (Written, error) {
 	// step-up copies the session's valid-after and block, and the first write
 	// under the exact name the legacy Secret's. A request that arrived before
 	// the limit stores nothing, whether or not the target exists yet.
-	keep, blocked, err := st.sessionLimits(ns, name, sec.Name, nfo)
+	keep, blocked, other, err := st.sessionLimits(ns, name, sec.Name, nfo)
 	if err != nil {
 		if stderrors.Is(err, ErrClaimedByAnother) {
 			w.Verb = "create" // nothing sent; it is what this login would have
@@ -317,6 +321,7 @@ func (st *secretStore) Put(name string, nfo *AuthInfo) (Written, error) {
 	// about it: each one returned is wrapped to name neither (kerr).
 	code, err := secrets.Create(context.TODO(), st.rc, &sec)
 	if err == nil {
+		w.Previous = previousCredential(nil, other, name, keep, SplitGroups(identity[GroupsAnnotation]), nfo)
 		return written(w, "create", code, &sec), nil
 	}
 
@@ -403,10 +408,12 @@ func checkLimit(raw string, arrived time.Time) (string, error) {
 // was asked, and a Secret written now beside it would keep both out.
 //
 // The valid-after of the Person object, when nfo brings it, counts as well.
-func (st *secretStore) sessionLimits(ns, username, skip string, nfo *AuthInfo) (keep, blocked string, err error) {
+//
+// other is the first of these Secrets that is the username's, nil for none.
+func (st *secretStore) sessionLimits(ns, username, skip string, nfo *AuthInfo) (keep, blocked string, other *corev1.Secret, err error) {
 	if nfo.ValidAfter != "" {
 		if keep, err = checkLimit(nfo.ValidAfter, nfo.Arrived); err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 	}
 	for _, n := range st.naming.SessionNames(username) {
@@ -418,24 +425,27 @@ func (st *secretStore) sessionLimits(ns, username, skip string, nfo *AuthInfo) (
 			continue
 		}
 		if err != nil {
-			return "", "", kerr.Wrap("reading the person's session Secret", err)
+			return "", "", nil, kerr.Wrap("reading the person's session Secret", err)
 		}
 		if !st.naming.Owns(have, username) {
 			continue
 		}
 		v, err := validAfterOf(have, nfo.Arrived)
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		if c := have.GetAnnotations()[ClaimAnnotation]; c != "" && nfo.Claim != "" && !SameClaim(c, nfo.Claim) {
-			return "", "", fmt.Errorf("%w: the claim on the person's other session Secret belongs to another identity", ErrClaimedByAnother)
+			return "", "", nil, fmt.Errorf("%w: the claim on the person's other session Secret belongs to another identity", ErrClaimedByAnother)
 		}
 		keep = laterValidAfter(keep, v)
 		if blocked == "" {
 			blocked = have.GetAnnotations()[BlockedAnnotation]
 		}
+		if other == nil {
+			other = have
+		}
 	}
-	return keep, blocked, nil
+	return keep, blocked, other, nil
 }
 
 // setLimits writes valid-after and the block on annotations, and removes the
@@ -481,7 +491,7 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 		if err := st.checkOwner(have, name, nfo, &w); err != nil {
 			return w, err
 		}
-		keep, blocked, err := st.limitsToKeep(ns, name, have, nfo)
+		keep, blocked, other, err := st.limitsToKeep(ns, name, have, nfo)
 		if err != nil {
 			if stderrors.Is(err, ErrClaimedByAnother) {
 				w.Verb = "update"
@@ -490,6 +500,8 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 		}
 		setLimits(sec.Annotations, keep, blocked)
 		sec.ResourceVersion = have.ResourceVersion
+		// From what this update replaces; the answer to it is decoded into sec.
+		previous := previousCredential(have, other, name, keep, SplitGroups(sec.Annotations[GroupsAnnotation]), nfo)
 
 		code, err := secrets.Update(context.TODO(), st.rc, sec)
 		if errors.IsConflict(err) && race.again() {
@@ -501,6 +513,7 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 		if !nfo.StepUp {
 			w.PreviousLogin = previousLogin(have, nfo.Strategy)
 		}
+		w.Previous = previous
 		return written(w, "update", code, sec), nil
 	}
 }
@@ -508,23 +521,24 @@ func (st *secretStore) replace(ns, name string, sec *corev1.Secret, nfo *AuthInf
 // limitsToKeep is the valid-after and the block (BlockedAnnotation) the
 // replacing Secret carries: the stored ones when have is the username's, and
 // those of the person's other session Secrets (sessionLimits), the later
-// valid-after of all. A request that arrived before it is refused.
-func (st *secretStore) limitsToKeep(ns, username string, have *corev1.Secret, nfo *AuthInfo) (keep, blocked string, err error) {
-	keep, blocked, err = st.sessionLimits(ns, username, have.Name, nfo)
+// valid-after of all. A request that arrived before it is refused. other is
+// sessionLimits'.
+func (st *secretStore) limitsToKeep(ns, username string, have *corev1.Secret, nfo *AuthInfo) (keep, blocked string, other *corev1.Secret, err error) {
+	keep, blocked, other, err = st.sessionLimits(ns, username, have.Name, nfo)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if st.naming.Owns(have, username) || have.GetAnnotations()[ClaimAnnotation] != "" && SameClaim(have.GetAnnotations()[ClaimAnnotation], nfo.Claim) {
 		v, err := validAfterOf(have, nfo.Arrived)
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		keep = laterValidAfter(keep, v)
 		if blocked == "" {
 			blocked = have.GetAnnotations()[BlockedAnnotation]
 		}
 	}
-	return keep, blocked, nil
+	return keep, blocked, other, nil
 }
 
 // checkOwner is the rule of whose Secret this is, before a write replaces it.

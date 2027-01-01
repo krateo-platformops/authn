@@ -1684,6 +1684,21 @@ With `OTEL_TRACING_ENABLED`, a request's server span has the same `http.route` a
 after the address, or after the method when the path isn't one of authn's own; `url.path` has the path as it was sent. `/health` has no span. A server span doesn't carry the caller's address from
 `X-Forwarded-For`: its `client.address`, like `network.peer.address`, is the nearest hop (the last proxy, when there is one).
 
+`authn.signin.previous_credential` (unit `{request}`) counts each successful sign-in of a person, with a password, LDAP, OAuth or OIDC,
+by what had become of the session credential the person had before (`internal/signinmetrics`). It adds no call to the API server: the
+sign-in reads that Secret before it replaces it. A step-up, a delegated token, a service and a sign-in that is refused or fails are not in it.
+
+| `state` | The credential before this sign-in |
+|---|---|
+| `none` | There was none: a first sign-in, also to a reserved name |
+| `ended` | It had expired or was removed, or the sign-in it came from was ended after it was issued |
+| `changed` | It was still valid, and isn't what this sign-in gets: another username, other groups (their order doesn't count), another sign-in method, claim, CA, server or proxy |
+| `valid` | It was still valid, and the same but for its key and its end |
+| `unknown` | The Secret doesn't say: no time of issue, or a certificate or key that can't be read or used |
+
+With `valid`, and only then, `remaining` says how long it had left: `under_15m`, `15m_to_1h`, `1h_to_12h` or `12h_or_more`, each from its
+lower bound on. There is no other attribute, so nobody is named. Every series starts at 0.
+
 ### Checking a username for a new identity
 
 `POST /usernames/check`, on the internal listener only, answers whether a username could be

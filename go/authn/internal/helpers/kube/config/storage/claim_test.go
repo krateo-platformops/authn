@@ -33,9 +33,11 @@ func TestPutWritesTheClaim(t *testing.T) {
 		require.NotEmpty(t, rec.written)
 		// What Put reports is what an audit record names (AUDIT-4): the request
 		// that stored the Secret, never the 409 step before an update.
-		want := Written{Namespace: "krateo-system", Name: "alice-clientconfig", UID: "uid-stored", ResourceVersion: "7", Verb: "create", StatusCode: 201}
+		want := Written{Namespace: "krateo-system", Name: "alice-clientconfig", UID: "uid-stored", ResourceVersion: "7", Verb: "create", StatusCode: 201,
+			Previous: Previous{State: PreviousNone}}
 		if exists {
 			want.Verb, want.StatusCode = "update", 200
+			want.Previous.State = PreviousUnknown // it doesn't say when it was issued
 		}
 		assert.Equal(t, want, w, "exists=%v", exists)
 		for _, sec := range rec.written {

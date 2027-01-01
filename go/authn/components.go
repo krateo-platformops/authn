@@ -15,6 +15,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/logintimes"
 	"github.com/krateo-platformops/authn/internal/people"
 	"github.com/krateo-platformops/authn/internal/routes/usernames"
+	"github.com/krateo-platformops/authn/internal/signinmetrics"
 	"github.com/rs/zerolog"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -134,7 +135,8 @@ func requestConfig(rc *rest.Config) *rest.Config {
 }
 
 // newComponents builds them, each with c.Naming. main calls only this, so
-// TestNewComponentsGiveEveryComponentTheNaming pins the wiring.
+// TestNewComponentsGiveEveryComponentTheNaming pins the wiring. Call it after
+// telemetry.Setup: the generator's counter is made here.
 func newComponents(c componentConfig) components {
 	forRequests := requestConfig(c.RestConfig)
 	genOpts := []kubeconfig.GeneratorOption{
@@ -146,6 +148,7 @@ func newComponents(c componentConfig) components {
 		kubeconfig.ReservedGroupPrefixes(c.ReservedPrefixes...),
 		kubeconfig.WithGroupNames(c.GroupNames),
 		kubeconfig.WithRefusedNames(c.RefusedNames),
+		kubeconfig.SignIns(signinmetrics.New()),
 	}
 	if c.LoginTimesNamespace != "" {
 		if cli, err := kubernetes.NewForConfig(forRequests); err != nil {
