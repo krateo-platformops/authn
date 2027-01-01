@@ -2,8 +2,20 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"path"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +28,14 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	certv1 "k8s.io/api/certificates/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 )
 
@@ -155,4 +175,144 @@ func TestSignInsDontWaitForEachOther(t *testing.T) {
 		}
 	}
 	assert.Error(t, limited)
+}
+
+// signInAPI is an apiserver with what a basic sign-in needs: a signer that
+// issues at once, the CA's ConfigMap and the Secrets.
+type signInAPI struct {
+	mu      sync.Mutex
+	csr     *certv1.CertificateSigningRequest
+	secrets map[string]*corev1.Secret
+}
+
+func (a *signInAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	const csrs = "/apis/certificates.k8s.io/v1/certificatesigningrequests"
+	const ns = "/api/v1/namespaces/krateo-system/"
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	answer := func(code int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	fail := func(code int32, reason metav1.StatusReason) {
+		answer(int(code), metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusFailure, Reason: reason, Code: code})
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		fail(http.StatusInternalServerError, metav1.StatusReasonInternalError)
+		return
+	}
+	switch name := path.Base(r.URL.Path); {
+	case r.Method == http.MethodPost && r.URL.Path == csrs:
+		csr := &certv1.CertificateSigningRequest{}
+		// client-go sends it as protobuf.
+		if _, _, err := scheme.Codecs.UniversalDeserializer().Decode(body, nil, csr); err != nil {
+			fail(http.StatusBadRequest, metav1.StatusReasonBadRequest)
+			return
+		}
+		csr.TypeMeta = metav1.TypeMeta{Kind: "CertificateSigningRequest", APIVersion: "certificates.k8s.io/v1"}
+		csr.Name, csr.UID, csr.ResourceVersion = csr.GenerateName+"1", "uid-csr", "1"
+		a.csr = csr
+		answer(http.StatusCreated, csr)
+	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, csrs) && name == "approval":
+		if a.csr.Status.Certificate, err = signed(a.csr); err != nil {
+			fail(http.StatusInternalServerError, metav1.StatusReasonInternalError)
+			return
+		}
+		a.csr.Status.Conditions = []certv1.CertificateSigningRequestCondition{{Type: certv1.CertificateApproved, Status: corev1.ConditionTrue}}
+		answer(http.StatusOK, a.csr)
+	case r.Method == http.MethodGet && r.URL.Path == csrs && r.URL.Query().Has("watch"):
+		// Answered at once: client-go then lists, and has the certificate.
+		fail(http.StatusBadRequest, metav1.StatusReasonBadRequest)
+	case r.Method == http.MethodGet && r.URL.Path == csrs:
+		answer(http.StatusOK, certv1.CertificateSigningRequestList{
+			TypeMeta: metav1.TypeMeta{Kind: "CertificateSigningRequestList", APIVersion: "certificates.k8s.io/v1"},
+			ListMeta: metav1.ListMeta{ResourceVersion: "1"}, Items: []certv1.CertificateSigningRequest{*a.csr}})
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, csrs):
+		answer(http.StatusOK, metav1.Status{TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusSuccess})
+	case r.Method == http.MethodGet && r.URL.Path == ns+"configmaps/kube-root-ca.crt":
+		answer(http.StatusOK, corev1.ConfigMap{TypeMeta: metav1.TypeMeta{Kind: "ConfigMap", APIVersion: "v1"}, Data: map[string]string{"ca.crt": "ca"}})
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, ns+"secrets/") && a.secrets[name] != nil:
+		answer(http.StatusOK, a.secrets[name])
+	case r.Method == http.MethodPost && r.URL.Path == ns+"secrets", r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, ns+"secrets/"):
+		sec := &corev1.Secret{}
+		if err := json.Unmarshal(body, sec); err != nil {
+			fail(http.StatusBadRequest, metav1.StatusReasonBadRequest)
+			return
+		}
+		if r.Method == http.MethodPost && a.secrets[sec.Name] != nil {
+			fail(http.StatusConflict, metav1.StatusReasonAlreadyExists)
+			return
+		}
+		// As the apiserver stores it: what was sent as StringData is Data.
+		sec.Data = map[string][]byte{}
+		for k, v := range sec.StringData {
+			sec.Data[k] = []byte(v)
+		}
+		sec.StringData, sec.UID = nil, "uid-secret"
+		a.secrets[sec.Name] = sec
+		answer(http.StatusOK, sec)
+	default:
+		fail(http.StatusNotFound, metav1.StatusReasonNotFound)
+	}
+}
+
+// signed is the certificate csr asks for.
+func signed(csr *certv1.CertificateSigningRequest) ([]byte, error) {
+	block, _ := pem.Decode(csr.Spec.Request)
+	if block == nil {
+		return nil, errors.New("not a PEM request")
+	}
+	req, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: req.Subject, NotBefore: time.Now().Add(-time.Minute),
+		NotAfter: time.Now().Add(time.Duration(*csr.Spec.ExpirationSeconds) * time.Second)}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, req.PublicKey, key)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), err
+}
+
+// The login generator main runs counts the sign-ins: every other test of the
+// counter builds its own generator.
+func TestNewComponentsCountTheSignIns(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	reader := sdkmetric.NewManualReader()
+	before := otel.GetMeterProvider()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	t.Cleanup(func() { otel.SetMeterProvider(before) })
+	srv := httptest.NewServer(&signInAPI{secrets: map[string]*corev1.Secret{}})
+	t.Cleanup(srv.Close)
+	c := newComponents(componentConfig{RestConfig: &rest.Config{Host: srv.URL}, Naming: storage.Naming{Exact: true}, Log: zerolog.Nop(),
+		KubernetesURL: "https://k8s.example", ClusterName: "krateo", CertDuration: 2 * time.Hour})
+
+	alice := userinfo.NewDefaultUser("alice", "1", []string{"devs"}, nil)
+	alice.Subject = userinfo.Subject{Issuer: "krateo-system", ID: "alice"}
+	for range 2 {
+		issued, err := c.Generator.Generate(storage.StrategyBasic, userinfo.NewHumanUser(alice))
+		require.NoError(t, err)
+		issued.Record()
+	}
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	counted := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "authn.signin.previous_credential" {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				if dp.Value > 0 {
+					counted[dp.Attributes.Encoded(attribute.DefaultEncoder())] = dp.Value
+				}
+			}
+		}
+	}
+	assert.Equal(t, map[string]int64{"state=none": 1, "remaining=1h_to_12h,state=valid": 1}, counted)
 }

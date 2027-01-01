@@ -2,9 +2,6 @@ package config
 
 import (
 	"context"
-	"crypto/tls"
-	"encoding/base64"
-	"strings"
 	"time"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube"
@@ -68,7 +65,7 @@ func (g *kubeconfigGenerator) storedDelegated(strategy storage.Strategy, user us
 	issuedAt := storage.IssuedAtOf(sec)
 	if _, stripped := ann[storage.CredentialStrippedAtAnnotation]; stripped || issuedAt.IsZero() ||
 		endpoints.CheckDelegatedCredential(sec, user.GetUserName(), actor, user.GetGroups(), now) != endpoints.DelegatedCredentialHeld ||
-		!keyMatches(sec) {
+		!storage.KeyMatches(sec) {
 		return Issued{}, version, false
 	}
 
@@ -116,21 +113,5 @@ func (g *kubeconfigGenerator) sameStored(sec *corev1.Secret, strategy storage.St
 	}
 	cluster, err := g.clusterInfo()
 	return err == nil && ann[storage.ClaimAnnotation] == claim &&
-		string(sec.Data[storage.CALabel]) == cluster.CertificateAuthorityData &&
-		string(sec.Data[storage.ServerUrlLabel]) == cluster.Server &&
-		string(sec.Data[storage.ProxyUrlLabel]) == cluster.ProxyURL
-}
-
-// keyMatches reports whether sec's private key is its certificate's.
-func keyMatches(sec *corev1.Secret) bool {
-	var pair [2][]byte
-	for i, k := range []string{storage.ClientCertLabel, storage.ClientKeyLabel} {
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sec.Data[k])))
-		if err != nil {
-			return false
-		}
-		pair[i] = raw
-	}
-	_, err := tls.X509KeyPair(pair[0], pair[1])
-	return err == nil
+		storage.SameCluster(sec, cluster.CertificateAuthorityData, cluster.Server, cluster.ProxyURL)
 }
