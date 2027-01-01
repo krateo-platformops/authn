@@ -101,7 +101,8 @@ func (r *Recorder) UsernameRetire(req *http.Request, rec RetireRecord) {
 	r.req.Emit(req.Context(), r.usernameRetireEvent(req, rec))
 }
 
-// usernameRetireEvent is the event UsernameRetire emits for a mapped caller.
+// usernameRetireEvent is the event UsernameRetire emits for a mapped caller. A
+// record has one target, the Person, so it has no URLPath.
 func (r *Recorder) usernameRetireEvent(req *http.Request, rec RetireRecord) audit.Event {
 	ev := audit.Event{
 		UserName:      rec.Caller.Name,
@@ -110,7 +111,6 @@ func (r *Recorder) usernameRetireEvent(req *http.Request, rec RetireRecord) audi
 		Outcome:       rec.Outcome,
 		Verb:          "update",
 		HTTPMethod:    http.MethodPost,
-		URLPath:       req.URL.Path,
 		Group:         personv1alpha1.Group,
 		Version:       personv1alpha1.Version,
 		Resource:      "people",
@@ -122,6 +122,9 @@ func (r *Recorder) usernameRetireEvent(req *http.Request, rec RetireRecord) audi
 	}
 	if c, ok := audit.ParseClaim(string(rec.Principal)); ok {
 		ev.ActorClass = c
+	}
+	if rec.Username == rec.Caller.Name {
+		ev.AffectedUser = "" // the actor isn't also the person affected
 	}
 	removed := int64(rec.Removed)
 	switch rec.Outcome {

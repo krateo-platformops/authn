@@ -63,11 +63,21 @@ func TestUsernameRetireEvent(t *testing.T) {
 			req := post("/usernames/retire")
 			want := tc.want
 			want.UserName, want.UserRoles, want.ActorClass = "lifecycle", []string{"svc"}, audit.ClassController
-			want.Outcome, want.Verb, want.HTTPMethod, want.URLPath = tc.rec.Outcome, "update", "POST", "/usernames/retire"
+			want.Outcome, want.Verb, want.HTTPMethod = tc.rec.Outcome, "update", "POST"
 			want.Group, want.Version, want.Resource, want.Namespace, want.ObjectName = "person.authn.krateo.io", "v1alpha1", "people", "people", "alice"
 			want.AffectedUser, want.AssertedCause, want.Preview = "alice", tc.rec.Cause, audit.PreviewFalse
 			r.request(req, &want, nil)
-			assert.Equal(t, want, r.usernameRetireEvent(req, tc.rec))
+			got := r.usernameRetireEvent(req, tc.rec)
+			assert.Equal(t, want, got)
+			assert.Empty(t, got.URLPath, "the Person is the one target")
+			assert.Equal(t, "/usernames/retire", got.RequestURI)
+			assert.NotEmpty(t, got.SourceIPs)
+
+			// The caller's own name: nobody else is affected.
+			tc.rec.Username = "lifecycle"
+			got = r.usernameRetireEvent(req, tc.rec)
+			assert.Empty(t, got.AffectedUser)
+			assert.Equal(t, "lifecycle", got.ObjectName)
 		})
 	}
 }
