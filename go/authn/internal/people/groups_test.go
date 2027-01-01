@@ -3,6 +3,7 @@ package people
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -370,5 +371,18 @@ func TestRetryOfASignInAndTheGroups(t *testing.T) {
 			r.Wait()
 			assert.Equal(t, tc.want, storedGroups(t, c, "alice"))
 		})
+	}
+}
+
+// The bound is in characters, as the CRD's is: a name of 256 characters fits,
+// however many bytes it has.
+func TestTheGroupLengthIsInCharacters(t *testing.T) {
+	fits := strings.Repeat("ü", MaxGroupLen)
+	got, incomplete := IssuedGroups([]string{fits})
+	if incomplete || !slices.Equal(got, []string{fits}) {
+		t.Errorf("a group of %d characters is left out", MaxGroupLen)
+	}
+	if got, incomplete = IssuedGroups([]string{fits + "ü"}); !incomplete || len(got) != 0 {
+		t.Errorf("a group of %d characters is kept", MaxGroupLen+1)
 	}
 }

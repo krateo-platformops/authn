@@ -34,6 +34,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
@@ -174,12 +175,13 @@ func IsMark(group string) bool {
 // marks left out, a group longer than MaxGroupLen left out, at most MaxGroups, in
 // order. It is empty and never nil when nothing is left. incomplete is whether a
 // group of the person was left out or cut; a mark or an empty string is none.
+// The length is in characters, as the CRD counts it.
 func IssuedGroups(groups []string) (out []string, incomplete bool) {
 	out = []string{}
 	for _, g := range groups {
 		switch {
 		case g == "" || IsMark(g):
-		case len(g) > MaxGroupLen || len(out) == MaxGroups:
+		case utf8.RuneCountInString(g) > MaxGroupLen || len(out) == MaxGroups:
 			incomplete = true
 		default:
 			out = append(out, g)
