@@ -14,6 +14,14 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.123.0 — authn can retire a username
+- **Added:** `POST /usernames/retire` on the internal listener, for a mapping with `spec.usernameRetire.allowed`: only the name of a blocked
+  person is kept (`status.retiredAt` on the Person object), and nobody gets it ([behavior](./behavior.md#retiring-a-username)). Each call is
+  one audit record, `authn.username.retire` (audit library 0.38.0). Needs the `authn-crds` chart of the same version first.
+- **Added:** `POST /sessions/end` with `block: true` answers `alreadyBlocked`: whether the person was blocked before the call.
+- **Changed:** a blocked name is taken: when no Secret says whose it is, `/usernames/check` and `/usernames/reserve` answer as for a name another
+  identity holds.
+
 ## 0.122.0 — the Person object can name the account of the last sign-in
 - **Added:** `status.signInEnded` on every Person: whether the last sign-in was ended by a sign-out or `POST /sessions/end`. Missing means unknown.
 - **Added:** `people.includeAccount`, `false` by default: `status.account` (`issuer`, `id`) on the Person object, for oidc sign-ins
