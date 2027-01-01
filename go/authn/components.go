@@ -6,9 +6,11 @@ import (
 
 	"github.com/krateo-platformops/authn/internal/auditlog"
 	"github.com/krateo-platformops/authn/internal/certrenewal"
+	"github.com/krateo-platformops/authn/internal/credentialreaders"
 	kubeconfig "github.com/krateo-platformops/authn/internal/helpers/kube/config"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/identitybackfill"
 	"github.com/krateo-platformops/authn/internal/logintimes"
 	"github.com/krateo-platformops/authn/internal/people"
@@ -64,6 +66,10 @@ type componentConfig struct {
 	// BlockedList is what is done with the list of blocked people, in PeopleNamespace.
 	BlockedList people.ListMode
 
+	// ReaderRoles are the Roles that hold the names of persons'
+	// credential Secrets (internal/credentialreaders); none writes nothing.
+	ReaderRoles []string
+
 	// authn's own identity's, for the renewer and the backfill.
 	SelfUsername        string
 	StorageNamespace    string
@@ -99,8 +105,11 @@ type components struct {
 	// by the leader, on its own client; nil when the list is off.
 	BlockedList          *people.BlockedList
 	ReconcileBlockedList *people.BlockedList
-	Renewer              certrenewal.Options
-	Backfill             identitybackfill.Options
+	// ReconcileReaders is the leader's, on its own client; nil without
+	// credentialReaders.
+	ReconcileReaders *credentialreaders.Readers
+	Renewer          certrenewal.Options
+	Backfill         identitybackfill.Options
 }
 
 // checkKeepOwner refuses to keep the owner without the namespace of the Person
@@ -145,6 +154,10 @@ func newComponents(c componentConfig) components {
 			genOpts = append(genOpts, kubeconfig.LoginTimes(&logintimes.Recorder{Client: cli, Namespace: c.LoginTimesNamespace, Log: c.Log}))
 		}
 	}
+	readers, reconcileReaders := newCredentialReaders(c, forRequests)
+	if readers != nil {
+		genOpts = append(genOpts, kubeconfig.Readers(readers))
+	}
 	var recorder *people.Recorder
 	var blocks kubeconfig.BlockReader
 	var persons usernames.PersonReader
@@ -187,6 +200,7 @@ func newComponents(c componentConfig) components {
 		PeopleReconcileStore: reconcileStore,
 		BlockedList:          blockedList,
 		ReconcileBlockedList: reconcileBlockedList,
+		ReconcileReaders:     reconcileReaders,
 		Generator:            kubeconfig.NewGenerator(forRequests, genOpts...),
 		RequestConfig:        forRequests,
 		Renewer: certrenewal.Options{
@@ -210,4 +224,28 @@ func newComponents(c componentConfig) components {
 			Naming:       c.Naming,
 		},
 	}
+}
+
+// newCredentialReaders is what writes the credential readers' Roles: one for the
+// requests, and one for the leader, whose passes keep client-go's limit. Both are
+// nil without Roles.
+func newCredentialReaders(c componentConfig, forRequests *rest.Config) (requests, leader *credentialreaders.Readers) {
+	if len(c.ReaderRoles) == 0 {
+		return nil, nil
+	}
+	// The Roles are where the credential Secrets are stored.
+	ns, err := util.GetOperatorNamespace()
+	if err != nil {
+		c.Log.Warn().Err(err).Msg("credential readers get no names")
+		return nil, nil
+	}
+	build := func(rc *rest.Config) *credentialreaders.Readers {
+		cli, err := kubernetes.NewForConfig(rc)
+		if err != nil {
+			c.Log.Warn().Err(kerr.Wrap("building the client for the credential readers' Roles", err)).Msg("credential readers get no names")
+			return nil
+		}
+		return credentialreaders.New(cli, ns, c.ReaderRoles, c.SelfUsername, c.Log)
+	}
+	return build(forRequests), build(c.RestConfig)
 }
