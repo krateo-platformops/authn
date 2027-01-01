@@ -83,7 +83,8 @@ type PersonStatus struct {
 
 	// RetiredAt is when the username was retired: only the name is kept, and it
 	// isn't given to anybody again. The state of a retired one is Blocked, and it
-	// has no other status field.
+	// has no other status field. The labels authn.krateo.io/username-label and
+	// authn.krateo.io/state stay, so that a rule can find what belongs to the name.
 	//+optional
 	RetiredAt *metav1.Time `json:"retiredAt,omitempty"`
 }

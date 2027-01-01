@@ -335,6 +335,9 @@ func TestRetireKeepsOnlyTheName(t *testing.T) {
 		u := a.persons[people.Name(john)]
 		assert.Equal(t, map[string]any{"username": john}, u.Object["spec"])
 		assert.Equal(t, "Blocked", u.GetLabels()[people.StateLabel])
+		label, ok := storage.UsernameLabel(john)
+		require.True(t, ok)
+		assert.Equal(t, label, u.GetLabels()[people.UsernameLabel], "a rule finds what belongs to the name by it")
 
 		// Again: the same answer, and nothing is written.
 		before, writes := a.snapshot(t), a.writes()

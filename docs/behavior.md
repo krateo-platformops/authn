@@ -2168,7 +2168,8 @@ name, in one place that a reader can list: `kubectl get people -n <namespace> -l
   a step-up never changes it, and an id that is too long (issuer 1024, id 255 characters) or has control characters is
   left out, never cut. With the option off a value that is there is removed at the next write.
 - `status.retiredAt`: since when the username is [retired](#retiring-a-username). Such an object is `Blocked`, has nothing
-  else in its status, and authn never changes it again.
+  else in its status, and authn never changes it again. The labels stay: `authn.krateo.io/username-label`, by which a rule
+  finds what belongs to the name, and the one with the state.
 - A `Blocked` object has neither `issuedGroups` nor `account`: they go with the block, and come back with the next
   sign-in, or the next reconcile, after an unblock.
 - No last sign-in (that is the [sign-in times](#sign-in-times-previouslogin-and-lastlogin)' job), no credential, no
