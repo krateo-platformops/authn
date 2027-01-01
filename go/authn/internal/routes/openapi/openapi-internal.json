@@ -94,6 +94,10 @@
                     "signedIn": {
                       "type": "boolean",
                       "description": "Only with claimedBy you: whether that identity has signed in, or only holds a reservation."
+                    },
+                    "retired": {
+                      "type": "boolean",
+                      "description": "Only true, with name_claimed: the username is retired, and nobody gets it."
                     }
                   }
                 }
@@ -512,7 +516,7 @@
             }
           },
           "409": {
-            "description": "NameInUse: the identity has signed in.",
+            "description": "NameInUse: the identity has signed in. Or NameRetired: the username is retired.",
             "content": {
               "application/json": {
                 "schema": {
@@ -533,6 +537,128 @@
           },
           "503": {
             "description": "UsernameReserveFailed: nothing was decided. Retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usernames/retire": {
+      "post": {
+        "operationId": "retireUsername",
+        "tags": [
+          "usernames"
+        ],
+        "summary": "Retire the username of a blocked person: only the name is kept, and nobody gets it",
+        "description": "The person is blocked and everything issued to them has ended. The person's session, step-up and delegated Secrets are deleted. A failure after the first write answers 503, and a repeat finishes it. The caller's mapping sets spec.usernameRetire.allowed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "claimant"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "description": "The username."
+                  },
+                  "claimant": {
+                    "$ref": "#/components/schemas/SessionClaimant"
+                  },
+                  "cause": {
+                    "$ref": "#/components/schemas/Cause"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The username is retired, by this call or an earlier one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "retired"
+                  ],
+                  "properties": {
+                    "retired": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestBody or MissingUsername. The body is a JSON object of at most 4 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MissingBearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "UsernameRetireNotAllowed: the caller's ServiceAccount mapping doesn't set spec.usernameRetire.allowed. Or the caller is refused before that: TokenNotAuthenticated, AudienceMismatch, NotAServiceAccount, NoMapping or AmbiguousMapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NotBlocked, NotEndedYet (details.causes[0].notBefore says from when a repeat can succeed; it can be missing), NameClaimed, IdentityUnknown, NotAPerson or PeopleNamespaceNotSet. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The caller couldn't be checked: TokenReviewFailed or MappingLookupFailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "UsernameRetireFailed: what was done stays. Repeat the call.",
             "content": {
               "application/json": {
                 "schema": {
@@ -614,6 +740,10 @@
                     },
                     "held": {
                       "type": "boolean"
+                    },
+                    "alreadyBlocked": {
+                      "type": "boolean",
+                      "description": "Only with block true: whether the person was blocked before this call. It doesn't say who blocked them, and a repeat after a lost answer gets true."
                     }
                   }
                 }
@@ -782,7 +912,7 @@
             }
           },
           "409": {
-            "description": "NotAPerson or NameClaimed.",
+            "description": "NotAPerson, NameClaimed or NameRetired.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1035,6 +1165,11 @@
                     },
                     "policyCode": {
                       "type": "string"
+                    },
+                    "notBefore": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Only with NotEndedYet, and not always: from when a repeat can succeed."
                     }
                   }
                 }

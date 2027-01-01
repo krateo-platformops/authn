@@ -11,6 +11,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/identitybackfill"
 	"github.com/krateo-platformops/authn/internal/logintimes"
 	"github.com/krateo-platformops/authn/internal/people"
+	"github.com/krateo-platformops/authn/internal/routes/usernames"
 	"github.com/rs/zerolog"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -81,6 +82,9 @@ type components struct {
 	// Blocks reads whether a person is blocked (authn#260); nil when
 	// people.namespace is empty, which blocks nobody.
 	Blocks kubeconfig.BlockReader
+	// Persons reads whether a username is blocked, and retired, for the check and
+	// the reserve routes; nil when people.namespace is empty.
+	Persons usernames.PersonReader
 	// PeopleReconcileStore is the leader's reconcile's own Store, on its own
 	// client; nil when people.namespace is empty.
 	PeopleReconcileStore people.Store
@@ -127,6 +131,7 @@ func newComponents(c componentConfig) components {
 	}
 	var recorder *people.Recorder
 	var blocks kubeconfig.BlockReader
+	var persons usernames.PersonReader
 	var reconcileStore people.Store
 	var blockedList, reconcileBlockedList *people.BlockedList
 	if c.PeopleNamespace != "" {
@@ -135,9 +140,9 @@ func newComponents(c componentConfig) components {
 		} else {
 			recorder = &people.Recorder{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log, IncludeGroups: c.PeopleIncludeGroups, IncludeAccount: c.PeopleIncludeAccount}
 			blocker := &people.Blocker{Store: people.NewStore(cli, c.PeopleNamespace), Log: c.Log}
-			blocks = blocker
+			blocks, persons = blocker, blocker
 			blockedList = people.NewBlockedList(c.BlockedList, cli, c.PeopleNamespace, recorder.Store, c.Log)
-			genOpts = append(genOpts, kubeconfig.People(recorder), kubeconfig.Blocks(blocker))
+			genOpts = append(genOpts, kubeconfig.People(recorder), kubeconfig.Blocks(blocker), kubeconfig.Retired(blocker))
 		}
 		// The leader's reconcile has a client of its own: a pass over many
 		// people must not take the API server's time from the sign-ins.
@@ -151,6 +156,7 @@ func newComponents(c componentConfig) components {
 	return components{
 		People:               recorder,
 		Blocks:               blocks,
+		Persons:              persons,
 		PeopleReconcileStore: reconcileStore,
 		BlockedList:          blockedList,
 		ReconcileBlockedList: reconcileBlockedList,

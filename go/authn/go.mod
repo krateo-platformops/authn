@@ -28,7 +28,7 @@ require (
 
 require (
 	github.com/golang-jwt/jwt/v5 v5.2.2
-	github.com/krateo-platformops/audit v0.36.0
+	github.com/krateo-platformops/audit v0.38.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.24.0

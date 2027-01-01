@@ -297,6 +297,21 @@ func Blocks(r BlockReader) GeneratorOption {
 	}
 }
 
+// RetiredReader says whether a username is retired (internal/people.Blocker). A
+// read that fails is an error, and nothing is issued: it can't tell.
+type RetiredReader interface {
+	Retired(ctx context.Context, username string) (bool, error)
+}
+
+// Retired makes Generate refuse a retired username to an identity that isn't a
+// person, too; a person's is refused as a blocked one (Blocks). Without it no
+// username is retired.
+func Retired(r RetiredReader) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.retired = r
+	}
+}
+
 // ReservedGroupPrefixes makes every group that starts with one of prefixes,
 // and every username that starts with userinfo.ScopedUsernamePrefix, an
 // identity no credential is issued to, except the namespace-scoped delegated
@@ -454,6 +469,8 @@ type kubeconfigGenerator struct {
 	people PersonRecorder
 	// blocks says whether a person is blocked; nil blocks nobody.
 	blocks BlockReader
+	// retired says whether a username is retired; nil: none is.
+	retired RetiredReader
 	// reservedPrefixes are the delegation policies' group prefixes
 	// (ReservedGroupPrefixes).
 	reservedPrefixes []string

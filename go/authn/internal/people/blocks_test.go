@@ -68,20 +68,23 @@ func (m *memStore) List(context.Context) ([]Person, error) {
 // on it, forward only.
 func TestBlockCreatesTheObjectForAnUnusedName(t *testing.T) {
 	m := newMemStore()
-	changed, err := Block(context.Background(), m, "alice", "2026-12-23T10:00:00Z")
+	changed, already, err := Block(context.Background(), m, "alice", "2026-12-23T10:00:00Z")
 	require.NoError(t, err)
 	assert.True(t, changed)
+	assert.False(t, already)
 	assert.Equal(t, Blocked, m.objs["alice"].State)
 	assert.Equal(t, "2026-12-23T10:00:00Z", m.objs["alice"].ValidAfter)
 
 	// Again: nothing changes. An earlier valid-after never moves it back; a
 	// later one moves it on.
-	changed, err = Block(context.Background(), m, "alice", "2026-12-23T09:00:00Z")
+	changed, already, err = Block(context.Background(), m, "alice", "2026-12-23T09:00:00Z")
 	require.NoError(t, err)
 	assert.False(t, changed)
+	assert.True(t, already)
 	assert.Equal(t, "2026-12-23T10:00:00Z", m.objs["alice"].ValidAfter)
-	changed, _ = Block(context.Background(), m, "alice", "2026-12-23T11:00:00Z")
+	changed, already, _ = Block(context.Background(), m, "alice", "2026-12-23T11:00:00Z")
 	assert.True(t, changed)
+	assert.True(t, already, "also when valid-after moves")
 	assert.Equal(t, "2026-12-23T11:00:00Z", m.objs["alice"].ValidAfter)
 }
 
@@ -89,7 +92,7 @@ func TestBlockCreatesTheObjectForAnUnusedName(t *testing.T) {
 func TestBlockKeepsTheRestOfThePerson(t *testing.T) {
 	m := newMemStore()
 	m.objs["alice"] = &Person{Username: "alice", State: Active, Strategy: "oidc", Principal: "human", CredentialUntil: "2026-12-23T12:00:00Z"}
-	changed, err := Block(context.Background(), m, "alice", "2026-12-23T10:00:00Z")
+	changed, _, err := Block(context.Background(), m, "alice", "2026-12-23T10:00:00Z")
 	require.NoError(t, err)
 	assert.True(t, changed)
 	p := m.objs["alice"]

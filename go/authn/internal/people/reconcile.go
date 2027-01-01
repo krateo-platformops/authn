@@ -2,6 +2,7 @@ package people
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -199,7 +200,7 @@ func applyReservation(cur *Person) *Person {
 // compares in memory: only what differs goes through Upsert (which reads it
 // fresh), so a pass over unchanged people reads and writes nothing. It never
 // touches a Blocked state, and moves validAfter forward only; it deletes
-// nothing else.
+// nothing else. A retired object is left as it is.
 //
 // The objects are listed BEFORE the Secrets, so a reservation made meanwhile
 // (its Secret first, its object after) is never taken for a gone one. An
@@ -221,6 +222,9 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 	}
 	held := map[string]bool{}
 	write := func(username string, apply func(*Person) *Person) {
+		if objects[username].Retired() {
+			return // whatever Secret turned up
+		}
 		// Only a difference from the listed object is written; Upsert then reads
 		// the object fresh and applies the same rule to it.
 		if apply(objects[username]) == nil {
@@ -235,6 +239,7 @@ func Reconcile(ctx context.Context, o ReconcileOptions) (ReconcileResult, error)
 			return n
 		})
 		switch {
+		case errors.Is(err, ErrRetired): // since the list
 		case err != nil:
 			res.Failed++
 			if res.Failed == 1 {

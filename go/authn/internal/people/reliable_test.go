@@ -532,7 +532,7 @@ func TestABlockedPersonHasNeitherGroupsNorAccount(t *testing.T) {
 	}
 	pass()
 	has(true, "active")
-	_, err := Block(ctx, st, "alice", "2026-12-23T10:00:00Z")
+	_, _, err := Block(ctx, st, "alice", "2026-12-23T10:00:00Z")
 	require.NoError(t, err)
 	has(false, "blocked")
 
@@ -629,7 +629,7 @@ func TestSignInEnded(t *testing.T) {
 	require.NoError(t, NoteValidAfter(ctx, st, "alice", Stamp(at(10, 0)), false))
 	assert.Equal(t, EndedNo, ended(), "an earlier limit ends nothing")
 
-	_, err := Block(ctx, st, "alice", Stamp(at(12, 0)))
+	_, _, err := Block(ctx, st, "alice", Stamp(at(12, 0)))
 	require.NoError(t, err)
 	assert.Equal(t, EndedYes, ended())
 	_, err = Unblock(ctx, st, "alice", true, false)
@@ -637,7 +637,7 @@ func TestSignInEnded(t *testing.T) {
 	assert.Equal(t, EndedYes, ended(), "an unblock gives no sign-in back")
 
 	// A name nobody signed in with says nothing.
-	_, err = Block(ctx, st, "nobody", Stamp(at(12, 0)))
+	_, _, err = Block(ctx, st, "nobody", Stamp(at(12, 0)))
 	require.NoError(t, err)
 	require.NoError(t, st.Upsert(ctx, "held", func(*Person) *Person { return &Person{State: Reserved} }))
 	require.NoError(t, NoteValidAfter(ctx, st, "held", Stamp(at(12, 0)), true))

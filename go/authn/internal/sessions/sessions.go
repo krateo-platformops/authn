@@ -124,6 +124,8 @@ type EndResult struct {
 	Ended bool
 	// Blocked: the block is recorded (the request asked for it).
 	Blocked bool
+	// AlreadyBlocked: the person was blocked before this call. Only with Blocked.
+	AlreadyBlocked bool
 	// Held: the name is still held by a reservation.
 	Held bool
 
@@ -180,7 +182,8 @@ func isReservationLike(sec *corev1.Secret) bool {
 // names. A Secret counts only if the username annotation or the certificate's
 // CommonName is exactly the username (storage.Naming.Owns), and, with a
 // claimant, its claim is the claimant's. A Secret that can't be told is left
-// alone. A person-strategy check refuses a service identity's.
+// alone. A person-strategy check refuses a service identity's. With an
+// ErrNameClaimed it returns the Secret that isn't the claimant's.
 func (o Options) find(ctx context.Context, username string, who *Claimant) ([]owned, error) {
 	if notAPerson(username) {
 		return nil, ErrNotAPerson
@@ -213,13 +216,13 @@ func (o Options) find(ctx context.Context, username string, who *Claimant) ([]ow
 		}
 		if have := sec.GetAnnotations()[storage.ClaimAnnotation]; who != nil && have != "" &&
 			!storage.SameClaim(have, storage.EncodeClaim(who.Strategy, who.Issuer, who.Subject)) {
-			return nil, ErrNameClaimed
+			return []owned{{name: n, sec: sec}}, ErrNameClaimed
 		}
 		// A Secret from before claims says at least which way of signing in
 		// wrote it: another than the claimant's is another identity.
 		if s := storage.Strategy(sec.GetAnnotations()[storage.StrategyAnnotation]); who != nil && s != "" && s != storage.StrategyUnknown && s != who.Strategy &&
 			sec.GetAnnotations()[storage.ClaimAnnotation] == "" {
-			return nil, ErrNameClaimed
+			return []owned{{name: n, sec: sec}}, ErrNameClaimed
 		}
 		k := kindSession
 		switch {
@@ -275,11 +278,19 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 	// The block first: from here a sign-in is refused, so the work below only
 	// has to catch up with what is already stored. A list that can't be written
 	// doesn't keep the sign-in from being ended: it fails the call at the end.
+	// Of two calls at the same moment one is the first: the object's write says
+	// which, or, without people.namespace, the first Secret's. The marks found
+	// count as well: they were read before either write.
+	for _, f := range found {
+		res.AlreadyBlocked = res.AlreadyBlocked || req.Block && f.sec.GetAnnotations()[storage.BlockedAnnotation] != ""
+	}
 	var listErr error
 	if req.Block && o.People != nil {
-		if _, err := people.Block(ctx, o.People, req.Username, validAfter); err != nil {
+		_, already, err := people.Block(ctx, o.People, req.Username, validAfter)
+		if err != nil {
 			return res, partial(err)
 		}
+		res.AlreadyBlocked = res.AlreadyBlocked || already
 		listErr = o.follow(ctx, req.Username)
 	}
 
@@ -294,7 +305,10 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 			if res.Claim == "" {
 				res.Claim = f.sec.GetAnnotations()[storage.ClaimAnnotation]
 			}
-			stripped, err := o.endOne(ctx, f, req, limit, blockedAt, now)
+			stripped, marked, err := o.endOne(ctx, f, req, limit, blockedAt, now)
+			if marked && o.People == nil && len(did) == 1 {
+				res.AlreadyBlocked = true
+			}
 			if err != nil {
 				failure = err
 				if storage.HasCredential(f.sec) {
@@ -391,31 +405,33 @@ func (o Options) listFailure(err error) error {
 
 // endOne is one Secret's end: valid-after, the block's annotation, the strip,
 // in one update that names the resourceVersion read, read again after a
-// conflict. A reservation takes only the block.
-func (o Options) endOne(ctx context.Context, f owned, req EndRequest, limit func() string, blockedAt string, now time.Time) (stripped bool, err error) {
+// conflict. A reservation takes only the block. marked is whether the block was on
+// the Secret already.
+func (o Options) endOne(ctx context.Context, f owned, req EndRequest, limit func() string, blockedAt string, now time.Time) (stripped, marked bool, err error) {
 	for attempt := 0; attempt < attempts; attempt++ {
 		sec, gerr := o.Client.CoreV1().Secrets(o.Namespace).Get(ctx, f.name, metav1.GetOptions{})
 		if apierrors.IsNotFound(gerr) {
-			return false, nil
+			return false, false, nil
 		}
 		if gerr != nil {
-			return false, kerr.Wrap("reading the person's Secret", gerr)
+			return false, false, kerr.Wrap("reading the person's Secret", gerr)
 		}
 		if !o.Naming.Owns(sec, req.Username) {
-			return false, nil // another's by now: left alone
+			return false, false, nil // another's by now: left alone
 		}
 		c := sec.DeepCopy()
 		if c.Annotations == nil {
 			c.Annotations = map[string]string{}
 		}
 		changed := false
+		marked = req.Block && c.Annotations[storage.BlockedAnnotation] != ""
 		set := func(k, v string) {
 			if c.Annotations[k] != v {
 				c.Annotations[k] = v
 				changed = true
 			}
 		}
-		if req.Block && c.Annotations[storage.BlockedAnnotation] == "" {
+		if req.Block && !marked {
 			set(storage.BlockedAnnotation, blockedAt)
 		}
 		if f.kind != kindReservation {
@@ -436,7 +452,7 @@ func (o Options) endOne(ctx context.Context, f owned, req EndRequest, limit func
 			}
 		}
 		if !changed {
-			return false, nil
+			return false, marked, nil
 		}
 		c.ResourceVersion = sec.ResourceVersion
 		_, uerr := o.Client.CoreV1().Secrets(o.Namespace).Update(ctx, c, metav1.UpdateOptions{})
@@ -445,11 +461,11 @@ func (o Options) endOne(ctx context.Context, f owned, req EndRequest, limit func
 			continue
 		}
 		if uerr != nil {
-			return false, kerr.Wrap("ending the person's Secret", uerr)
+			return false, false, kerr.Wrap("ending the person's Secret", uerr)
 		}
-		return stripped, nil
+		return stripped, marked, nil
 	}
-	return false, kerr.Wrap("ending the person's Secret", apierrors.NewConflict(corev1.Resource("secrets"), f.name, errors.New("kept changing")))
+	return false, false, kerr.Wrap("ending the person's Secret", apierrors.NewConflict(corev1.Resource("secrets"), f.name, errors.New("kept changing")))
 }
 
 // issuedAtOrAfter: the Secret's credential was issued at or after before
@@ -543,7 +559,7 @@ type UnblockResult struct {
 // gone for a name nobody used), and last the list of blocked people. It
 // restores nothing: valid-after stays, and a credential taken out stays out. It
 // reports whether anything changed. A failure part of the way is an ErrPartial:
-// repeat it.
+// repeat it. A retired username is ErrRetired: it stays blocked.
 func Unblock(ctx context.Context, o Options, req UnblockRequest) (UnblockResult, error) {
 	var res UnblockResult
 	found, err := o.find(ctx, req.Username, req.Claimant)
@@ -562,12 +578,15 @@ func Unblock(ctx context.Context, o Options, req UnblockRequest) (UnblockResult,
 			hasSession = true
 		}
 	}
-	if o.People != nil && !marked {
+	if o.People != nil {
 		p, err := o.People.Get(ctx, req.Username)
 		if err != nil && !errors.Is(err, people.ErrKindMissing) {
 			return res, partial(err)
 		}
-		marked = p != nil && p.State == people.Blocked
+		if p.Retired() {
+			return res, ErrRetired
+		}
+		marked = marked || p != nil && p.State == people.Blocked
 	}
 	if o.BlockedList != nil && !marked {
 		// Only the list still has the name: an unblock that stopped before its last step.
@@ -600,7 +619,9 @@ func Unblock(ctx context.Context, o Options, req UnblockRequest) (UnblockResult,
 		return res, partial(err)
 	}
 	if o.People != nil {
-		if _, err := people.Unblock(ctx, o.People, req.Username, hasSession, hasReservation); err != nil {
+		if _, err := people.Unblock(ctx, o.People, req.Username, hasSession, hasReservation); errors.Is(err, people.ErrRetired) {
+			return res, ErrRetired // since the read above
+		} else if err != nil {
 			return res, partial(err)
 		}
 		if err := lift(); err != nil {

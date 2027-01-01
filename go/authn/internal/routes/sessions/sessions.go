@@ -58,6 +58,7 @@ const (
 	CauseNotAPerson            status.CauseType = "NotAPerson"                   // 409
 	CauseNameClaimed           status.CauseType = "NameClaimed"                  // 409
 	CausePeopleNamespaceNotSet status.CauseType = "PeopleNamespaceNotSet"        // 409
+	CauseNameRetired           status.CauseType = "NameRetired"                  // 409: unblock, the username is retired
 	CauseBlockedListFull       status.CauseType = "BlockedListFull"              // 507
 	CauseSessionEndFailed      status.CauseType = "SessionEndFailed"             // 503
 )
@@ -67,6 +68,9 @@ type EndResponse struct {
 	Ended   bool `json:"ended"`
 	Blocked bool `json:"blocked"`
 	Held    bool `json:"held"`
+	// AlreadyBlocked is whether the person was blocked before this call; only on
+	// the answer to a request with "block": true. It doesn't say who blocked.
+	AlreadyBlocked *bool `json:"alreadyBlocked,omitempty"`
 }
 
 // UnblockResponse is the 200 answer of an unblock.
@@ -222,7 +226,7 @@ func parse(req *http.Request, end bool) (request, error) {
 			out.before = t
 		}
 	} else if b.Block != nil || b.Before != nil {
-		return out, status.BadRequest(CauseInvalidRequestBody, errors.New(`an unblock takes "username", "claimant" and "cause" only`))
+		return out, status.BadRequest(CauseInvalidRequestBody, errors.New(`this call takes "username", "claimant" and "cause" only`))
 	}
 	return out, nil
 }
@@ -306,8 +310,12 @@ func (r *route) do(req *http.Request, o sessions.Options, in request) (result, e
 		}, err
 	}
 	res, err := sessions.End(req.Context(), o, sessions.EndRequest{Username: in.username, Claimant: in.claimant, Block: in.block, Before: in.before})
+	answer := EndResponse{Ended: res.Ended, Blocked: res.Blocked, Held: res.Held}
+	if in.block {
+		answer.AlreadyBlocked = &res.AlreadyBlocked
+	}
 	return result{
-		answer: EndResponse{Ended: res.Ended, Blocked: res.Blocked, Held: res.Held},
+		answer: answer,
 		record: auditlog.SessionRecord{Blocked: res.Blocked, Claim: res.Claim, IssuedBefore: res.IssuedBefore,
 			Counted: err == nil || errors.Is(err, sessions.ErrPartial), Removed: res.CredentialsRemoved, Remaining: res.CredentialsRemaining},
 	}, err
@@ -319,7 +327,7 @@ func denial(err error) auditlog.SessionDenial {
 	switch {
 	case errors.Is(err, sessions.ErrNameClaimed):
 		return auditlog.SessionNameClaimed
-	case errors.Is(err, sessions.ErrNotAPerson), errors.Is(err, sessions.ErrBeforeTooFar):
+	case errors.Is(err, sessions.ErrNotAPerson), errors.Is(err, sessions.ErrBeforeTooFar), errors.Is(err, sessions.ErrRetired):
 		return auditlog.SessionInvalidRequest
 	}
 	return auditlog.NoSessionDenial
@@ -358,6 +366,8 @@ func cause(err error) error {
 	case errors.Is(err, sessions.ErrPeopleNamespaceNotSet):
 		return status.CauseError{Code: http.StatusConflict, Cause: CausePeopleNamespaceNotSet,
 			Err: errors.New("people.namespace is not set and the person has no Secret to carry the block")}
+	case errors.Is(err, sessions.ErrRetired):
+		return status.CauseError{Code: http.StatusConflict, Cause: CauseNameRetired, Err: errors.New("the username is retired: it isn't unblocked")}
 	case errors.Is(err, people.ErrListFull):
 		// Not the 503: a repeat doesn't help until somebody is unblocked.
 		return status.CauseError{Code: http.StatusInsufficientStorage, Cause: CauseBlockedListFull,

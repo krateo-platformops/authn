@@ -106,6 +106,10 @@ var (
 	ErrChanged = errors.New("the reservation changed while it was released")
 )
 
+// NameTaken is the refusal of a name that is taken without a Secret that says
+// whose it is: the one of a name another identity holds.
+func NameTaken() error { return refused(RefusalClaimed, errUsernameUnavailable) }
+
 // ReserveUsername reserves username for who before who's first sign-in: the
 // session Secret's shell, created and nothing else, so the name's claim is
 // who's from now on. The name guard decides, as at a first sign-in of an

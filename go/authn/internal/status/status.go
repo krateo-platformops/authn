@@ -237,10 +237,14 @@ func BadRequest(cause CauseType, err error) CauseError {
 // declared in the policy's message ([krateo:<code>]), validated, never the
 // message. It is not `field`: in Kubernetes' StatusCause that is a path to an
 // invalid field.
+//
+// NotBefore is set only on a NotEndedYet: from when the call can succeed, RFC
+// 3339 in UTC.
 type StatusCause struct {
 	Type       CauseType `json:"reason"`
 	Message    string    `json:"message,omitempty"`
 	PolicyCode string    `json:"policyCode,omitempty"`
+	NotBefore  string    `json:"notBefore,omitempty"`
 }
 
 // WithCause returns s with one machine-readable cause attached.
@@ -338,6 +342,9 @@ type CauseError struct {
 	// Declared is the validated code a policy declared for its refusal
 	// (CredentialRefused only): answered as the cause's policyCode and safe to log.
 	Declared string
+	// NotBefore, when set, is from when the same request can succeed: answered as
+	// the cause's notBefore.
+	NotBefore time.Time
 }
 
 func (e CauseError) Error() string { return e.Err.Error() }
@@ -445,6 +452,9 @@ func FromError(err error) Status {
 	st := New(ce.Code, errors.New(msg)).WithCause(ce.Cause, cause)
 	if ce.Declared != "" {
 		st.Details.Causes[0].PolicyCode = ce.Declared
+	}
+	if !ce.NotBefore.IsZero() {
+		st.Details.Causes[0].NotBefore = ce.NotBefore.UTC().Format(time.RFC3339)
 	}
 	return st
 }

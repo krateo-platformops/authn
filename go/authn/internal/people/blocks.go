@@ -30,12 +30,24 @@ type Blocker struct {
 	warned time.Time
 }
 
-// Blocked reports whether username's object is Blocked.
+// Blocked reports whether username's object is Blocked. A retired one is.
 func (b *Blocker) Blocked(ctx context.Context, username string) (bool, error) {
+	blocked, _, err := b.State(ctx, username)
+	return blocked, err
+}
+
+// Retired reports whether username is retired. It is asked for every kind of
+// identity, a service's too: nobody gets a retired name.
+func (b *Blocker) Retired(ctx context.Context, username string) (bool, error) {
+	_, retired, err := b.State(ctx, username)
+	return retired, err
+}
+
+// State reports both in one read.
+func (b *Blocker) State(ctx context.Context, username string) (blocked, retired bool, err error) {
 	if b == nil || b.Store == nil {
-		return false, nil
+		return false, false, nil
 	}
-	var err error
 	for attempt := 0; attempt < 2; attempt++ {
 		cctx, cancel := context.WithTimeout(ctx, ReadDeadline)
 		var p *Person
@@ -43,17 +55,17 @@ func (b *Blocker) Blocked(ctx context.Context, username string) (bool, error) {
 		cancel()
 		switch {
 		case err == nil:
-			return p != nil && p.State == Blocked, nil
+			return p.Retired() || p != nil && p.State == Blocked, p.Retired(), nil
 		case errors.Is(err, ErrKindMissing):
 			b.warnKindMissing()
-			return false, nil
+			return false, false, nil
 		case errors.Is(err, ErrNameHeld):
-			return false, nil
+			return false, false, nil
 		case ctx.Err() != nil:
-			return false, err
+			return false, false, err
 		}
 	}
-	return false, err
+	return false, false, err
 }
 
 func (b *Blocker) warnKindMissing() {
@@ -75,10 +87,11 @@ func (b *Blocker) warnKindMissing() {
 
 // Block makes username's object Blocked, creating it when there is none (also
 // for a name nobody has used), and records validAfter on it (never moving it
-// back). It reports whether anything changed.
-func Block(ctx context.Context, s Store, username, validAfter string) (bool, error) {
-	changed := false
-	err := s.Upsert(ctx, username, func(cur *Person) *Person {
+// back). It reports whether anything changed, and whether the object was Blocked
+// already, both of the write that counted: of two calls at once one blocks.
+func Block(ctx context.Context, s Store, username, validAfter string) (changed, already bool, err error) {
+	err = s.Upsert(ctx, username, func(cur *Person) *Person {
+		already = cur != nil && cur.State == Blocked
 		next := Person{State: Blocked, ValidAfter: validAfter}
 		if cur != nil {
 			next = *cur
@@ -95,10 +108,14 @@ func Block(ctx context.Context, s Store, username, validAfter string) (bool, err
 		changed = true
 		return &next
 	})
-	return changed, err
+	if errors.Is(err, ErrRetired) {
+		return false, true, nil // a retired username is Blocked
+	}
+	return changed, already, err
 }
 
-// Unblock lifts username's block. It restores nothing: the object becomes
+// Unblock lifts username's block, or is ErrRetired: a retired username stays
+// blocked. It restores nothing: the object becomes
 // Active when a session Secret with a strategy exists (hasSession), Reserved
 // when only a reservation does (hasReservation), and when neither does the
 // object is made Reserved and then deleted, the one deletion authn's policy
@@ -133,8 +150,9 @@ func Unblock(ctx context.Context, s Store, username string, hasSession, hasReser
 // moving it forward only, and, with ended, that the last sign-in was ended.
 // Without ended that is left to the reconcile, which knows when the last sign-in
 // was. A missing object is left missing: nothing is written ahead of the person.
+// So is a retired one.
 func NoteValidAfter(ctx context.Context, s Store, username, validAfter string, ended bool) error {
-	return s.Upsert(ctx, username, func(cur *Person) *Person {
+	err := s.Upsert(ctx, username, func(cur *Person) *Person {
 		if cur == nil {
 			return nil
 		}
@@ -148,6 +166,10 @@ func NoteValidAfter(ctx context.Context, s Store, username, validAfter string, e
 		}
 		return &next
 	})
+	if errors.Is(err, ErrRetired) {
+		return nil
+	}
+	return err
 }
 
 // laterOf is the later of two valid-after values, "" for none; one that can't
