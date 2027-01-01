@@ -114,7 +114,7 @@ replica holding the `authn-cert-renewal` Lease (`coordination.k8s.io`) in authn'
 namespace (`go/authn/internal/leader`). Its CSR is named after the username (`authn`)
 and an existing CSR is deleted and recreated (above), so two writers would delete each
 other's in-flight requests. Every replica serves logins, so `replicaCount > 1` and
-autoscaling are safe.
+autoscaling are safe. To spread the copies over machines, see [Several copies](./configuration.md#several-copies).
 
 The Lease needs `get/create/update` on `leases`, which the chart's Role grants. Without
 it, no replica ever leads and authn's own certificate is never issued or renewed. Check

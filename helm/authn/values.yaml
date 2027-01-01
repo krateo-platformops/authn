@@ -759,6 +759,21 @@ tolerations: []
 
 affinity: {}
 
+# How authn's pods are spread, as in a pod's topologySpreadConstraints. Without a labelSelector, an item counts this release's pods.
+# For two copies that must run on two machines, also after an update:
+# topologySpreadConstraints:
+#   - maxSkew: 1
+#     topologyKey: kubernetes.io/hostname
+#     whenUnsatisfiable: DoNotSchedule
+#     matchLabelKeys: [pod-template-hash]
+topologySpreadConstraints: []
+
+# How many of authn's pods a drain may take away at once. maxUnavailable is at least 1, so the rule never
+# keeps a machine from being emptied. It protects sign-ins only with replicaCount 2 or more.
+podDisruptionBudget:
+  enabled: false
+  maxUnavailable: 1
+
 otel:
   # The OTLP/HTTP endpoint for every signal: the node-local collector agent.
   # $(HOST_IP) is the node's IP. The gates are env.OTEL_ENABLED and the
