@@ -19,6 +19,7 @@ import (
 // which has no place for the cause; the record has it. A denied CSR stays 500
 // server_error, and neither its record nor a success's has an error.type.
 func TestTokenSignerTimeout(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", "krateo-system") // where the record finds the Secret
 	recorder, records := auditlogtest.New(t)
 	r := newRigWith(t, func(o *Options) { o.Audit = recorder })
 	r.handler = auditlog.Middleware(r.handler) // as the server does: the record takes the request from it
