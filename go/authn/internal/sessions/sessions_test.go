@@ -519,3 +519,26 @@ func TestEndBeforeKeepsANewerDelegatedCredential(t *testing.T) {
 		assert.Equal(t, kept, err == nil, "issued %s", issued)
 	}
 }
+
+// What the Person says about the last sign-in: ended by an "end", and not by one
+// whose before is earlier than the sign-in.
+func TestEndSaysOnThePersonWhetherTheSignInEnded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before time.Time
+		want   people.Ended
+	}{
+		"now":                {time.Time{}, people.EndedYes},
+		"before the sign-in": {t0.Add(-2 * time.Hour), people.EndedNo},
+		"at the sign-in":     {t0.Add(-time.Hour), people.EndedNo},
+		"after the sign-in":  {t0.Add(-30 * time.Minute), people.EndedYes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := fake.NewSimpleClientset(issuedAt(session(t, "alice-clientconfig", "alice"), t0.Add(-time.Hour)))
+			st := newMem()
+			st.objs["alice"] = &people.Person{Username: "alice", State: people.Active, SignInEnded: people.EndedNo}
+			_, err := End(t.Context(), opts(c, st), EndRequest{Username: "alice", Before: tc.before})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, st.objs["alice"].SignInEnded)
+		})
+	}
+}

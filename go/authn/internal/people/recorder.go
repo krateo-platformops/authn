@@ -99,8 +99,10 @@ func (r *Recorder) warn(what string, err error) {
 // SignedIn records a successful sign-in of a person: Active, with the strategy,
 // the principal, when the session credential ends and, with IncludeGroups, the
 // groups it was issued with, and, with IncludeAccount, the account claim names
-// (AccountOf). A Blocked object keeps its state and its validAfter.
-func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal string, credentialUntil time.Time, groups []string, claim string) {
+// (AccountOf). arrived is when the sign-in's request arrived: a sign-out that
+// came between the sign-in and this record is seen by it. A Blocked object
+// keeps its state and its validAfter.
+func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal string, arrived, credentialUntil time.Time, groups []string, claim string) {
 	issued, account := IssuedGroups(groups), AccountOf(claim)
 	r.record(ctx, username, event{kind: "sign-in", apply: func(cur *Person, retry bool) *Person {
 		next := Person{}
@@ -117,6 +119,7 @@ func (r *Recorder) SignedIn(ctx context.Context, username, strategy, principal s
 		}
 		next.Strategy, next.Principal = strategy, principal
 		next.CredentialUntil = Stamp(credentialUntil)
+		next.SignInEnded = endedAt(arrived, next.ValidAfter)
 		next.IssuedGroups, next.Account = issued, account
 		return &next
 	}})

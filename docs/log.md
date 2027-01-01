@@ -15,6 +15,7 @@ Curated history, newest first. Durable decisions live in
 [gotchas](./gotchas.md).
 
 ## 0.122.0 — the Person object can name the account of the last sign-in
+- **Added:** `status.signInEnded` on every Person: whether the last sign-in was ended by a sign-out or `POST /sessions/end`. Missing means unknown.
 - **Added:** `people.includeAccount`, `false` by default: `status.account` (`issuer`, `id`) on the Person object, for oidc sign-ins
   ([behavior](./behavior.md#the-person-object)).
 - **Changed:** a `Blocked` Person holds neither `issuedGroups` nor `account`; an unblock and the next sign-in, or reconcile, bring them back.

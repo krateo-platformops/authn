@@ -208,6 +208,11 @@ func (in *PersonStatus) DeepCopyInto(out *PersonStatus) {
 		in, out := &in.ValidAfter, &out.ValidAfter
 		*out = (*in).DeepCopy()
 	}
+	if in.SignInEnded != nil {
+		in, out := &in.SignInEnded, &out.SignInEnded
+		*out = new(bool)
+		**out = **in
+	}
 	if in.IssuedGroups != nil {
 		in, out := &in.IssuedGroups, &out.IssuedGroups
 		*out = make([]string, len(*in))

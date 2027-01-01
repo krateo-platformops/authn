@@ -23,9 +23,13 @@ type personEvent struct {
 	claim               string
 }
 
-type personLog struct{ events []personEvent }
+type personLog struct {
+	events  []personEvent
+	arrived []time.Time
+}
 
-func (l *personLog) SignedIn(_ context.Context, u, strategy, principal string, until time.Time, groups []string, claim string) {
+func (l *personLog) SignedIn(_ context.Context, u, strategy, principal string, arrived, until time.Time, groups []string, claim string) {
+	l.arrived = append(l.arrived, arrived)
 	l.events = append(l.events, personEvent{"sign-in", u, strategy, principal, until, groups, claim})
 }
 
@@ -58,6 +62,12 @@ func TestEverySignInIsRecordedOnThePerson(t *testing.T) {
 			assert.Equal(t, personEvent{"sign-in", "alice", string(strategy), "human", issued.NotAfter, []string{"devs", userinfo.HumanGroup}, issued.Claim}, l.events[0])
 			assert.NotEmpty(t, issued.Claim)
 			assert.False(t, issued.NotAfter.IsZero())
+			assert.WithinDuration(t, time.Now(), l.arrived[0], time.Minute, "without ArrivedAt, when the issuance began")
+			arrived := time.Now().Add(-time.Second).Truncate(time.Millisecond)
+			issued, err = withPeople(t, l).Generate(strategy, person("alice", strategy), ArrivedAt(arrived))
+			require.NoError(t, err)
+			issued.Record()
+			assert.True(t, arrived.Equal(l.arrived[1]))
 		})
 	}
 }

@@ -124,6 +124,13 @@ spec:
                   has no other status field.
                 format: date-time
                 type: string
+              signInEnded:
+                description: |-
+                  SignInEnded is true when the last sign-in was ended (a sign-out, or
+                  POST /sessions/end) and nobody has signed in with this name since, false
+                  when it was not. credentialUntil stays as it is, because the certificate
+                  is accepted until then. Missing means unknown.
+                type: boolean
               state:
                 description: |-
                   State is Reserved (the name is held, nobody has signed in), Active (has

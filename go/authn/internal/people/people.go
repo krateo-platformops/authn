@@ -110,6 +110,9 @@ type Person struct {
 	CredentialUntil, StepUpUntil string
 	// ValidAfter is kept as found: step 1 never sets it.
 	ValidAfter string
+	// SignInEnded says whether the last sign-in was ended; Unknown for an object
+	// that doesn't say.
+	SignInEnded Ended
 	// IssuedGroups are the groups of the last session credential, as issued,
 	// without authn's marks; empty unless the option is on.
 	IssuedGroups []string
@@ -120,6 +123,34 @@ type Person struct {
 
 	// UID and ResourceVersion are those of the object read; empty for a new one.
 	UID, ResourceVersion string
+}
+
+// Ended is status.signInEnded: true, false, or missing.
+type Ended string
+
+const (
+	EndedUnknown Ended = ""
+	EndedYes     Ended = "true"
+	EndedNo      Ended = "false"
+)
+
+// endedAt is whether a sign-in of the moment at was ended by validAfter. It is
+// the rule a sign-in is let through by: one that arrived before the limit is
+// refused, so one that was let through is not ended until a later limit. The
+// zero time, a credential that doesn't say when it was issued, counts as before
+// the limit, as it does for the "end" itself.
+func endedAt(at time.Time, validAfter string) Ended {
+	if validAfter == "" {
+		return EndedNo
+	}
+	limit, err := time.Parse(time.RFC3339, validAfter)
+	switch {
+	case err != nil:
+		return EndedUnknown
+	case at.Before(limit):
+		return EndedYes
+	}
+	return EndedNo
 }
 
 // The bounds of IssuedGroups, which the CRD declares too.
@@ -375,6 +406,12 @@ func fromObject(u *unstructured.Unstructured) (*Person, error) {
 		UID:             string(u.GetUID()),
 		ResourceVersion: u.GetResourceVersion(),
 	}
+	if v, ok, _ := unstructured.NestedBool(u.Object, "status", "signInEnded"); ok {
+		p.SignInEnded = EndedNo
+		if v {
+			p.SignInEnded = EndedYes
+		}
+	}
 	p.IssuedGroups, _, _ = unstructured.NestedStringSlice(u.Object, "status", "issuedGroups")
 	p.Account = Account{Issuer: str("status", "account", "issuer"), ID: str("status", "account", "id")}
 	if v, found, _ := unstructured.NestedFieldNoCopy(u.Object, "status", "retiredAt"); found {
@@ -417,6 +454,9 @@ func toObject(namespace, name string, p *Person, existing *unstructured.Unstruct
 		if v != "" {
 			status[k] = v
 		}
+	}
+	if p.SignInEnded != EndedUnknown {
+		status["signInEnded"] = p.SignInEnded == EndedYes
 	}
 	if len(p.IssuedGroups) > 0 {
 		gs := make([]any, len(p.IssuedGroups))

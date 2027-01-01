@@ -55,7 +55,7 @@ func TestNothingChangesARetiredObject(t *testing.T) {
 	for name, do := range map[string]func(ctx context.Context, st Store) error{
 		"sign-in": func(ctx context.Context, st Store) error {
 			r := &Recorder{Store: st, Log: zerolog.Nop(), IncludeGroups: true, IncludeAccount: true, Delays: []time.Duration{0}}
-			r.SignedIn(ctx, "alice", "oidc", "human", later, []string{"devs"}, storage.EncodeClaim(storage.StrategyOIDC, "idp", "1"))
+			r.SignedIn(ctx, "alice", "oidc", "human", later, later, []string{"devs"}, storage.EncodeClaim(storage.StrategyOIDC, "idp", "1"))
 			assert.Zero(t, r.Pending(), "and nothing waits to be tried again")
 			return nil
 		},

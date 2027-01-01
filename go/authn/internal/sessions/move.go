@@ -135,7 +135,8 @@ func Move(ctx context.Context, o Options, req MoveRequest) (MoveResult, error) {
 		return res, begun(err)
 	}
 	if o.People != nil && !limit.IsZero() {
-		err := people.NoteValidAfter(ctx, o.People, req.Username, endpoints.FormatValidAfter(limit))
+		validAfter := endpoints.FormatValidAfter(limit)
+		err := people.NoteValidAfter(ctx, o.People, req.Username, validAfter, o.signInEnded(ctx, req.Username, validAfter))
 		if err != nil && !errors.Is(err, people.ErrKindMissing) {
 			return res, begun(err)
 		}

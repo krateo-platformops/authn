@@ -355,11 +355,32 @@ func End(ctx context.Context, o Options, req EndRequest) (EndResult, error) {
 	}
 	if !req.Block && o.People != nil {
 		// A person without an object stays without one: nothing ahead of the person.
-		if err := people.NoteValidAfter(ctx, o.People, req.Username, validAfter); err != nil {
+		if err := people.NoteValidAfter(ctx, o.People, req.Username, validAfter, o.signInEnded(ctx, req.Username, validAfter)); err != nil {
 			return res, partial(err)
 		}
 	}
 	return res, nil
+}
+
+// signInEnded: no session Secret of username holds a sign-in from validAfter or
+// later. With a before the last sign-in can be a newer one, which goes on, and so
+// can one made while the call ran. A read that fails says ended: a reader then
+// does nothing for the person until the reconcile has corrected it.
+func (o Options) signInEnded(ctx context.Context, username, validAfter string) bool {
+	limit, err := time.Parse(time.RFC3339, validAfter)
+	if err != nil {
+		return true
+	}
+	found, err := o.find(ctx, username, nil)
+	if err != nil {
+		return true
+	}
+	for _, f := range found {
+		if f.kind == kindSession && issuedAtOrAfter(f.sec, limit) {
+			return false
+		}
+	}
+	return true
 }
 
 func partial(err error) error { return fmt.Errorf("%w: %w", ErrPartial, err) }
