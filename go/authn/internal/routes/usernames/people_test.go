@@ -24,8 +24,13 @@ import (
 
 type peopleLog struct{ events []string }
 
-func (l *peopleLog) Reserved(_ context.Context, u string) { l.events = append(l.events, "reserved "+u) }
-func (l *peopleLog) Released(_ context.Context, u string) { l.events = append(l.events, "released "+u) }
+func (l *peopleLog) Reserved(_ context.Context, u, _ string) {
+	l.events = append(l.events, "reserved "+u)
+}
+func (l *peopleLog) Released(_ context.Context, u, _ string) error {
+	l.events = append(l.events, "released "+u)
+	return nil
+}
 
 func postWith(t *testing.T, rc *rest.Config, p PersonRecorder, path, reqBody string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -109,7 +114,7 @@ func TestPersonFollowsTheNameFromReserveToSignIn(t *testing.T) {
 	assert.Equal(t, people.Reserved, got.State)
 
 	signer, _ := configtest.FakeSigner(t)
-	lookup, err := kubeconfig.NewNameLookup(rc)
+	lookup, err := kubeconfig.NewNameLookup(rc, nil)
 	require.NoError(t, err)
 	gen := kubeconfig.NewGenerator(nil,
 		kubeconfig.CAData("ca"), kubeconfig.KubernetesURL("https://k8s.example"), kubeconfig.Log(zerolog.Nop()),

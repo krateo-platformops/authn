@@ -72,7 +72,7 @@ func TestNamesOf(t *testing.T) {
 			for _, s := range tc.secs {
 				require.NoError(t, cli.Tracker().Add(s))
 			}
-			got, err := NamesOf(t.Context(), cli, ns, Claimant{Strategy: storage.StrategyOIDC, Issuer: "kc", Subject: "me"})
+			got, err := NamesOf(t.Context(), cli, ns, nil, Claimant{Strategy: storage.StrategyOIDC, Issuer: "kc", Subject: "me"})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
@@ -103,7 +103,7 @@ func TestNamesOfReadsEveryPage(t *testing.T) {
 				return true, page("", "bob"), nil
 			}
 		})
-		got, err := NamesOf(t.Context(), cli, "krateo-system", Claimant{Strategy: storage.StrategyOIDC, Issuer: "kc", Subject: "me"})
+		got, err := NamesOf(t.Context(), cli, "krateo-system", nil, Claimant{Strategy: storage.StrategyOIDC, Issuer: "kc", Subject: "me"})
 		if broken {
 			require.Error(t, err)
 			assert.Empty(t, got.Names)

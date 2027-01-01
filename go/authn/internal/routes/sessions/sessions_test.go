@@ -71,8 +71,8 @@ func (m *memStore) Upsert(_ context.Context, u string, apply func(*people.Person
 	}
 	return nil
 }
-func (m *memStore) DeleteReserved(context.Context, string) (bool, error) { return false, nil }
-func (m *memStore) List(context.Context) ([]people.Person, error)        { return nil, nil }
+func (m *memStore) DeleteReserved(context.Context, string, string) (bool, error) { return false, nil }
+func (m *memStore) List(context.Context) ([]people.Person, error)                { return nil, nil }
 
 func call(t *testing.T, spec string, c *fake.Clientset, st people.Store, path, body string) *httptest.ResponseRecorder {
 	t.Helper()

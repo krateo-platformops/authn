@@ -115,7 +115,7 @@ func (r *Recorder) UsernameReservation(req *http.Request, action string, caller 
 	switch outcome {
 	case audit.OutcomeSuccess:
 		ev.Message = done
-		ev.NoChange = !res.Changed
+		ev.NoChange = !res.Changed && !res.Freed
 		if res.Changed {
 			ev.StatusCode = res.StatusCode
 			ev.ObjectUID, ev.ObjectResourceVersion = res.UID, res.ResourceVersion

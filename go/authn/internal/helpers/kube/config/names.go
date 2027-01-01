@@ -41,12 +41,16 @@ const namesPage = 500
 // (Unassigned): the strategy that wrote it is the one asked about, or isn't
 // recorded.
 //
+// A username without any session Secret is who's when its Person object says so,
+// read through owners; nil (people.keepOwner is off) reads none.
+//
 // An error is a read that failed: the caller can't know, and must not take it
 // for "none".
-func NamesOf(ctx context.Context, cli kubernetes.Interface, ns string, who Claimant) (IdentityNames, error) {
+func NamesOf(ctx context.Context, cli kubernetes.Interface, ns string, owners storage.OwnersReader, who Claimant) (IdentityNames, error) {
 	want := who.Claim()
 	signedIn := map[string]bool{}
 	unassigned := map[string]bool{}
+	held := map[string]bool{} // usernames with a Secret, which decides
 	res := IdentityNames{Names: []IdentityName{}}
 
 	opts := metav1.ListOptions{Limit: namesPage}
@@ -59,6 +63,9 @@ func NamesOf(ctx context.Context, cli kubernetes.Interface, ns string, who Claim
 			sec := &list.Items[i]
 			if !storage.IsSessionSecretName(sec.Name) {
 				continue
+			}
+			if owners != nil {
+				held[storage.IssuedTo(sec)] = true
 			}
 			ann := sec.GetAnnotations()
 			wrote := storage.Strategy(ann[storage.StrategyAnnotation])
@@ -89,6 +96,18 @@ func NamesOf(ctx context.Context, cli kubernetes.Interface, ns string, who Claim
 			break
 		}
 		opts.Continue = list.Continue
+	}
+
+	if owners != nil {
+		noted, err := owners.Owned(ctx, want)
+		if err != nil {
+			return IdentityNames{}, err
+		}
+		for _, o := range noted {
+			if !held[o.Username] {
+				signedIn[o.Username] = o.SignedIn
+			}
+		}
 	}
 
 	for username, in := range signedIn {

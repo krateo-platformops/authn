@@ -105,6 +105,16 @@ func TestPersonValidation(t *testing.T) {
 			require.Error(t, account("p-emptyid", map[string]any{"issuer": "https://idp", "id": ""}), "an empty id")
 			require.Error(t, account("p-longid", map[string]any{"issuer": "https://idp", "id": strings.Repeat("d", 256)}), "a 256-character id")
 
+			// ownerHash: a SHA-256 in lowercase hex.
+			owner := func(name, hash string) error {
+				return create(person(name, "u-"+name, map[string]any{"state": "Active", "ownerHash": hash}))
+			}
+			require.NoError(t, owner("p-owner", strings.Repeat("0a", 32)))
+			require.Error(t, owner("p-owner-upper", strings.Repeat("0A", 32)))
+			require.Error(t, owner("p-owner-short", strings.Repeat("a", 63)))
+			require.Error(t, owner("p-owner-long", strings.Repeat("a", 65)))
+			require.Error(t, owner("p-owner-empty", ""))
+
 			noUsername := person("p-nouser", "x", nil)
 			unstructured.RemoveNestedField(noUsername.Object, "spec", "username")
 			require.Error(t, create(noUsername), "spec.username is required")

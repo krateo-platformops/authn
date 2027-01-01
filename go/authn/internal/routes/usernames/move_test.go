@@ -90,6 +90,10 @@ func (l moveLookup) Secret(ctx context.Context, name string) (*corev1.Secret, er
 	return s, err
 }
 
+func (moveLookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (l moveLookup) SessionSecret(ctx context.Context, username string) (*corev1.Secret, error) {
 	return l.Secret(ctx, storage.ClientConfigSecretName(username))
 }

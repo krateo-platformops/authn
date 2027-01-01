@@ -124,6 +124,9 @@ type Person struct {
 	GroupsIncomplete bool
 	// Account is the oidc account of the last sign-in; zero unless the option is on.
 	Account Account
+	// OwnerHash says whose the username is (storage.OwnerHash), "" when the object
+	// doesn't say.
+	OwnerHash string
 	// RetiredAt is when the username was retired, "" when it isn't (Retired).
 	RetiredAt string
 
@@ -266,8 +269,9 @@ type Store interface {
 	Upsert(ctx context.Context, username string, apply func(cur *Person) *Person) error
 	// DeleteReserved deletes username's object only when its state is Reserved,
 	// with its uid and resourceVersion as preconditions. It reports whether it
-	// deleted; a missing, active or blocked object is left alone.
-	DeleteReserved(ctx context.Context, username string) (bool, error)
+	// deleted; a missing, active or blocked object is left alone, and so is one that
+	// says whose the name is, unless it says owner (a Person's OwnerHash).
+	DeleteReserved(ctx context.Context, username, owner string) (bool, error)
 	// List lists every object, page by page: what the reconcile compares in
 	// memory, so it asks the apiserver for one list and not one read each.
 	List(ctx context.Context) ([]Person, error)
@@ -343,7 +347,7 @@ func (s *dynStore) Upsert(ctx context.Context, username string, apply func(cur *
 	return kerr.Wrap("writing the person", fmt.Errorf("%w: %v", ErrChanged, err))
 }
 
-func (s *dynStore) DeleteReserved(ctx context.Context, username string) (bool, error) {
+func (s *dynStore) DeleteReserved(ctx context.Context, username, owner string) (bool, error) {
 	name := Name(username)
 	for attempt := 0; attempt < MaxConflicts; attempt++ {
 		u, err := s.res().Get(ctx, name, metav1.GetOptions{})
@@ -357,7 +361,7 @@ func (s *dynStore) DeleteReserved(ctx context.Context, username string) (bool, e
 		if err != nil {
 			return false, err
 		}
-		if p.Username != username || p.State != Reserved || p.Retired() {
+		if p.Username != username || p.State != Reserved || p.Retired() || p.OwnerHash != "" && p.OwnerHash != owner {
 			return false, nil
 		}
 		uid, rv := k8stypes.UID(p.UID), p.ResourceVersion
@@ -437,6 +441,10 @@ func fromObject(u *unstructured.Unstructured) (*Person, error) {
 		p.GroupsIncomplete, _, _ = unstructured.NestedBool(u.Object, "status", "issuedGroupsIncomplete")
 	}
 	p.Account = Account{Issuer: str("status", "account", "issuer"), ID: str("status", "account", "id")}
+	if v, found, _ := unstructured.NestedFieldNoCopy(u.Object, "status", "ownerHash"); found {
+		// Whatever it holds: a value that can't be read is somebody's, not nobody's.
+		p.OwnerHash = fmt.Sprint(v)
+	}
 	if v, found, _ := unstructured.NestedFieldNoCopy(u.Object, "status", "retiredAt"); found {
 		// Whatever it holds: a value that can't be read is a retired one too.
 		p.RetiredAt = fmt.Sprint(v)
@@ -472,7 +480,7 @@ func toObject(namespace, name string, p *Person, existing *unstructured.Unstruct
 	for k, v := range map[string]string{
 		"strategy": p.Strategy, "principal": p.Principal,
 		"credentialUntil": p.CredentialUntil, "stepUpUntil": p.StepUpUntil, "validAfter": p.ValidAfter,
-		"retiredAt": p.RetiredAt,
+		"ownerHash": p.OwnerHash, "retiredAt": p.RetiredAt,
 	} {
 		if v != "" {
 			status[k] = v

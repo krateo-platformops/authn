@@ -208,7 +208,7 @@ func TestGroupsAfterEachEvent(t *testing.T) {
 		"cut, off at a step-up": {cut, func(ctx context.Context, st Store) {
 			rec(st, false).SteppedUp(ctx, "alice", "oidc", "human", at(12, 5))
 		}, unknown},
-		"a reservation":               {nil, func(ctx context.Context, st Store) { rec(st, true).Reserved(ctx, "alice") }, unknown},
+		"a reservation":               {nil, func(ctx context.Context, st Store) { rec(st, true).Reserved(ctx, "alice", "") }, unknown},
 		"valid-after keeps none":      {none, func(ctx context.Context, st Store) { _ = NoteValidAfter(ctx, st, "alice", Stamp(at(11, 0)), true) }, groupsSaid()},
 		"valid-after keeps cut":       {cut, func(ctx context.Context, st Store) { _ = NoteValidAfter(ctx, st, "alice", Stamp(at(11, 0)), true) }, groupsSaid("devs").incomplete()},
 		"blocked with none":           {none, func(ctx context.Context, st Store) { _, _, _ = Block(ctx, st, "alice", Stamp(at(11, 0))) }, unknown},

@@ -316,3 +316,24 @@ func TestNewComponentsCountTheSignIns(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int64{"state=none": 1, "remaining=1h_to_12h,state=valid": 1}, counted)
 }
+
+// Off, nothing asks the Person objects whose a username is. On, everything does,
+// and the recorder notes it; without the objects' namespace authn doesn't start.
+func TestNewComponentsKeepTheOwner(t *testing.T) {
+	t.Setenv(util.NamespaceEnvVar, "krateo-system")
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	cfg := componentConfig{RestConfig: &rest.Config{Host: srv.URL}, Log: zerolog.Nop(), CertDuration: time.Hour, PeopleNamespace: "people"}
+	c := newComponents(cfg)
+	assert.Nil(t, c.Owners)
+	assert.False(t, c.People.KeepOwner)
+
+	cfg.PeopleKeepOwner = true
+	c = newComponents(cfg)
+	require.NotNil(t, c.Owners)
+	assert.True(t, c.People.KeepOwner)
+
+	require.NoError(t, checkKeepOwner(false, ""))
+	require.NoError(t, checkKeepOwner(true, "people"))
+	require.ErrorContains(t, checkKeepOwner(true, ""), "people.namespace")
+}

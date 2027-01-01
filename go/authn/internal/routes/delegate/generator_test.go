@@ -91,6 +91,10 @@ func sessionClaim(username string) string {
 // through OIDC: its session Secret carries the strategy and a claim.
 type everyoneSignedIn struct{}
 
+func (everyoneSignedIn) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (everyoneSignedIn) SessionSecret(_ context.Context, username string) (*corev1.Secret, error) {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: username + "-clientconfig", Annotations: map[string]string{
 		storage.StrategyAnnotation: string(storage.StrategyOIDC),

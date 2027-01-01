@@ -41,7 +41,8 @@ var (
 	// storage.StrategyUnknown, so nothing says that it is a person's.
 	ErrOriginUnknown = fmt.Errorf("%w: a stored sign-in doesn't say how it was made", ErrNotAPerson)
 	// ErrNameClaimed: a Secret of the username carries another identity's claim
-	// than the claimant's. Nothing was written.
+	// than the claimant's, or, with no session Secret, its Person object says that
+	// it is another's. Nothing was written.
 	ErrNameClaimed = errors.New("the username is claimed by another identity")
 	// ErrPeopleNamespaceNotSet: a block was asked for a person who has no Secret
 	// while people.namespace is not set: nowhere to record it. Nothing was written.
@@ -75,7 +76,10 @@ type Options struct {
 	People people.Store
 	// BlockedList is the list of blocked people; nil when it is off. Not without People.
 	BlockedList *people.BlockedList
-	Log         zerolog.Logger
+	// Owners reads whose a username without a session Secret is, from its Person
+	// object; nil when people.keepOwner is off. Not without People.
+	Owners storage.OwnerReader
+	Log    zerolog.Logger
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// PageSize is the Secret list's page for the delegated Secrets; 0 is 500.
@@ -183,7 +187,8 @@ func isReservationLike(sec *corev1.Secret) bool {
 // CommonName is exactly the username (storage.Naming.Owns), and, with a
 // claimant, its claim is the claimant's. A Secret that can't be told is left
 // alone. A person-strategy check refuses a service identity's. With an
-// ErrNameClaimed it returns the Secret that isn't the claimant's.
+// ErrNameClaimed it returns the Secret that isn't the claimant's, if it is a
+// Secret that says so (owner).
 func (o Options) find(ctx context.Context, username string, who *Claimant) ([]owned, error) {
 	if notAPerson(username) {
 		return nil, ErrNotAPerson
@@ -241,7 +246,28 @@ func (o Options) find(ctx context.Context, username string, who *Claimant) ([]ow
 		}
 		out = append(out, owned{name: n, sec: sec, kind: k})
 	}
+	if who != nil {
+		owner, err := o.owner(ctx, username, out)
+		if err != nil {
+			return nil, err
+		}
+		if owner.Known() && !owner.Is(who.claim()) {
+			return nil, ErrNameClaimed
+		}
+	}
 	return out, nil
+}
+
+// owner is whose username is when none of found, its Secrets, is a session's or a
+// reservation: what its Person object says (storage.OwnerWithout).
+func (o Options) owner(ctx context.Context, username string, found []owned) (storage.Owner, error) {
+	var secs []*corev1.Secret
+	for _, f := range found {
+		if f.kind != kindStepUp {
+			secs = append(secs, f.sec)
+		}
+	}
+	return storage.OwnerWithout(ctx, o.Owners, username, secs...)
 }
 
 // End ends username's sign-in.

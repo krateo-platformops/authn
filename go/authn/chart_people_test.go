@@ -217,6 +217,26 @@ func TestChartPeopleIncludeAccount(t *testing.T) {
 	assert.Error(t, err, "the schema wants a boolean:\n%s", out)
 }
 
+// people.keepOwner reaches authn only when it is on, and is refused without
+// people.namespace, where the owner is kept.
+func TestChartPeopleKeepOwner(t *testing.T) {
+	out, err := renderChart(t, "people.namespace=people")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "AUTHN_PEOPLE_KEEP_OWNER")
+	out, err = renderChart(t, "people.namespace=people", "people.keepOwner=true")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, `AUTHN_PEOPLE_KEEP_OWNER: "true"`)
+
+	out, err = renderChart(t, "people.keepOwner=true")
+	require.Error(t, err, out)
+	assert.Contains(t, out, "people.keepOwner needs people.namespace")
+	out, err = renderChart(t, "people.namespace=people", "env.AUTHN_PEOPLE_KEEP_OWNER=on") // a text: the schema refuses a boolean there
+	require.Error(t, err, out)
+	assert.Contains(t, out, "set people.keepOwner instead")
+	out, err = renderChart(t, "people.namespace=people", "people.keepOwner=yes-please")
+	assert.Error(t, err, "the schema wants a boolean:\n%s", out)
+}
+
 // Nobody deletes a Blocked person object, an administrator with every right
 // and authn included: it is the only record of the block for a person with no
 // session Secret. The namespace controller is the one exception, so that

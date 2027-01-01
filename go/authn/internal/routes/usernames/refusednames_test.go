@@ -83,7 +83,7 @@ func TestRefusedNamesOnTheRoutesAndAtSignIn(t *testing.T) {
 func signInRefusing(t *testing.T, rc *rest.Config, naming storage.Naming, names kubeconfig.RefusedNames, username, sub string) error {
 	t.Helper()
 	signer, _ := configtest.FakeSigner(t)
-	lookup, err := kubeconfig.NewNameLookup(rc)
+	lookup, err := kubeconfig.NewNameLookup(rc, nil)
 	require.NoError(t, err)
 	gen := kubeconfig.NewGenerator(nil,
 		kubeconfig.CAData("ca"), kubeconfig.KubernetesURL("https://k8s.example"), kubeconfig.Log(zerolog.Nop()),

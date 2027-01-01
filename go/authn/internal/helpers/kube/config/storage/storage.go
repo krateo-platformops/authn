@@ -159,6 +159,12 @@ type AuthInfo struct {
 	// is stale (authn#260).
 	Arrived time.Time `json:"-"`
 
+	// ValidAfter is the valid-after the person's Person object says, for a write
+	// that makes their Secret anew; "" for none. It counts like one on a Secret of
+	// theirs: the later one is kept, and a request that arrived before it stores
+	// nothing.
+	ValidAfter string `json:"-"`
+
 	// Unusable, when set, is the version of the stored delegated credential that
 	// the caller read and found no token may be served by. Put never keeps that
 	// version. Any other version is judged as always.
@@ -375,6 +381,11 @@ func validAfterOf(have *corev1.Secret, arrived time.Time) (string, error) {
 	if !ok {
 		return "", nil
 	}
+	return checkLimit(raw, arrived)
+}
+
+// checkLimit is validAfterOf for the value raw.
+func checkLimit(raw string, arrived time.Time) (string, error) {
 	limit, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
 		return "", ErrValidAfterUnreadable
@@ -396,8 +407,15 @@ func validAfterOf(have *corev1.Secret, arrived time.Time) (string, error) {
 // (ErrClaimedByAnother): the name moved to that identity since the name guard
 // was asked, and a Secret written now beside it would keep both out.
 //
+// The valid-after of the Person object, when nfo brings it, counts as well.
+//
 // other is the first of these Secrets that is the username's, nil for none.
 func (st *secretStore) sessionLimits(ns, username, skip string, nfo *AuthInfo) (keep, blocked string, other *corev1.Secret, err error) {
+	if nfo.ValidAfter != "" {
+		if keep, err = checkLimit(nfo.ValidAfter, nfo.Arrived); err != nil {
+			return "", "", nil, err
+		}
+	}
 	for _, n := range st.naming.SessionNames(username) {
 		if n == skip {
 			continue

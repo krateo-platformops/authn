@@ -67,6 +67,10 @@ func (l guardLookup) Secret(ctx context.Context, name string) (*corev1.Secret, e
 	return s, err
 }
 
+func (guardLookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (l guardLookup) SessionSecret(ctx context.Context, username string) (*corev1.Secret, error) {
 	return l.Secret(ctx, storage.ClientConfigSecretName(username))
 }

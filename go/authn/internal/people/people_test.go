@@ -171,11 +171,11 @@ func TestDeleteReservedDeletesOnlyAReservation(t *testing.T) {
 	for name, state := range map[string]State{"r": Reserved, "a": Active, "b": Blocked} {
 		require.NoError(t, st.Upsert(context.Background(), name, func(*Person) *Person { return &Person{State: state} }))
 	}
-	ok, err := st.DeleteReserved(context.Background(), "r")
+	ok, err := st.DeleteReserved(context.Background(), "r", "")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	for _, name := range []string{"a", "b"} {
-		ok, err := st.DeleteReserved(context.Background(), name)
+		ok, err := st.DeleteReserved(context.Background(), name, "")
 		require.NoError(t, err)
 		assert.False(t, ok, name+" is left alone")
 		got, _ := st.Get(context.Background(), name)
@@ -183,7 +183,7 @@ func TestDeleteReservedDeletesOnlyAReservation(t *testing.T) {
 	}
 	got, _ := st.Get(context.Background(), "r")
 	assert.Nil(t, got)
-	ok, err = st.DeleteReserved(context.Background(), "missing")
+	ok, err = st.DeleteReserved(context.Background(), "missing", "")
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -208,7 +208,7 @@ func TestDeleteReservedCarriesPreconditions(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	ok, err := st.DeleteReserved(context.Background(), "r")
+	ok, err := st.DeleteReserved(context.Background(), "r", "")
 	require.NoError(t, err)
 	assert.True(t, ok)
 	require.NotNil(t, pre)
@@ -234,7 +234,7 @@ func TestDeleteReservedLostRaceDecidesAgain(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	ok, err := st.DeleteReserved(context.Background(), "r")
+	ok, err := st.DeleteReserved(context.Background(), "r", "")
 	require.NoError(t, err)
 	assert.False(t, ok, "it is Active now: not deleted")
 	got, _ := st.Get(context.Background(), "r")
@@ -268,8 +268,10 @@ func (s *fixedStore) Upsert(ctx context.Context, _ string, apply func(*Person) *
 	}
 	return nil
 }
-func (s *fixedStore) DeleteReserved(context.Context, string) (bool, error) { return false, s.err }
-func (s *fixedStore) List(context.Context) ([]Person, error)               { return nil, nil }
+func (s *fixedStore) DeleteReserved(context.Context, string, string) (bool, error) {
+	return false, s.err
+}
+func (s *fixedStore) List(context.Context) ([]Person, error) { return nil, nil }
 
 // never is an After that does not fire: no retry runs in a test that is not about them.
 func never(time.Duration) <-chan time.Time { return nil }
@@ -316,12 +318,12 @@ func TestRecorderStepUp(t *testing.T) {
 func TestRecorderReservedCreatesOnlyWhenMissing(t *testing.T) {
 	s := &fixedStore{}
 	r := &Recorder{Store: s}
-	r.Reserved(context.Background(), "alice")
+	r.Reserved(context.Background(), "alice", "")
 	assert.Equal(t, Reserved, s.cur.State)
 
 	for _, st := range []State{Active, Blocked} {
 		s := &fixedStore{cur: &Person{State: st}}
-		(&Recorder{Store: s}).Reserved(context.Background(), "alice")
+		(&Recorder{Store: s}).Reserved(context.Background(), "alice", "")
 		assert.Equal(t, st, s.cur.State, "an object that exists is never touched by a reserve")
 	}
 }
@@ -338,7 +340,7 @@ func TestRecorderFailureIsLoggedOncePerMinuteAndNamesNobody(t *testing.T) {
 	}
 	assert.Len(t, lines, 1)
 	now = now.Add(61 * time.Second)
-	r.Released(context.Background(), "alice")
+	_ = r.Released(context.Background(), "alice", "")
 	assert.Len(t, lines, 2)
 }
 
@@ -357,7 +359,7 @@ func TestNilRecorderRecordsNothing(t *testing.T) {
 	var r *Recorder
 	r.SignedIn(context.Background(), "alice", "oidc", "human", signedIn, time.Now(), nil, "")
 	r.SteppedUp(context.Background(), "alice", "oidc", "human", time.Now())
-	r.Reserved(context.Background(), "alice")
-	r.Released(context.Background(), "alice")
+	r.Reserved(context.Background(), "alice", "")
+	_ = r.Released(context.Background(), "alice", "")
 	(&Recorder{}).SignedIn(context.Background(), "alice", "oidc", "human", signedIn, time.Now(), nil, "")
 }

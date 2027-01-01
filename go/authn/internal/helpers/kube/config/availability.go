@@ -40,7 +40,8 @@ var Unavailables = []Unavailable{UnavailableInvalid, UnavailableReserved, Unavai
 // CheckUsername reports whether username could be given to a new identity
 // from an identity source, which doesn't exist yet: "" when it is available,
 // else why not. It reads what the name guard reads, in the guard's order, and
-// writes nothing.
+// writes nothing. A name without a Secret of its own is asked of its Person object
+// by the guard's rule (storage.OwnerWithout): one that is somebody's is claimed.
 //
 // It is stricter than a sign-in on one point, deliberately: with no identity
 // to compare, ANY existing <username>-clientconfig makes the name unavailable.
@@ -139,25 +140,30 @@ func CheckUsernameDetail(ctx context.Context, lookup NameLookup, naming storage.
 
 // signedInUnder reports whether a Secret of username's names carries expected's
 // claim and is no reservation: the person has signed in. A stripped session
-// counts (it carries its strategy).
+// counts (it carries its strategy), and so does the Person object of a name that
+// is expected's (people.keepOwner): the session's Secret can be gone.
 func signedInUnder(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string) (bool, error) {
 	own := func(sec *corev1.Secret) bool {
 		return sec != nil && storage.SameClaim(sec.GetAnnotations()[storage.ClaimAnnotation], expected) && !storage.IsReservation(sec)
 	}
 	if !naming.Exact {
 		sec, err := lookup.SessionSecret(ctx, username)
-		return own(sec), err
-	}
-	for i, name := range naming.SessionNames(username) {
-		sec, err := lookup.Secret(ctx, name)
-		if err != nil {
-			return false, err
+		if err != nil || own(sec) {
+			return err == nil, err
 		}
-		if own(sec) && (i == 0 || naming.Owns(sec, username)) {
-			return true, nil
+	} else {
+		for i, name := range naming.SessionNames(username) {
+			sec, err := lookup.Secret(ctx, name)
+			if err != nil {
+				return false, err
+			}
+			if own(sec) && (i == 0 || naming.Owns(sec, username)) {
+				return true, nil
+			}
 		}
 	}
-	return false, nil
+	owner, err := lookup.Owner(ctx, username)
+	return err == nil && owner.Is(expected) && owner.SignedIn, err
 }
 
 // ownOr answers a name authn wouldn't issue today (why). An identity can hold
@@ -165,20 +171,30 @@ func signedInUnder(ctx context.Context, lookup NameLookup, naming storage.Naming
 // naming or a longer reserved list can come after the sign-in. So a caller that
 // expects the identity is told that the name is its own, as NamesOf lists it:
 // the Secret carries expected's claim and was issued to exactly this username
-// (its name is a lossy rewrite, and may be another username's). Everybody else
-// is answered why, whoever holds the name.
+// (its name is a lossy rewrite, and may be another username's), or, with no such
+// Secret, the Person object says so. Everybody else is answered why, whoever holds
+// the name.
 func ownOr(ctx context.Context, lookup NameLookup, naming storage.Naming, username, expected string, why Unavailable) (Unavailable, ClaimedBy, error) {
 	if username == "" || expected == "" {
 		return why, "", nil
 	}
+	var secs []*corev1.Secret
 	for _, name := range naming.SessionNames(username) {
 		sec, err := lookup.Secret(ctx, name)
 		if err != nil {
 			return "", "", err
 		}
+		secs = append(secs, sec)
 		if sec != nil && storage.SameClaim(sec.GetAnnotations()[storage.ClaimAnnotation], expected) && storage.IssuedTo(sec) == username {
 			return UnavailableClaimed, ClaimedByYou, nil
 		}
+	}
+	owner, err := storage.OwnerWithout(ctx, lookup, username, secs...)
+	if err != nil {
+		return "", "", err
+	}
+	if owner.Is(expected) {
+		return UnavailableClaimed, ClaimedByYou, nil
 	}
 	return why, "", nil
 }
@@ -192,17 +208,34 @@ func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 	if username != "" && reservedName(username) {
 		return ownOr(ctx, lookup, naming, username, expected, UnavailableReserved)
 	}
-	// claimed answers a name held by the claim have: whose it is, when the
-	// caller expects someone.
-	claimed := func(have string) (Unavailable, ClaimedBy, error) {
+	// claimed answers a name that somebody holds: whose it is, when the caller
+	// expects someone.
+	claimed := func(yours bool) (Unavailable, ClaimedBy, error) {
 		switch {
 		case expected == "":
 			return UnavailableClaimed, "", nil
-		case storage.SameClaim(have, expected):
+		case yours:
 			return UnavailableClaimed, ClaimedByYou, nil
 		default:
 			return UnavailableClaimed, ClaimedByAnother, nil
 		}
+	}
+	// held answers the name for sec, the first Secret found under its names. own
+	// is whether a claim on sec counts for the username.
+	held := func(sec *corev1.Secret, own, first bool) (Unavailable, ClaimedBy, error) {
+		owner, err := storage.OwnerWithout(ctx, lookup, username, sec)
+		if err != nil {
+			return "", "", err
+		}
+		have := sec.GetAnnotations()[storage.ClaimAnnotation]
+		switch {
+		case have != "" && own:
+			return claimed(storage.SameClaim(have, expected) && (!owner.Known() || owner.Is(expected)))
+		case owner.Known() && !first:
+			// Another username's Secret, which a sign-in passes over.
+			return claimed(owner.Is(expected))
+		}
+		return UnavailableHeldLegacy, "", nil
 	}
 	if naming.Exact {
 		if !naming.Issuable(username) {
@@ -216,10 +249,7 @@ func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 			if sec == nil {
 				continue
 			}
-			if have := sec.GetAnnotations()[storage.ClaimAnnotation]; have != "" && (i == 0 || naming.Owns(sec, username)) {
-				return claimed(have)
-			}
-			return UnavailableHeldLegacy, "", nil
+			return held(sec, i == 0 || naming.Owns(sec, username), i == 0)
 		}
 	} else {
 		if err := usernames.Check(username); err != nil {
@@ -230,11 +260,16 @@ func checkUsernameFor(ctx context.Context, lookup NameLookup, naming storage.Nam
 			return "", "", err
 		}
 		if sec != nil {
-			if have := sec.GetAnnotations()[storage.ClaimAnnotation]; have != "" {
-				return claimed(have)
-			}
-			return UnavailableHeldLegacy, "", nil
+			return held(sec, true, true)
 		}
+	}
+	// No Secret at all.
+	owner, err := storage.OwnerWithout(ctx, lookup, username)
+	if err != nil {
+		return "", "", err
+	}
+	if owner.Known() {
+		return claimed(owner.Is(expected))
 	}
 	if names.Refuses(username) {
 		return UnavailableReserved, "", nil

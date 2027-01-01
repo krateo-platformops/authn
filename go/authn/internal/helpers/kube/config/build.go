@@ -163,6 +163,9 @@ type IssueOptions struct {
 	// unusable is the stored delegated credential the write must not keep
 	// (storage.AuthInfo.Unusable).
 	unusable *storage.SecretVersion
+	// validAfter is the owner's, from their Person object, when the name guard
+	// admitted them by it (storage.AuthInfo.ValidAfter).
+	validAfter string
 }
 
 // ArrivedAt tells the generator when the sign-in's request arrived, before it
@@ -412,6 +415,14 @@ func Naming(n storage.Naming) GeneratorOption {
 	}
 }
 
+// Owners makes the name guard ask r whose a username is when it has no session
+// Secret of its own (people.keepOwner). Without it only the Secrets say.
+func Owners(r storage.OwnerReader) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.owners = r
+	}
+}
+
 // Lookup replaces the cluster reads the name guard decides from (see
 // nameGuard). Tests use it; authn reads the cluster.
 func Lookup(l NameLookup) GeneratorOption {
@@ -446,7 +457,7 @@ func NewGenerator(restConfig *rest.Config, opts ...GeneratorOption) Generator {
 		}
 	}
 	if gen.lookup == nil {
-		l, err := newClusterLookup(gen.restconfig)
+		l, err := newClusterLookup(gen.restconfig, gen.owners)
 		if err != nil {
 			gen.lookupErr = err
 		} else {
@@ -474,6 +485,8 @@ type kubeconfigGenerator struct {
 	lookup        NameLookup
 	lookupErr     error
 	naming        storage.Naming
+	// owners reads the Person objects for the cluster lookup (Owners).
+	owners storage.OwnerReader
 	// csrClient sends the CSRs. Nil builds one from restconfig; a test sets
 	// a fake signer.
 	csrClient kubernetes.Interface
@@ -565,12 +578,15 @@ func refuseGroups(names GroupNames, strategy storage.Strategy, user userinfo.Inf
 	return names.check(strategy, user)
 }
 
-func (g *kubeconfigGenerator) admit(strategy storage.Strategy, user userinfo.Info, log zerolog.Logger) (string, error) {
+// admit asks the name guard, and notes the owner's valid-after for the write on o.
+func (g *kubeconfigGenerator) admit(strategy storage.Strategy, user userinfo.Info, o *IssueOptions, log zerolog.Logger) (string, error) {
 	if g.lookupErr != nil {
 		return "", fmt.Errorf("building the name guard's cluster client: %w", g.lookupErr)
 	}
 	guard := nameGuard{lookup: g.lookup, log: log, naming: g.naming, refused: g.refusedNames}
-	return guard.admit(context.Background(), strategy, user)
+	claim, err := guard.admit(context.Background(), strategy, user)
+	o.validAfter = guard.validAfter
+	return claim, err
 }
 
 func (g *kubeconfigGenerator) Generate(strategy storage.Strategy, userInfo userinfo.Info, opts ...IssueOption) (Issued, error) {
@@ -650,7 +666,7 @@ func (g *kubeconfigGenerator) generate(strategy storage.Strategy, userInfo useri
 	if err := g.groupNames.checkSecondFactor(strategy, userInfo, o.Proof); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
-	claim, err := g.admit(strategy, userInfo, log)
+	claim, err := g.admit(strategy, userInfo, &o, log)
 	if err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
@@ -735,13 +751,13 @@ func (g *kubeconfigGenerator) generateStepUp(strategy storage.Strategy, userInfo
 	if err := g.groupNames.checkSecondFactor(strategy, userInfo, o.Proof); err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
-	claim, err := g.admit(strategy, userInfo, log)
+	claim, err := g.admit(strategy, userInfo, &o, log)
 	if err != nil {
 		return Issued{Secret: g.wouldWrite(target)}, err
 	}
 	o.Arrived = arrivedOr(o.Arrived, began)
 	// A step-up credential has no owner: it expires, and the sweep deletes it.
-	_, _, notAfter, written, err := g.issue(strategy, userInfo, ttl, true, "", IssueOptions{Principal: o.Principal, Arrived: o.Arrived, Until: o.Until, Listener: o.Listener}, claim, log)
+	_, _, notAfter, written, err := g.issue(strategy, userInfo, ttl, true, "", IssueOptions{Principal: o.Principal, Arrived: o.Arrived, Until: o.Until, Listener: o.Listener, validAfter: o.validAfter}, claim, log)
 	if err != nil {
 		return Issued{NotAfter: notAfter, Secret: g.orWouldWrite(written, target, err)}, err
 	}
@@ -1043,7 +1059,7 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 
 func (g *kubeconfigGenerator) storeCertAndClusterInfo(strategy storage.Strategy, name string, certInfo CertInfo, clusterInfo ClusterInfo, stepUp bool, actor string, owner *metav1.OwnerReference, principal, claim string, o IssueOptions) (storage.Written, error) {
 	nfo := storage.AuthInfo{
-		Arrived:   o.Arrived,
+		Arrived: o.Arrived, ValidAfter: o.validAfter,
 		Unusable:  o.unusable,
 		Actor:     actor,
 		Claim:     claim,

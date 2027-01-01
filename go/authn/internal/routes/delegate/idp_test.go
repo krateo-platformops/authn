@@ -187,6 +187,10 @@ func idpAPIServerWith(t *testing.T, delegation string, specs map[string]string) 
 // secrets is a NameLookup over session Secrets by username.
 type secrets map[string]*corev1.Secret
 
+func (secrets) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (s secrets) SessionSecret(_ context.Context, username string) (*corev1.Secret, error) {
 	return s[username], nil
 }

@@ -68,6 +68,12 @@ data:
   {{- if hasKey (.Values.env | default dict) "AUTHN_PEOPLE_INCLUDE_ACCOUNT" }}
   {{- fail "env.AUTHN_PEOPLE_INCLUDE_ACCOUNT is set: set people.includeAccount instead" }}
   {{- end }}
+  {{- if hasKey (.Values.env | default dict) "AUTHN_PEOPLE_KEEP_OWNER" }}
+  {{- fail "env.AUTHN_PEOPLE_KEEP_OWNER is set: set people.keepOwner instead" }}
+  {{- end }}
+  {{- if and (.Values.people).keepOwner (not (.Values.people).namespace) }}
+  {{- fail "people.keepOwner needs people.namespace: the owner is kept on the Person objects" }}
+  {{- end }}
   {{- if (.Values.people).namespace }}
   AUTHN_PEOPLE_NAMESPACE: {{ .Values.people.namespace | quote }}
   {{- if (.Values.people).includeGroups }}
@@ -75,6 +81,9 @@ data:
   {{- end }}
   {{- if (.Values.people).includeAccount }}
   AUTHN_PEOPLE_INCLUDE_ACCOUNT: "true"
+  {{- end }}
+  {{- if (.Values.people).keepOwner }}
+  AUTHN_PEOPLE_KEEP_OWNER: "true"
   {{- end }}
   {{- end }}
   {{- /* The list of blocked people for the admission policy: see values.yaml, people.blockedPolicy. Off, nothing is rendered. */}}

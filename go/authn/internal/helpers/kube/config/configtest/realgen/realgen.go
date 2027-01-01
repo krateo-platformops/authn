@@ -144,6 +144,10 @@ func (m *memStore) Put(name string, nfo *storage.AuthInfo) (storage.Written, err
 // openLookup is a cluster in which no name is claimed, provisioned or bound.
 type openLookup struct{}
 
+func (openLookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (openLookup) SessionSecret(context.Context, string) (*corev1.Secret, error) { return nil, nil }
 func (openLookup) Secret(context.Context, string) (*corev1.Secret, error)        { return nil, nil }
 func (openLookup) Provisioned(context.Context, string) (bool, error)             { return false, nil }

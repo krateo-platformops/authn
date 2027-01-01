@@ -91,6 +91,9 @@ type Options struct {
 	People people.Store
 	// BlockedList is the list of blocked people; nil when it is off.
 	BlockedList *people.BlockedList
+	// Owners reads whose a username without a session Secret is; nil when
+	// people.keepOwner is off.
+	Owners storage.OwnerReader
 	// Client and Namespace are the Secrets' (the cluster's and the operator
 	// namespace when empty), for tests.
 	Client    kubernetes.Interface
@@ -334,7 +337,7 @@ func denial(err error) auditlog.SessionDenial {
 }
 
 func (r *route) options(log zerolog.Logger) (sessions.Options, error) {
-	o := sessions.Options{Client: r.opts.Client, Namespace: r.opts.Namespace, Naming: r.opts.Naming, People: r.opts.People, BlockedList: r.opts.BlockedList, Log: log, Now: r.opts.Now}
+	o := sessions.Options{Client: r.opts.Client, Namespace: r.opts.Namespace, Naming: r.opts.Naming, People: r.opts.People, BlockedList: r.opts.BlockedList, Owners: r.opts.Owners, Log: log, Now: r.opts.Now}
 	if o.Client == nil {
 		cli, err := kubernetes.NewForConfig(r.rc)
 		if err != nil {

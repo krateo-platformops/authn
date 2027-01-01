@@ -29,6 +29,10 @@ func heldName(name, username, subject string) *corev1.Secret {
 // anyName is byName for legacy names too, which are read by username.
 type anyName struct{ *byName }
 
+func (anyName) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (a anyName) SessionSecret(ctx context.Context, username string) (*corev1.Secret, error) {
 	return a.Secret(ctx, storage.ClientConfigSecretName(username))
 }

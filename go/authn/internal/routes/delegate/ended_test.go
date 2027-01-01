@@ -46,6 +46,10 @@ type aliceState struct {
 	blocked    bool
 }
 
+func (*aliceState) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (a *aliceState) SessionSecret(ctx context.Context, username string) (*corev1.Secret, error) {
 	if a.readErr != nil {
 		return nil, a.readErr

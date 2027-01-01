@@ -60,7 +60,7 @@ func (m *memStore) Upsert(_ context.Context, u string, apply func(*people.Person
 	return nil
 }
 
-func (m *memStore) DeleteReserved(_ context.Context, u string) (bool, error) {
+func (m *memStore) DeleteReserved(_ context.Context, u, _ string) (bool, error) {
 	if p := m.objs[u]; p != nil && p.State == people.Reserved {
 		delete(m.objs, u)
 		return true, nil
