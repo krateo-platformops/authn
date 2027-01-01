@@ -22,6 +22,8 @@ import (
 // sign-in, whatever the list's entry (exact, prefix) and a leading slash;
 // kubeadm: is the administrator's to give a basic User unless the list names it,
 // and requireFullPath never applies to one.
+//
+// okf-feature: reserved-group-names
 func TestLoginRefusesAReservedGroupName(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	for _, tc := range []struct {

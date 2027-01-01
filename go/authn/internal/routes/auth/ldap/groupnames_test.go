@@ -29,6 +29,8 @@ func withPrefix(prefix string) string { return `{},"groupPrefix":` + `"` + prefi
 // A directory group the installation reserves is refused at sign-in by the real
 // generator: nothing minted or stored, one denied audit record. A name that
 // resembles it passes. Every rule is the one the other sign-in methods have.
+//
+// okf-feature: reserved-group-names
 func TestLoginRefusesAReservedGroupName(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -67,6 +69,8 @@ func TestLoginRefusesAReservedGroupName(t *testing.T) {
 // spec.groupPrefix goes in front of every name the search returns, before any
 // check: the certificate's O, the token's groups and the audit record carry the
 // prefixed name, and a prefixed name can't equal a reserved exact name.
+//
+// okf-feature: groups-in-credentials
 func TestGroupPrefixReachesTheCredentialTheTokenAndTheRecord(t *testing.T) {
 	names, err := kubeconfig.NewGroupNames([]string{"viewers", "ops:"}, true)
 	require.NoError(t, err)

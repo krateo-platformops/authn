@@ -77,6 +77,7 @@ func conditionOf(t *testing.T, c *fake.FakeDynamicClient, name string) *metav1.C
 	return meta.FindStatusCondition(u.Status.Conditions, basicv1alpha1.ConditionNameAvailable)
 }
 
+// okf-feature: one-identity-per-username
 func TestPassSaysWhoseTheNameIs(t *testing.T) {
 	others := storage.EncodeClaim(storage.StrategyOIDC, "https://idp.example", "canary-subject")
 	for _, tc := range []struct {
@@ -149,6 +150,8 @@ func TestPassSaysTheInstallationRefusesTheName(t *testing.T) {
 }
 
 // Somebody else takes the name after the User was looked at, and gives it back.
+//
+// okf-feature: one-identity-per-username
 func TestPassFollowsAChange(t *testing.T) {
 	l := &lookup{secrets: map[string]*corev1.Secret{}}
 	c := client(user("alice"))

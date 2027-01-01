@@ -93,6 +93,8 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 
 // The discovery document names only routes authn serves, with the method they
 // are served under. It is RFC 8414 metadata: its issuer is the public URL.
+//
+// okf-feature: oauth-clients
 func TestDiscoveryNamesRealRoutes(t *testing.T) {
 	all := oauthRoutes(t, true)
 	h := routes.Serve(all, testLogger())
@@ -157,6 +159,8 @@ func TestDiscoveryNamesRealRoutes(t *testing.T) {
 
 // With no client declared, the document advertises no token endpoint, grant or
 // authentication method: only what is implemented.
+//
+// okf-feature: oauth-clients
 func TestDiscoveryWithoutClientsAdvertisesNoTokenEndpoint(t *testing.T) {
 	h := routes.Serve(oauthRoutes(t, false), testLogger())
 	var doc map[string]any

@@ -15,6 +15,8 @@ import (
 
 // An OAuth client is administrator-provisioned: it may carry kubeadm: and a bare
 // name under requireFullPath, but never a name the list reserves.
+//
+// okf-feature: reserved-group-names
 func TestTokenRefusesAReservedGroupName(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

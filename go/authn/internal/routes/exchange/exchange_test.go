@@ -364,6 +364,8 @@ func TestExchangeFailedWhenTheTokenCannotBeSigned(t *testing.T) {
 }
 
 // The previous keys verify an input token too.
+//
+// okf-feature: signing-key-rotation
 func TestPreviousKeyVerifies(t *testing.T) {
 	old, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -440,6 +442,8 @@ func (l secretLookup) BoundAsUser(context.Context, string) (bool, error)      { 
 // authn#260: a token issued before the person's valid-after is refused 401
 // SessionEnded, audited as denied; one issued after passes; an unreadable
 // Secret is a 503 and no token.
+//
+// okf-feature: end-and-block
 func TestAnEndedSessionsTokenIsNotExchanged(t *testing.T) {
 	sec := func(limit time.Time) *corev1.Secret {
 		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "x", Annotations: map[string]string{

@@ -43,6 +43,8 @@ func tokenEndpoint(t *testing.T) (*httptest.Server, *[]map[string][]string) {
 // A public client has no secret, so the PKCE verifier is the only proof that
 // the caller started the sign-in: without one, the login is refused before
 // the IdP is called.
+//
+// okf-feature: oidc-sign-in
 func TestPublicClientRequiresCodeVerifier(t *testing.T) {
 	srv, forms := tokenEndpoint(t)
 	_, err := doLogin(context.Background(), "code", "", &oidcConfig{Public: true, Issuer: testIssuer, ClientID: "c", TokenURL: srv.URL})
@@ -69,6 +71,8 @@ func TestConfidentialClientRequiresCodeVerifier(t *testing.T) {
 }
 
 // A confidential client with a verifier sends both to the token endpoint.
+//
+// okf-feature: oidc-sign-in
 func TestConfidentialClientSendsVerifierAndSecret(t *testing.T) {
 	srv, forms := tokenEndpoint(t)
 	_, err := doLogin(context.Background(), "code", testCodeVerifier, &oidcConfig{ClientSecret: "s3cret", Issuer: testIssuer, ClientID: "c", TokenURL: srv.URL})

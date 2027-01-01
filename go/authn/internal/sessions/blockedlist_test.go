@@ -40,6 +40,8 @@ func (s *failingStore) Upsert(ctx context.Context, u string, apply func(*people.
 }
 
 // Blocking: the Person, the list, the Secrets.
+//
+// okf-feature: blocked-people-policy
 func TestBlockWritesTheListBetweenThePersonAndTheSecrets(t *testing.T) {
 	c, st, api := fake.NewSimpleClientset(session(t, "alice-clientconfig", "alice")), newMem(), &peopletest.ListAPI{}
 	written := false
@@ -60,6 +62,8 @@ func TestBlockWritesTheListBetweenThePersonAndTheSecrets(t *testing.T) {
 }
 
 // An end without a block, and a refused one, leave the list alone.
+//
+// okf-feature: blocked-people-policy
 func TestAnEndWithoutABlockLeavesTheListAlone(t *testing.T) {
 	c, st, api := fake.NewSimpleClientset(session(t, "alice-clientconfig", "alice")), newMem(), &peopletest.ListAPI{}
 	api.Before = func(verb string) { t.Errorf("unexpected %s", verb) }

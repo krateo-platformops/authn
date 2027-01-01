@@ -286,6 +286,8 @@ func probe(handler http.Handler) ([]string, int) {
 }
 
 // The JWKS publishes the public half of the signing key only.
+//
+// okf-feature: jwt-jwks
 func TestJWKSIsPublicOnly(t *testing.T) {
 	handler := routes.Serve(publicRoutes(t, &mintCounter{}), testLogger())
 	rec := httptest.NewRecorder()

@@ -33,6 +33,8 @@ import (
 
 // The logs gate defaults to the master gate and can be set on its own; off,
 // SetupLogs builds nothing, so every audit Emit is a no-op.
+//
+// okf-feature: audit-records
 func TestLogsGate(t *testing.T) {
 	for _, tc := range []struct {
 		master, logs string
@@ -223,6 +225,8 @@ const (
 
 // While the receiver is away nothing is lost: every record arrives once it is
 // back, exactly once, with one line for the outage and one for its end.
+//
+// okf-feature: audit-records
 func TestRecordsWaitForAReceiverThatIsAway(t *testing.T) {
 	rc := newReceiver(t, status(http.StatusServiceUnavailable))
 	lp, buf, notSent := auditLogTo(t, rc, audit.WithQueueBackoff(5*time.Millisecond, 20*time.Millisecond))
@@ -351,6 +355,8 @@ func TestTheLineForAFullQueueCountsOnce(t *testing.T) {
 
 // A full queue never holds up who writes a record. What didn't fit is one line
 // and one audit.gap record of the request writer, with the number.
+//
+// okf-feature: audit-records
 func TestAFullQueueHoldsNobodyUpAndSaysHowManyAreMissing(t *testing.T) {
 	rc := newReceiver(t, status(http.StatusServiceUnavailable))
 	lp, buf, notSent := auditLogTo(t, rc, audit.WithQueueLimits(1<<20, 10), audit.WithQueueBackoff(5*time.Millisecond, 5*time.Millisecond))

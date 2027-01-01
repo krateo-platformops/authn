@@ -73,6 +73,8 @@ func configWithCA(t *testing.T, url string, withCA bool, secretCode int, ca stri
 
 // With spec.tlsCA every call of a login reaches a provider with a private CA:
 // discovery, token and UserInfo.
+//
+// okf-feature: oidc-sign-in
 func TestLoginAtAProviderWithAPrivateCA(t *testing.T) {
 	srv, ca := privateProvider(t)
 	cfg, err := getConfig(context.Background(), configWithCA(t, srv.URL, true, http.StatusOK, ca), "kc")

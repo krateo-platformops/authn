@@ -89,6 +89,8 @@ func oauthLoginWith(t *testing.T, answer string, restAction bool, gen *fakeGener
 // The identity issued is named by the provider's stable id, which the
 // RESTAction answers as `subject`, issued by the OAuthConfig: a GitHub user who
 // takes over a renamed login is a different identity.
+//
+// okf-feature: oauth-sign-in
 func TestLoginNamesTheSubject(t *testing.T) {
 	rec, gen := oauthLogin(t, `{"status":{"subject":"1001","name":"Alice","preferredUsername":"Alice","groups":["devs"]}}`, true)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -105,6 +107,8 @@ func TestLoginNamesTheSubject(t *testing.T) {
 // login later, so it issues nothing: 500 RESTActionIdentityInvalid, for an
 // administrator to fix the RESTAction. The same goes for an OAuthConfig with no
 // RESTAction, which identifies no one.
+//
+// okf-feature: oauth-sign-in
 func TestLoginWithoutASubjectIssuesNothing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		answer     string

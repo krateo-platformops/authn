@@ -73,6 +73,7 @@ func (l *logoutCase) signedIn(t *testing.T, name string) bool {
 	return storage.HasCredential(s)
 }
 
+// okf-feature: sign-out
 func TestLogoutEndsTheTokensOwnPerson(t *testing.T) {
 	l := newLogoutCase(t, secret("alice-clientconfig", "alice"), secret("bob-clientconfig", "bob"))
 	rec := l.call(t, t.Context(), l.token(t, nil))
@@ -87,6 +88,7 @@ func TestLogoutEndsTheTokensOwnPerson(t *testing.T) {
 	assert.LessOrEqual(t, l.waited[0], 2*time.Second)
 }
 
+// okf-feature: sign-out
 func TestLogoutRefusals(t *testing.T) {
 	other, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -122,6 +124,7 @@ func TestLogoutRefusals(t *testing.T) {
 	assert.Empty(t, l.waited)
 }
 
+// okf-feature: sign-out
 func TestLogoutPartlyDoneAnswersAtOnceAndTheRepeatFinishes(t *testing.T) {
 	d := secret(storage.DelegatedSecretName("alice", "agent", []string{"devs"}), "alice")
 	l := newLogoutCase(t, secret("alice-clientconfig", "alice"), d)
@@ -170,6 +173,7 @@ func TestLogoutNeverWaitsForALimitFarAhead(t *testing.T) {
 	assert.Equal(t, []time.Duration{logoutWait}, l.waited)
 }
 
+// okf-feature: signing-key-rotation
 func TestLogoutAcceptsATokenOfThePreviousKey(t *testing.T) {
 	l := newLogoutCase(t, secret("alice-clientconfig", "alice"))
 	next, err := rsa.GenerateKey(rand.Reader, 2048)

@@ -334,6 +334,8 @@ func (f *fakeSigner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // signs the CSR, so dropping the call, or recording a write signup didn't
 // make, fails here. Both writes signup can send: a create, and the update
 // after a create answered 409.
+//
+// okf-feature: own-certificate-renewal
 func TestARenewalThatStoresTheCertificateIsRecorded(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

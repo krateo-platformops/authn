@@ -112,6 +112,7 @@ func reason(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 const optedIn = `,"sessionEnd":{"allowed":true}`
 
+// okf-feature: end-and-block
 func TestOnlyAMappedCallerThatOptedInMayEnd(t *testing.T) {
 	c := fake.NewSimpleClientset(secret("alice-clientconfig", "alice"))
 	rec := call(t, "", c, nil, EndPath, `{"username":"alice","block":false}`)
@@ -123,6 +124,7 @@ func TestOnlyAMappedCallerThatOptedInMayEnd(t *testing.T) {
 	assert.True(t, storage.HasCredential(got), "nothing written")
 }
 
+// okf-feature: end-and-block
 func TestEndAnswersEndedBlockedHeld(t *testing.T) {
 	c := fake.NewSimpleClientset(secret("alice-clientconfig", "alice"))
 	st := &memStore{objs: map[string]*people.Person{}}

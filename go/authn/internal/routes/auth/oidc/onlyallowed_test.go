@@ -34,6 +34,8 @@ const onlyDevs = `"allowedGroups":["/devs"],"onlyAllowedGroups":true`
 // Through the real /oidc/login route and the real generator: the identity gets
 // only the admitted groups, and the certificate's O, the token and the
 // answer's groups all show the same list.
+//
+// okf-feature: allowed-groups
 func TestLoginIssuesOnlyTheAdmittedGroups(t *testing.T) {
 	both := withAmr([]any{"/admins", "/devs"}, []any{"pwd", "otp"})
 
@@ -164,6 +166,8 @@ func TestOnlyAllowedGroupsFiltersWhatARESTActionAdded(t *testing.T) {
 
 // Step-up keeps its level and the filter: the credential carries only the
 // admitted groups plus krateo:loa:2.
+//
+// okf-feature: allowed-groups
 func TestStepUpIssuesOnlyTheAdmittedGroups(t *testing.T) {
 	claims := map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix()), "groups": []any{"/devs", "/other"}}
 	gen := &stepUpGenerator{notAfter: time.Now().Add(time.Hour)}
@@ -190,6 +194,8 @@ func TestStepUpIssuesOnlyTheAdmittedGroups(t *testing.T) {
 
 // An object that bypassed the schema, with onlyAllowedGroups and no
 // allowedGroups, is authn's configuration failure.
+//
+// okf-feature: allowed-groups
 func TestOnlyAllowedGroupsWithoutAllowedGroupsIsInvalid(t *testing.T) {
 	for name, spec := range map[string]string{
 		"absent": `"onlyAllowedGroups":true`,

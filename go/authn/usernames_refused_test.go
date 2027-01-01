@@ -29,6 +29,8 @@ import (
 )
 
 // With no list the ConfigMap has neither key, so an upgrade changes nothing.
+//
+// okf-feature: refused-usernames
 func TestChartRefusedNamesDefaults(t *testing.T) {
 	for _, flags := range [][]string{nil, {"--set-json", "usernames=null"}, {"--set-json", "usernames.refusedPrefixes=[]"}} {
 		out, err := renderChartWith(t, flags)
@@ -44,6 +46,8 @@ func TestChartRefusedNamesDefaults(t *testing.T) {
 }
 
 // What the chart renders is what authn loads, each list under its own key.
+//
+// okf-feature: refused-usernames
 func TestChartRefusedNamesRenderWhatAuthnLoads(t *testing.T) {
 	out, err := renderChartWith(t, []string{"--set-json", `usernames={"refusedPrefixes":["team-","x"],"refusedParts":["-ops-"]}`})
 	require.NoError(t, err, out)
@@ -147,6 +151,8 @@ func TestRefusedNamesReachEveryComponent(t *testing.T) {
 
 // The real binary: an invalid entry makes it exit at start, saying which one;
 // with valid lists it starts, and answers a check with them.
+//
+// okf-feature: refused-usernames
 func TestStartWithRefusedNames(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the binary")

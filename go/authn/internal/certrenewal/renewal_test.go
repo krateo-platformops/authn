@@ -10,6 +10,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// okf-feature: own-certificate-renewal
 func TestRenewAt(t *testing.T) {
 	notBefore := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -64,6 +65,8 @@ func TestRenewAt(t *testing.T) {
 // An already-expired or zero-length window has no renewal point to compute;
 // RenewAt must still return something in the past so the caller re-issues
 // rather than dividing its way into a future date.
+//
+// okf-feature: own-certificate-renewal
 func TestRenewAtDegenerateWindow(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -71,6 +74,7 @@ func TestRenewAtDegenerateWindow(t *testing.T) {
 	assert.Equal(t, at, RenewAt(at.Add(time.Hour), at, 0.66))
 }
 
+// okf-feature: own-certificate-renewal
 func TestNewNormalizesOptions(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -140,6 +144,8 @@ func TestSecretName(t *testing.T) {
 // The wait is the real time until renewal, however long: a year-long
 // certificate parks the loop for months rather than being re-checked. Only the
 // spin guard clips it, and only under a minute.
+//
+// okf-feature: own-certificate-renewal
 func TestSleepFor(t *testing.T) {
 	eightMonths := time.Duration(float64(time.Hour*8760) * DefaultThreshold)
 

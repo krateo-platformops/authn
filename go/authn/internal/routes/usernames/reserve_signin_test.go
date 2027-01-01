@@ -23,6 +23,8 @@ func signIn(t *testing.T, rc *rest.Config, naming storage.Naming, username, sub 
 // sign-in. The sign-in is admitted although a binding now names the name, the
 // reservation's marker is gone, the claim is authn's own form, and the
 // credential is there.
+//
+// okf-feature: username-checks
 func TestReserveThenFirstSignIn(t *testing.T) {
 	for _, naming := range []storage.Naming{{}, exactNaming} {
 		c, rc := newCluster(t, optedInReserve)
@@ -51,6 +53,8 @@ func TestReserveThenFirstSignIn(t *testing.T) {
 // A reserved name goes to the identity it is reserved for and to nobody else,
 // even when no binding names it yet (the guard has nothing else to refuse by);
 // and an administrator's own spacing of the claim admits the right person.
+//
+// okf-feature: one-identity-per-username
 func TestAnotherIdentityCannotSignInOverAReservation(t *testing.T) {
 	for _, naming := range []storage.Naming{{}, exactNaming} {
 		c, rc := newCluster(t, optedInReserve)

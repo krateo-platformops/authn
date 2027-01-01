@@ -51,6 +51,8 @@ func TestStampIsWholeSecondsUTC(t *testing.T) {
 }
 
 // A write is one object, with its labels and its status together.
+//
+// okf-feature: person-objects
 func TestUpsertWritesLabelsAndStatusInOneObject(t *testing.T) {
 	c := newClient()
 	st := NewStore(c, ns)
@@ -286,6 +288,7 @@ func TestRecorderSignInKeepsABlockedPerson(t *testing.T) {
 	assert.Equal(t, "2026-12-23T12:00:00Z", s.cur.CredentialUntil)
 }
 
+// okf-feature: person-objects
 func TestRecorderSignInOfANewPersonIsActive(t *testing.T) {
 	s := &fixedStore{}
 	r := &Recorder{Store: s}
@@ -293,6 +296,7 @@ func TestRecorderSignInOfANewPersonIsActive(t *testing.T) {
 	assert.Equal(t, Person{State: Active, Strategy: "ldap", Principal: "human", CredentialUntil: "2026-12-23T12:00:00Z", SignInEnded: EndedNo}, *s.cur)
 }
 
+// okf-feature: person-objects
 func TestRecorderStepUp(t *testing.T) {
 	until := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	t.Run("a person with no object is Active", func(t *testing.T) {

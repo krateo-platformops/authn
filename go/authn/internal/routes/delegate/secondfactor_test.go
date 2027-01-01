@@ -35,6 +35,8 @@ func requiringSecondFactor(t *testing.T, groups ...string) kubeconfig.GroupNames
 // the OIDCConfig maps to a second factor. The refusal says the agent has to be
 // connected again, the record says insufficient_assurance, and nothing is
 // minted or asked of the generator.
+//
+// okf-feature: second-factor
 func TestDelegationOfAnIdentityProvidersTokenNeedsASecondFactor(t *testing.T) {
 	t.Setenv(util.NamespaceEnvVar, "krateo-system")
 	for _, tc := range []struct {

@@ -56,6 +56,8 @@ func (g *fakeGenerator) GenerateStepUp(storage.Strategy, userinfo.Info, time.Dur
 
 // When the RESTAction's answer can't be parsed into an identity, the login
 // answers 500 once and stops: it mints nothing and writes no second response.
+//
+// okf-feature: oauth-sign-in
 func TestLoginStopsWhenTheRESTActionAnswerIsUnusable(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 

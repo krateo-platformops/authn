@@ -312,6 +312,7 @@ func loginAs(t *testing.T, name string, configCode, secretCode int, srvLDAP *fak
 	return res
 }
 
+// okf-feature: ldap-sign-in
 func TestLoginFailureCauses(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -379,6 +380,8 @@ func TestLoginFailureCauses(t *testing.T) {
 // An unknown user, a wrong password and an empty password get the very same
 // response, so a caller can't probe which users exist. Only the log tells
 // them apart.
+//
+// okf-feature: ldap-sign-in
 func TestInvalidCredentialsAreIndistinguishable(t *testing.T) {
 	attempt := func(srvLDAP *fakeLDAP) (*httptest.ResponseRecorder, string) {
 		t.Setenv("POD_NAMESPACE", "krateo-system")
@@ -438,6 +441,7 @@ func TestSearchesNeverRequestPasswords(t *testing.T) {
 	}
 }
 
+// okf-feature: ldap-sign-in
 func TestLoginSucceeds(t *testing.T) {
 	gen := &fakeGenerator{}
 	got := login(t, "corp", 200, 200, &fakeLDAP{entries: 1}, gen, false)

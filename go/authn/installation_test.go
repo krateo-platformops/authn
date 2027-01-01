@@ -27,6 +27,8 @@ import (
 // The real binary: a second installation exits with refuse, having asked the
 // cluster for nothing but the ClusterRoleBindings, and runs with report and
 // when the bindings can't be read. The bindings are the chart's own.
+//
+// okf-feature: one-installation
 func TestStartOfASecondInstallation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the binary")
@@ -125,6 +127,7 @@ func chartBinding(t *testing.T, flags ...string) rbacv1.ClusterRoleBinding {
 	return found[0]
 }
 
+// okf-feature: one-installation
 func TestChartOneInstallation(t *testing.T) {
 	// Off, the objects are what they were.
 	for _, flags := range [][]string{nil, {"--set-json", "oneInstallation=null"}, {"--set", "oneInstallation.mode=off"}} {

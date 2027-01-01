@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// okf-feature: client-certificate
 func TestTokenDuration(t *testing.T) {
 	now := time.Now()
 
@@ -72,6 +73,8 @@ func TestTokenDuration(t *testing.T) {
 
 // A session must never outlive the credential it was issued with — assert it on
 // the token that actually goes over the wire, not just on the helper.
+//
+// okf-feature: client-certificate
 func TestSuccessClampsTokenToCertificate(t *testing.T) {
 	notAfter := time.Now().Add(time.Hour * 2)
 
@@ -108,6 +111,8 @@ func TestSuccessClampsTokenToCertificate(t *testing.T) {
 // A token that cannot be signed must never produce an empty 200 (#48):
 // Success answers the request itself with a 500 Status whose cause is
 // IssuanceFailed, and returns the error so the caller can log it.
+//
+// okf-feature: jwt-jwks
 func TestSuccessAnswersIssuanceFailedWhenSigningFails(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -146,6 +151,8 @@ func TestSuccessAnswersIssuanceFailedWhenSigningFails(t *testing.T) {
 // Every token carries the kind of identity its login set, as "principal",
 // and a login that set none, or an unknown one, gets IssuanceFailed rather
 // than a token without it.
+//
+// okf-feature: jwt-jwks
 func TestSuccessSignsThePrincipal(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -201,6 +208,8 @@ func TestSuccessBodyStrategy(t *testing.T) {
 // A certificate that has already expired leaves no life for the token: Success
 // answers IssuanceFailed from its own check, and signs nothing (authn#215). A
 // certificate with life left is the control.
+//
+// okf-feature: client-certificate
 func TestSuccessRefusesACertificateThatHasExpired(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

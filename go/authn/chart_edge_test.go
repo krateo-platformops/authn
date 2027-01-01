@@ -88,6 +88,8 @@ func policyCount(rendered string) int {
 // With default values the chart gains the edge port and its Service and
 // nothing else: the port is open like the public one, the header is not
 // configured.
+//
+// okf-feature: client-address
 func TestChartEdgeDefaults(t *testing.T) {
 	out, err := renderChart(t)
 	require.NoError(t, err, out)
@@ -111,6 +113,7 @@ func TestChartEdgeDefaults(t *testing.T) {
 	assert.Contains(t, topLevelDoc(out, "Service", "authn"), "targetPort: http")
 }
 
+// okf-feature: client-address
 func TestChartEdgeSwitchOnNeedsPeers(t *testing.T) {
 	out, err := renderChart(t, edgeOn)
 	require.Error(t, err, "enabled without `from` must not render:\n%s", out)
@@ -131,6 +134,7 @@ func TestChartEdgeSwitchOnNeedsPeers(t *testing.T) {
 	require.NoError(t, err, out)
 }
 
+// okf-feature: client-address
 func TestChartEdgeSwitchOn(t *testing.T) {
 	out, err := renderChart(t, append([]string{edgeOn}, proxyFrom...)...)
 	require.NoError(t, err, out)

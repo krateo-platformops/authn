@@ -108,6 +108,7 @@ func updates(c *fake.Clientset) int {
 
 var exactNaming = storage.Naming{Exact: true}
 
+// okf-feature: strip-expired-credentials
 func TestStripsAnExpiredPersonAndKeepsTheSecret(t *testing.T) {
 	expired := now.Add(-time.Hour)
 	for _, strategy := range []string{"basic", "ldap", "oauth", "oidc"} {
@@ -150,6 +151,7 @@ func TestAMarkedSecretWithNoCredentialIsDone(t *testing.T) {
 	assert.Zero(t, updates(c))
 }
 
+// okf-feature: strip-expired-credentials
 func TestStripNeverDeletes(t *testing.T) {
 	c := fake.NewSimpleClientset(session(t, "alice-clientconfig", "oidc", now.Add(-time.Hour)))
 	run(t, c, exactNaming)
@@ -158,6 +160,7 @@ func TestStripNeverDeletes(t *testing.T) {
 	}
 }
 
+// okf-feature: strip-expired-credentials
 func TestLeavesAnUnexpiredCredentialAlone(t *testing.T) {
 	c := fake.NewSimpleClientset(
 		session(t, "alice-clientconfig", "oidc", now.Add(time.Hour)),
@@ -169,6 +172,7 @@ func TestLeavesAnUnexpiredCredentialAlone(t *testing.T) {
 	assert.True(t, HasCredential(get(t, c, "alice-clientconfig")))
 }
 
+// okf-feature: strip-expired-credentials
 func TestOnlyAPersonsSessionSecretIsStripped(t *testing.T) {
 	expired := now.Add(-time.Hour)
 	for _, tc := range []struct{ name, secret, strategy string }{
@@ -313,6 +317,8 @@ func TestPassLogsNoIdentity(t *testing.T) {
 
 // Every strip is one audit record by the controller writer, conformant, and a
 // refused one is a failure with the apiserver's status.
+//
+// okf-feature: strip-expired-credentials
 func TestEveryWriteIsAudited(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

@@ -132,6 +132,8 @@ func fakeAPIServer(t *testing.T, rep ...apiReplies) *httptest.Server {
 // The serviceaccount login must still mint the identity's clientconfig, but its
 // response must not carry that kubeconfig: it holds a private key, and no
 // service caller reads it (#36).
+//
+// okf-feature: service-account-sign-in
 func TestHandlerOmitsKubeconfigFromResponse(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	srv := fakeAPIServer(t)
@@ -186,6 +188,8 @@ func TestHandlerOmitsKubeconfigFromResponse(t *testing.T) {
 // Every failure carries a machine-readable cause in details.causes, and its
 // status class says whose failure it is: 401/403 for a refused caller, 500 for
 // authn failing to finish the job. A client classifies on the code alone.
+//
+// okf-feature: service-account-sign-in
 func TestHandlerFailureCauses(t *testing.T) {
 	review := func(body string) apiReplies {
 		r := defaultReplies()

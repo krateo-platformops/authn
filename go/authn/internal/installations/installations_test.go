@@ -139,6 +139,8 @@ func testPlaces(t *testing.T) {
 
 // A second installation doesn't start with refuse, starts with report, and
 // neither reads nor says anything with off. The first one always starts.
+//
+// okf-feature: one-installation
 func TestStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cluster := func() *fake.Clientset {
@@ -203,6 +205,8 @@ func TestReplicasStartTogether(t *testing.T) {
 
 // Two installed in the same second, and the one that looks first doesn't see the
 // other yet: exactly one starts.
+//
+// okf-feature: one-installation
 func TestTwoInstalledAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := fake.NewClientset(binding("authn", "b", 0))
@@ -241,6 +245,8 @@ func TestTheWaitIsBounded(t *testing.T) {
 
 // The refused one starts once the first one is uninstalled, or once it has been
 // told to take over; the first one doesn't start again then.
+//
+// okf-feature: one-installation
 func TestHandover(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
@@ -326,6 +332,8 @@ func TestUnknownStarts(t *testing.T) {
 
 // An authn that runs is never stopped. It says once what changed, and the metric
 // has the state of now.
+//
+// okf-feature: one-installation
 func TestRunOnlyReports(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reader := sdkmetric.NewManualReader()
@@ -377,6 +385,7 @@ func gauge(t *testing.T, r sdkmetric.Reader) map[string]int64 {
 	return out
 }
 
+// okf-feature: one-installation
 func TestParseMode(t *testing.T) {
 	for s, want := range map[string]Mode{"": Off, "off": Off, "report": Report, "refuse": Refuse} {
 		m, err := ParseMode(s)

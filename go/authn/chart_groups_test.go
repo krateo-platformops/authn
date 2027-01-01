@@ -25,6 +25,8 @@ func configMapData(t *testing.T, rendered string) map[string]any {
 
 // The defaults reserve nothing and need no full path: the two keys are new and
 // the rest of the ConfigMap is what it was.
+//
+// okf-feature: reserved-group-names
 func TestChartGroupsDefaults(t *testing.T) {
 	out, err := renderChart(t)
 	require.NoError(t, err, out)
@@ -38,6 +40,8 @@ func TestChartGroupsDefaults(t *testing.T) {
 
 // What the chart renders is what authn loads, entry for entry: a name with a
 // space, a leading slash and a prefix survive the trip, and the switch too.
+//
+// okf-feature: reserved-group-names
 func TestChartGroupsRenderWhatAuthnLoads(t *testing.T) {
 	out, err := renderChartWith(t, []string{"--set-json", `groups.reserved=["viewers","ops:","/x","Domain Admins","a\"b"]`, "--set", "groups.requireFullPath=true"})
 	require.NoError(t, err, out)

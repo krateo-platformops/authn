@@ -24,6 +24,8 @@ import (
 // cluster, through the real lookup, store and generator: a new name is reserved
 // for nobody and given to nobody; a reservation made before the list was set
 // still signs in, and is told that the name is its own.
+//
+// okf-feature: refused-usernames
 func TestRefusedNamesOnTheRoutesAndAtSignIn(t *testing.T) {
 	names, err := kubeconfig.NewRefusedNames([]string{"team-"}, nil)
 	require.NoError(t, err)

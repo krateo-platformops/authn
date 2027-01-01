@@ -17,6 +17,8 @@ import (
 // authn refuses to start on a list that isn't a JSON array of strings or has
 // an invalid entry, naming the entry's position and never its text; an empty
 // or absent list is valid (the default) and turns the rule off.
+//
+// okf-feature: second-factor
 func TestLoadSecondFactorGroups(t *testing.T) {
 	for _, ok := range []string{"", "  ", "[]", `["/admins"]`, `["/admins","ops","Domain Admins","/a/b"]`} {
 		n, err := loadSecondFactorGroups(kubeconfig.GroupNames{}, ok)
@@ -87,6 +89,8 @@ func TestWarnIfNoSecondFactorProof(t *testing.T) {
 }
 
 // By default the chart renders nothing new: no key, so no roll, and no rule.
+//
+// okf-feature: second-factor
 func TestChartSecondFactorDefaultsToNothing(t *testing.T) {
 	out, err := renderChart(t)
 	require.NoError(t, err, out)

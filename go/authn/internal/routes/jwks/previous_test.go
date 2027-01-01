@@ -20,6 +20,7 @@ func writePEM(t *testing.T, dir, name, typ string, der []byte) string {
 	return path
 }
 
+// okf-feature: signing-key-rotation
 func TestParsePreviousKeys(t *testing.T) {
 	dir := t.TempDir()
 	current, err := rsa.GenerateKey(rand.Reader, 2048)

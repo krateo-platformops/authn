@@ -82,6 +82,7 @@ func noCanary(t *testing.T, s *refusedSetup, logToo bool) {
 	}
 }
 
+// okf-feature: audit-records
 func TestRefusedLoginRecords(t *testing.T) {
 	for _, tc := range []struct {
 		name, user, pass string

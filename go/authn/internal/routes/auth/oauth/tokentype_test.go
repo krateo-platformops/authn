@@ -22,6 +22,8 @@ import (
 // RFC 6749 §7.1: token_type is case-insensitive. An IdP answering "Bearer"
 // signs the user in like one answering "bearer"; any other type is refused
 // before its token reaches the RESTAction.
+//
+// okf-feature: oauth-sign-in
 func TestLoginAcceptsTheBearerTypeInAnyCase(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

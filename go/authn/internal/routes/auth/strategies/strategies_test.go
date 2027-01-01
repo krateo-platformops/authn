@@ -28,6 +28,8 @@ import (
 
 // The oidc entries advertise step-up only for an OIDCConfig whose
 // spec.stepUp is set and valid, and the existing extensions stay as they are.
+//
+// okf-feature: step-up
 func TestOIDCStrategiesAdvertiseStepUp(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 
@@ -96,6 +98,8 @@ func TestOIDCStrategiesAdvertiseStepUp(t *testing.T) {
 
 // spec.listed: false leaves the config out of /strategies, with its step-up
 // advertisement. true and unset stay listed.
+//
+// okf-feature: sign-in-methods
 func TestUnlistedOIDCConfigIsLeftOutOfStrategies(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 
@@ -138,6 +142,8 @@ func TestUnlistedOIDCConfigIsLeftOutOfStrategies(t *testing.T) {
 
 // spec.endSessionURL and the discovery document's end_session_endpoint reach
 // the extensions; clientID is always there, the secret never is.
+//
+// okf-feature: sign-in-methods
 func TestOIDCStrategiesAdvertiseEndSessionURLAndClientID(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 
@@ -289,6 +295,8 @@ func TestOIDCStrategiesFetchDiscoveryOnce(t *testing.T) {
 // A provider that is down costs its own entry and nobody else's, wherever it
 // is in the list, and is not asked again on the next call. An unlisted config's
 // provider is never asked.
+//
+// okf-feature: sign-in-methods
 func TestOIDCStrategiesKeepProvidersApart(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	provider := func(status int) (string, *atomic.Int32) {
@@ -344,6 +352,8 @@ func TestOIDCStrategiesKeepProvidersApart(t *testing.T) {
 // The header says when a configured method may be missing and waiting may bring
 // it: an outage of a listed provider, or a failed read of the configurations.
 // The status and the list don't change.
+//
+// okf-feature: sign-in-methods
 func TestStrategiesSayWhenTheListIsIncomplete(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	const oidcPath = "/apis/oidc.authn.krateo.io/v1alpha1/namespaces/krateo-system/oidcconfigs"
@@ -476,6 +486,8 @@ func listedKinds(t *testing.T, rc *rest.Config, basicListed bool) []string {
 
 // basic.listed (AUTHN_BASIC_LISTED): true lists basic when a User exists;
 // false omits it even then, and /basic/login still authenticates that User.
+//
+// okf-feature: sign-in-methods
 func TestBasicListedHidesTheFormNotTheLogin(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	api := basicAPI(t)
@@ -498,6 +510,8 @@ func TestBasicListedHidesTheFormNotTheLogin(t *testing.T) {
 
 // graphics.displayNameKey and displayNameParams are passed through unchanged for
 // oidc, ldap and oauth, and are absent when unset or empty (also when the defaults fill the graphics).
+//
+// okf-feature: sign-in-methods
 func TestStrategiesPassDisplayNameKeyThrough(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 
@@ -574,6 +588,8 @@ func TestStrategiesPassDisplayNameKeyThrough(t *testing.T) {
 // extensions.secondFactorAuthCodeURL: the sign-in address with the step-up's
 // acr_values and no max_age (authn#255). Any other combination offers none,
 // and the step-up's own extensions stay as they are.
+//
+// okf-feature: second-factor
 func TestOIDCStrategiesAdvertiseTheSecondFactorSignIn(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	const block = `"secondFactor":{"methods":[{"value":"otp","method":"otp"}]}`
@@ -628,6 +644,8 @@ func TestOIDCStrategiesAdvertiseTheSecondFactorSignIn(t *testing.T) {
 
 // The sign-out's extensions are there for a provider with spec.providerSignOut
 // and an end-session endpoint, and for no other.
+//
+// okf-feature: provider-sign-out
 func TestOIDCStrategiesAdvertiseTheProviderSignOut(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	item := func(name string, extra string) string {
@@ -670,6 +688,8 @@ func TestOIDCStrategiesAdvertiseTheProviderSignOut(t *testing.T) {
 
 // The condition ConnectionEncrypted changes nothing in the list, and writing it
 // (a new resourceVersion) makes authn read no discovery document again.
+//
+// okf-feature: connection-encryption-status
 func TestStrategiesIgnoreTheConnectionStatus(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	var discoveries atomic.Int32

@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// okf-feature: client-certificate
 func TestAnswerHasTheKubeconfigOnlyWhenSwitchedOn(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -30,6 +31,8 @@ func TestAnswerHasTheKubeconfigOnlyWhenSwitchedOn(t *testing.T) {
 }
 
 // The download signs no token, and is recorded as a sign-in all the same.
+//
+// okf-feature: client-certificate
 func TestTheDownloadIsRecorded(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	srv := fakeAPIServer(t, reply{code: 200, body: userAdmin}, reply{code: 200, body: secretWith("password", "s3cret")})

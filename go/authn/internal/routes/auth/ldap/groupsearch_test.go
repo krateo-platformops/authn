@@ -24,6 +24,8 @@ func group(dn string, attrs map[string][]string) *ldap.Entry { return ldap.NewEn
 // rendered for the user who bound, and its name attribute. Every value
 // substituted into a filter is escaped. The expected filters are written out
 // by hand, not computed with ldap.EscapeFilter.
+//
+// okf-feature: ldap-sign-in
 func TestGroupSearch(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -178,6 +180,8 @@ func TestGroupSearch(t *testing.T) {
 // A spec.groupSearch.filter that doesn't parse, can't render, or doesn't
 // render an LDAP filter is authn's misconfiguration: a 500 logged at error,
 // found before authn connects to the server, so no bind is attempted.
+//
+// okf-feature: ldap-sign-in
 func TestGroupSearchInvalidFilter(t *testing.T) {
 	for name, filter := range map[string]string{
 		"doesn't parse":         `(member={{.DN}`,

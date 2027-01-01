@@ -18,6 +18,8 @@ import (
 
 // A service's token carries the kind its mapping declares in
 // spec.principal, and service when it declares none.
+//
+// okf-feature: service-account-sign-in
 func TestHandlerSignsTheMappingsPrincipal(t *testing.T) {
 	for declared, want := range map[string]jwtutil.Principal{
 		"":           jwtutil.PrincipalService,

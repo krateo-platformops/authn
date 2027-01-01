@@ -19,6 +19,8 @@ import (
 // authn refuses to start on a list that isn't a JSON array of strings or has an
 // invalid entry, naming the entry's position and never its text; an empty or
 // absent list is valid (the default).
+//
+// okf-feature: reserved-group-names
 func TestLoadGroupNames(t *testing.T) {
 	for _, ok := range []string{"", "  ", "[]", `["viewers"]`, `["viewers","ops:","/x","Domain Admins"]`} {
 		_, err := loadGroupNames(ok, false)

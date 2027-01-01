@@ -8,6 +8,8 @@ import (
 
 // No identity source may assert a krateo:loa: group: admission policies trust
 // it as proof of a step-up login, which only authn grants.
+//
+// okf-feature: groups-in-credentials
 func TestReservedGroupsAreDropped(t *testing.T) {
 	cases := []struct {
 		name    string

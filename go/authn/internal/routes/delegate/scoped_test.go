@@ -120,6 +120,8 @@ func delegateRecords(records *audittest.Recorder) []sdklog.Record {
 // of its own mapping's groups (krateo:agents), a lifetime of at most the
 // policy's. The credential is minted for exactly that, as a scoped
 // delegation.
+//
+// okf-feature: namespace-delegation
 func TestScopedGrant(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping("")) // the mapping opts into no delegation: the policy is what allows
@@ -155,6 +157,8 @@ func TestScopedGrant(t *testing.T) {
 
 // A caller is named by its mapping's name, and a shorter ttl than the
 // policy's is honoured. The caller's own spec.groups name nothing.
+//
+// okf-feature: namespace-delegation
 func TestScopedCallersAndTTL(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(""))
@@ -194,6 +198,8 @@ func TestScopedNoTokenForACredentialWithNoLife(t *testing.T) {
 
 // Every refusal is 403 with its own cause, mints nothing, and is recorded as a
 // denied record of the caller, for the policy and namespace it asked.
+//
+// okf-feature: namespace-delegation
 func TestScopedRefusals(t *testing.T) {
 	k := newKeys(t)
 	for _, tc := range []struct {
@@ -359,6 +365,8 @@ func TestScopedLogsPolicyNamespaceAndExpiryButNoCaller(t *testing.T) {
 
 // A request without a policy is the exchange it always was, whether or not
 // policies are declared: a person's token still needs the mapping's opt-in.
+//
+// okf-feature: namespace-delegation
 func TestOrdinaryExchangeIsUnchangedByPolicies(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(`{"allowed":true}`))
@@ -480,6 +488,8 @@ func TestScopedNamespaceRefusalsAreIdenticalToTheCaller(t *testing.T) {
 
 // F6: a caller's scoped requests are rate limited; the limit is per caller and
 // answers 429 with Retry-After, minting nothing.
+//
+// okf-feature: namespace-delegation
 func TestScopedRateLimit(t *testing.T) {
 	k := newKeys(t)
 	rc, _ := apiserver(t, mapping(""))

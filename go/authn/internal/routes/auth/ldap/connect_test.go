@@ -111,6 +111,8 @@ func TestConnectRefusesWhatItCannotReach(t *testing.T) {
 
 // Without a bindDN and a password authn searches anonymously; the person's own
 // bind never does. With only one of the two it binds with what it has.
+//
+// okf-feature: ldap-sign-in
 func TestBindForSearch(t *testing.T) {
 	run := func(bindDN, secret string) *fakeLDAP {
 		f := &fakeLDAP{entries: 1}

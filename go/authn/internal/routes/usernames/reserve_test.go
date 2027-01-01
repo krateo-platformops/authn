@@ -85,6 +85,8 @@ func shell(naming storage.Naming, username, sub string) corev1.Secret {
 // Reserving writes exactly the shell: the Secret's name per the naming, Opaque,
 // no data, no labels, the username, the claim in authn's own encoding, and the
 // time it was reserved at, in UTC.
+//
+// okf-feature: username-checks
 func TestReserveWritesTheShell(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -119,6 +121,8 @@ func TestReserveWritesTheShell(t *testing.T) {
 // The same identity again is nothing to write, answered 200 with changed false,
 // whatever spacing its claim was written with, and the rights bound since
 // don't matter: the name is theirs.
+//
+// okf-feature: username-checks
 func TestReserveIsIdempotent(t *testing.T) {
 	for _, naming := range []storage.Naming{{}, exactNaming} {
 		c, rc := newCluster(t, optedInReserve)
@@ -206,6 +210,8 @@ func TestReserveRefusals(t *testing.T) {
 
 // A caller that didn't opt in, or opted in to the check only, can neither
 // reserve nor release: 403, and the cluster is never read or written.
+//
+// okf-feature: username-checks
 func TestReservationNeedsTheOptIn(t *testing.T) {
 	for _, spec := range []string{`,"principal":"service"`, optedIn, `,"usernameReserve":{"allowed":false}`, `,"delegation":{"allowed":true}`} {
 		for _, path := range []string{ReservePath, ReleasePath} {
@@ -374,6 +380,8 @@ func TestReserveRacing(t *testing.T) {
 
 // Release deletes the shell of this claimant that nobody signed in under, with
 // the Secret's uid and resourceVersion as preconditions.
+//
+// okf-feature: username-checks
 func TestRelease(t *testing.T) {
 	for _, naming := range []storage.Naming{{}, exactNaming} {
 		c, rc := newCluster(t, optedInReserve)

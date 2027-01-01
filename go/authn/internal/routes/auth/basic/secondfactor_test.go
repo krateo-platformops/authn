@@ -23,6 +23,8 @@ import (
 // is minted, stored or answered, and one denied record says
 // sign_in_method_not_allowed. A longer name, another form of the name, and an
 // installation with no list are signed in as ever.
+//
+// okf-feature: second-factor
 func TestLoginRefusesAListedGroupWithoutASecondFactor(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	for _, tc := range []struct {

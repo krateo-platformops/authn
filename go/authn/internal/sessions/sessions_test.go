@@ -128,6 +128,7 @@ func get(t *testing.T, c *fake.Clientset, name string) *corev1.Secret {
 	return s
 }
 
+// okf-feature: end-and-block
 func TestEndBlocksEveryNameAndTakesTheCredentialOut(t *testing.T) {
 	exact := session(t, "alice-clientconfig", "alice")
 	stepUp := session(t, "alice-clientconfig-stepup", "alice")
@@ -157,6 +158,7 @@ func TestEndBlocksEveryNameAndTakesTheCredentialOut(t *testing.T) {
 	assert.Empty(t, o.Annotations[storage.BlockedAnnotation])
 }
 
+// okf-feature: end-and-block
 func TestEndDeletesTheDelegatedSecretsOfThePersonOnly(t *testing.T) {
 	d1, d2 := delegated("alice"), delegated("bob")
 	require.True(t, storage.IsDelegatedSecretName(d1.Name))
@@ -207,6 +209,7 @@ func TestEndRefusesAClaimantThatIsNotTheHolder(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// okf-feature: end-and-block
 func TestEndRefusesWhatIsNotAPerson(t *testing.T) {
 	for _, u := range []string{"", "krateo:pam:user:x", "krateo:delegated:x", "system:anonymous"} {
 		_, err := End(t.Context(), opts(fake.NewSimpleClientset(), nil), EndRequest{Username: u})
@@ -285,6 +288,8 @@ func TestABlockedReservationKeepsTheReservation(t *testing.T) {
 
 // A failure part of the way: what was done stays, the answer says to repeat,
 // and the repeat finishes.
+//
+// okf-feature: end-and-block
 func TestEndPartialFailureIsFinishedByARepeat(t *testing.T) {
 	c := fake.NewSimpleClientset(session(t, "alice-clientconfig", "alice"), session(t, "alice-clientconfig-stepup", "alice"))
 	fail := true
@@ -309,6 +314,7 @@ func TestEndPartialFailureIsFinishedByARepeat(t *testing.T) {
 	assert.False(t, storage.HasCredential(get(t, c, "alice-clientconfig-stepup")))
 }
 
+// okf-feature: end-and-block
 func TestUnblockLiftsTheAnnotationThenTheObjectAndRestoresNothing(t *testing.T) {
 	c := fake.NewSimpleClientset(session(t, "alice-clientconfig", "alice"))
 	st := newMem()

@@ -53,6 +53,8 @@ func withAmr(groups []any, amr any) map[string]any {
 // real generator: no factor, a one-time code, a security key, a value twice, a
 // claim that isn't a list, an unknown value. A refusal mints nothing, stores
 // nothing, and is one denied record.
+//
+// okf-feature: second-factor
 func TestLoginSecondFactor(t *testing.T) {
 	listed := []any{"/admins", "/devs"}
 	// Long enough that a random certificate in the answer never holds it by chance.
@@ -123,6 +125,8 @@ func recordText(r sdklog.Record) string {
 
 // An OIDCConfig without spec.secondFactor proves nothing: a listed person is
 // refused there, and an unlisted one signs in as ever.
+//
+// okf-feature: second-factor
 func TestLoginWithoutTheBlockRefusesListedGroups(t *testing.T) {
 	real := realgen.NewWith(t, admins(t, "/admins"))
 	rec, records := loginRequestWith(t, oidcEnv(t, "", withAmr([]any{"/admins"}, []any{"pwd", "otp"})), real)
@@ -220,6 +224,8 @@ func TestLoginRefusesABadSecondFactorSpec(t *testing.T) {
 // Step-up asked of an OIDCConfig with spec.secondFactor needs a proving value
 // next to acr and auth_time, for everybody and not only for listed groups; an
 // OIDCConfig without the block is as it was.
+//
+// okf-feature: second-factor
 func TestStepUpChecksTheMethodToo(t *testing.T) {
 	fresh := func(amr any, groups ...any) map[string]any {
 		c := map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix()), "groups": groups}

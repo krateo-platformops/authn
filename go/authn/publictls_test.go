@@ -61,6 +61,8 @@ func answerOf(t *testing.T, c *http.Client, method, url string) (int, string) {
 
 // Both encrypted ports serve the public surface, the plain ones go on as
 // before, and none of them serves an internal path.
+//
+// okf-feature: tls
 func TestPublicTLSPortsServeThePublicSurface(t *testing.T) {
 	rig, public, edge, _, cert := publicTLSRig(t, "")
 	c := trusting(cert)
@@ -125,6 +127,8 @@ func TestOnlyTheEdgeTLSPortReadsTheClientAddress(t *testing.T) {
 }
 
 // One certificate for both ports, and a rotated one is served without a restart.
+//
+// okf-feature: tls
 func TestPublicTLSPortsPickUpRotation(t *testing.T) {
 	_, public, edge, dir, old := publicTLSRig(t, "")
 	next := writePair(t, dir, 2)

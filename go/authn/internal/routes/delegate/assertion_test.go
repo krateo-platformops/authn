@@ -171,6 +171,8 @@ func (g *gateway) exchange(t *testing.T, assertion string) *httptest.ResponseRec
 // it signed, as agentgateway's built-in exchange sends it: the token is for the
 // audience, the service is its actor, and the exchange is recorded as one
 // authenticated by a ServiceAccount token is.
+//
+// okf-feature: delegation
 func TestClientAssertionExchanges(t *testing.T) {
 	g := newGateway(t, toolsAudience)
 	_, nfo := issued(t, g.keys, g.exchange(t, g.assertion(t, nil)))
@@ -363,6 +365,8 @@ func TestClientAssertionRefused(t *testing.T) {
 }
 
 // An assertion is used once, by the service it names, and another is fine.
+//
+// okf-feature: delegation
 func TestClientAssertionIsUsedOnce(t *testing.T) {
 	g := newGateway(t, toolsAudience)
 	a := g.assertion(t, nil)

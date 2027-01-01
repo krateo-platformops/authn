@@ -68,6 +68,8 @@ func TestListModes(t *testing.T) {
 
 // The object an admission policy reads: one name, exact usernames as keys, and
 // an empty map when nobody is blocked any more, never a missing one.
+//
+// okf-feature: blocked-people-policy
 func TestFollowWritesTheOneObject(t *testing.T) {
 	ctx := t.Context()
 	api, st := &peopletest.ListAPI{}, storeOf("alice", "Alice@example.com")
@@ -128,6 +130,7 @@ func TestAListThatKeepsChangingIsAnError(t *testing.T) {
 	assert.NotContains(t, err.Error(), "alice")
 }
 
+// okf-feature: blocked-people-policy
 func TestCompareCorrectsBothDirectionsAndThenWritesNothing(t *testing.T) {
 	api := &peopletest.ListAPI{}
 	api.Set(map[string]string{"alice": listedAt, "gone": listedAt, "active": listedAt})
@@ -194,6 +197,8 @@ func TestCompareNeverUndoesACallThatRunsAtTheSameMoment(t *testing.T) {
 }
 
 // The list never grows beyond what can be stored. An entry can always go.
+//
+// okf-feature: blocked-people-policy
 func TestTheListHasALimit(t *testing.T) {
 	big := strings.Repeat("x", maxBlockedList-200)
 	api, st := &peopletest.ListAPI{}, storeOf(big, "alice")

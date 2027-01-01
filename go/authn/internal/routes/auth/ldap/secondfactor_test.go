@@ -16,6 +16,8 @@ import (
 // is minted, stored or answered, and one denied record says
 // sign_in_method_not_allowed. A longer name, another form of the name, and an
 // installation with no list are signed in as ever.
+//
+// okf-feature: second-factor
 func TestLoginRefusesAListedGroupWithoutASecondFactor(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

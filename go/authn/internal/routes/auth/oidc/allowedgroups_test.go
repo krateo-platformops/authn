@@ -19,6 +19,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// okf-feature: allowed-groups
 func TestCheckAllowedGroups(t *testing.T) {
 	user := func(groups ...string) userinfo.Info {
 		return userinfo.NewDefaultUser("alice", "uid", groups, nil)
@@ -82,6 +83,8 @@ func causeOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 // The ID token's groups are [devs] (the fake IdP also asserts krateo:loa:2,
 // which authn strips). A login is admitted only when allowedGroups names one
 // of the user's groups, and a refused login mints nothing.
+//
+// okf-feature: allowed-groups
 func TestLoginHonoursAllowedGroups(t *testing.T) {
 	fresh := map[string]any{"acr": "gold", "auth_time": float64(time.Now().Add(-time.Minute).Unix())}
 

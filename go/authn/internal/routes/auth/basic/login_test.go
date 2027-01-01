@@ -115,6 +115,8 @@ type logged struct {
 // Every failure is a Status whose code says whose failure it is and whose
 // details.causes[0].reason names it; it is logged at warn when the caller is
 // refused and at error when authn failed.
+//
+// okf-feature: basic-sign-in
 func TestLoginFailureCauses(t *testing.T) {
 	user := reply{code: http.StatusOK, body: userAdmin}
 	password := reply{code: http.StatusOK, body: secretWith("password", "s3cret")}
@@ -220,6 +222,8 @@ func TestLoginFailureCauses(t *testing.T) {
 // An unknown user, an unusable user name and a wrong password get the very
 // same response, so a caller can't probe which users exist. Only the log tells
 // them apart.
+//
+// okf-feature: basic-sign-in
 func TestInvalidCredentialsAreIndistinguishable(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	srv := fakeAPIServer(t, reply{code: 200, body: userAdmin}, reply{code: 200, body: secretWith("password", "s3cret")})
@@ -262,6 +266,7 @@ func TestInvalidCredentialsAreIndistinguishable(t *testing.T) {
 	assert.Contains(t, unusableWhy, "not a valid User name")
 }
 
+// okf-feature: basic-sign-in
 func TestLoginSucceeds(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	srv := fakeAPIServer(t, reply{code: 200, body: userAdmin}, reply{code: 200, body: secretWith("password", "s3cret")})
@@ -299,6 +304,8 @@ func lastLine(b []byte) []byte {
 // A username the name guard won't issue is refused with its own cause, not
 // turned into a 500: the caller learns the sign-in won't work, and why in
 // general terms.
+//
+// okf-feature: one-identity-per-username
 func TestLoginAnswersTheNameGuardsRefusal(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	srv := fakeAPIServer(t, reply{code: 200, body: userAdmin}, reply{code: 200, body: secretWith("password", "s3cret")})
@@ -358,6 +365,8 @@ func (g *fakeGenerator) CheckDelegated(storage.Strategy, userinfo.Info, string, 
 // password: a wrong password, like an unknown user, gets the ordinary
 // InvalidCredentials, so nobody can probe which users are disabled. Setting
 // it back to false, or leaving it out, signs the user in again.
+//
+// okf-feature: basic-sign-in
 func TestLoginUserDisabled(t *testing.T) {
 	userWith := func(disabled string) reply {
 		return reply{code: http.StatusOK, body: fmt.Sprintf(`{"apiVersion":"basic.authn.krateo.io/v1alpha1","kind":"User","metadata":{"name":"admin","namespace":"krateo-system"},

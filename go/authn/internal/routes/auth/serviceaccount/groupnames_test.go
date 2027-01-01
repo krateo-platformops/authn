@@ -20,6 +20,8 @@ import (
 
 // A ServiceAccount mapping is the administrator's: it may carry kubeadm: and a
 // bare name under requireFullPath, but never a name the list reserves.
+//
+// okf-feature: reserved-group-names
 func TestLoginRefusesAReservedGroupName(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	for _, tc := range []struct {

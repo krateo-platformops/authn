@@ -28,6 +28,8 @@ func (r heldRoute) Handler() http.HandlerFunc {
 // Which routes the limit holds for, on every listener: with all places taken the
 // sign-ins are refused, and nothing else is, above all no sign-out and not the
 // health. A new route shows up here: decide which of the two it is.
+//
+// okf-feature: sign-in-limit
 func TestSignInLimitCoversTheSignInsOnly(t *testing.T) {
 	people := []string{"GET /basic/login", "GET /oauth/login", "GET /oidc/login", "POST /ldap/login", "POST /oidc/stepup"}
 	services := []string{"POST /delegate", "POST /serviceaccount/login", "POST /token"}

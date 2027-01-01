@@ -19,6 +19,8 @@ import (
 // TestEndpointServesUsableKey is the important correctness check: a token
 // signed by authn must validate against the public key reconstructed purely
 // from the JWKS the endpoint serves. This exercises the n/e base64url encoding.
+//
+// okf-feature: jwt-jwks
 func TestEndpointServesUsableKey(t *testing.T) {
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -78,6 +80,8 @@ func TestEndpointServesUsableKey(t *testing.T) {
 // mounting a public-key Secret). If the document authn serves and the parser
 // consumers use ever disagree — field names, base64 variant, kid matching — this
 // fails here rather than as a 503 in a cluster.
+//
+// okf-feature: jwt-jwks
 func TestEndpointIsConsumableByJWKSKeySource(t *testing.T) {
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -117,6 +121,8 @@ func TestEndpointIsConsumableByJWKSKeySource(t *testing.T) {
 // publishes it next to the current key, and a consumer using plumbing's
 // JWKSKeySource verifies tokens signed with either. A key that isn't published
 // verifies nothing.
+//
+// okf-feature: signing-key-rotation
 func TestRotationKeepsTokensSignedWithThePreviousKeyValid(t *testing.T) {
 	newKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -166,6 +172,8 @@ func TestRotationKeepsTokensSignedWithThePreviousKeyValid(t *testing.T) {
 
 // The example of RFC 7638, section 3.1: the thumbprint names the key, and the
 // KID has no part in it.
+//
+// okf-feature: jwt-jwks
 func TestThumbprintIsTheRFCs(t *testing.T) {
 	n, err := base64.RawURLEncoding.DecodeString("0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAt" +
 		"VT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn6" +
