@@ -237,7 +237,9 @@ func TestRecordsWaitForAReceiverThatIsAway(t *testing.T) {
 	slices.Sort(taken)
 	assert.Len(t, slices.Compact(taken), 50, "each once")
 	assert.Empty(t, gaps)
-	assert.Empty(t, notSent())
+	for reason, n := range notSent() { // the library counts from 0 for each reason
+		assert.Zero(t, n, reason)
+	}
 	failed, works := buf.messages(t, lineFailed), buf.messages(t, lineWorks)
 	require.Len(t, failed, 1)
 	assert.Equal(t, "audit", failed[0]["signal"])
