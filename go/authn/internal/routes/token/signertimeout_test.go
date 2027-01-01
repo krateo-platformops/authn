@@ -21,6 +21,7 @@ import (
 func TestTokenSignerTimeout(t *testing.T) {
 	recorder, records := auditlogtest.New(t)
 	r := newRigWith(t, func(o *Options) { o.Audit = recorder })
+	r.handler = auditlog.Middleware(r.handler) // as the server does: the record takes the request from it
 	// errorType is the error.type of the latest login record.
 	errorType := func(want int) string {
 		all := records.Records()
