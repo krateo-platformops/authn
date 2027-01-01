@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.127.0 — several copies can be spread over machines
+- **Added:** `topologySpreadConstraints`, an empty list by default: rendered into the pod as written; an item without a `labelSelector`
+  counts the release's own pods. `podDisruptionBudget`, off by default: `maxUnavailable`, at least 1, and `unhealthyPodEvictionPolicy: AlwaysAllow`,
+  so no value keeps a machine from being emptied. There is no `minAvailable`: with as many as there are copies it would.
+  How to keep two copies on two machines: [Several copies](./configuration.md#several-copies).
+
 ## 0.126.0 — the token can say which account signed in, as a hash
 - **Added:** `signIn.accountHash`, `false` by default: the token of an OIDC sign-in and of a step-up carries `account_hash`, a hash of the
   verified ID token's issuer and account id ([jwt-jwks](./jwt-jwks.md#what-a-token-looks-like)). Rendered as `AUTHN_SIGNIN_ACCOUNT_HASH`, only when `true`.
