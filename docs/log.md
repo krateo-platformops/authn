@@ -14,6 +14,18 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.124.0 — the Person object tells "no group" from "not known"
+- **Changed:** with `people.includeGroups`, `status.issuedGroups: []` is written when the last sign-in had no group. Missing means unknown
+  ([behavior](./behavior.md#the-person-object)).
+- **Added:** `status.issuedGroupsIncomplete: true` beside the list when a group was too long or one too many. Never `false`. Needs the
+  `authn-crds` chart of the same version first.
+- **Fixed:** a session Secret that doesn't say when its credential ends, and whose certificate can't be read, no longer changes `issuedGroups`.
+- **Fixed:** the length of a group is counted in characters, as the CRD does, and no longer in bytes.
+
+## 0.124.0 — moving a username is one audit record
+- **Added:** each call of `POST /usernames/move` is one audit record, `authn.username.move` (audit library 0.38.0), so `usernames.move.enabled` can be
+  switched on. Off by default, and nobody has the right at first ([behavior](./behavior.md#moving-a-name-to-a-new-identity), authn#330).
+
 ## 0.123.0 — authn can retire a username
 - **Added:** `POST /usernames/retire` on the internal listener, for a mapping with `spec.usernameRetire.allowed`: only the name of a blocked
   person is kept (`status.retiredAt` on the Person object), and nobody gets it ([behavior](./behavior.md#retiring-a-username)). Each call is
