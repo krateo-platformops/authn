@@ -20,8 +20,9 @@ import (
 	certv1 "k8s.io/api/certificates/v1"
 )
 
-// No certificate in time: the person may try again. The audit record stays the
-// one of a failed exchange. A denied CSR stays 500 exchange_failed.
+// No certificate in time: the person may try again, and the record of the failed
+// exchange says so (error.type). A denied CSR stays 500 exchange_failed, and
+// neither its record nor a success's has an error.type.
 func TestExchangeSignerTimeout(t *testing.T) {
 	counts := issuancetest.Install(t, zerolog.Nop())
 	exchange := func(f *fixture, wait time.Duration) (*httptest.ResponseRecorder, *logtest.Buffer) {
@@ -43,17 +44,21 @@ func TestExchangeSignerTimeout(t *testing.T) {
 	r := auditlogtest.Only(t, f.audits)
 	assert.Equal(t, audit.OutcomeFailure, auditlogtest.String(r, "krateo.audit.outcome"))
 	assert.Empty(t, auditlogtest.String(r, audit.KeyDenialReason))
+	assert.Equal(t, audit.ErrorTypeSignerTimeout, auditlogtest.String(r, audit.KeyErrorType))
 	assert.EqualValues(t, 1, counts()["authn.certificate.wait.timed_out public"])
 
 	f = newFixture(t, grantObj(nil))
 	configtest.NotSigning(f.kube, certv1.CertificateDenied)
 	rec, _ = exchange(f, 10*time.Second)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Empty(t, auditlogtest.String(auditlogtest.Only(t, f.audits), audit.KeyErrorType))
 	assert.Contains(t, rec.Body.String(), string(CauseExchangeFailed))
 	assert.Empty(t, rec.Header().Get("Retry-After"))
 
-	rec, _ = exchange(newFixture(t, grantObj(nil)), 10*time.Second)
+	f = newFixture(t, grantObj(nil))
+	rec, _ = exchange(f, 10*time.Second)
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Empty(t, auditlogtest.String(auditlogtest.Only(t, f.audits), audit.KeyErrorType))
 	assert.EqualValues(t, 1, counts()["authn.certificate.issued public"])
 	assert.EqualValues(t, 1, counts()["authn.certificate.wait.timed_out public"])
 }

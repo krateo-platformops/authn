@@ -32,6 +32,9 @@ type PAMExchangeRecord struct {
 	Outcome string
 	// Cause is the refusal's cause (the pam package's enum), on a denial only.
 	Cause string
+	// Err is what failed the exchange, on a failure only. The record takes
+	// error.type from it (errorTypeOf) and nothing else.
+	Err error
 	// ApprovedBy is the live Grant's status.approvedBy, "" when the Grant was
 	// not read. The record keeps it as the approver on a success, and on a
 	// grant_not_approved denial only when it is the requester's own (a
@@ -109,6 +112,7 @@ func (r *Recorder) PAMExchange(req *http.Request, rec PAMExchangeRecord) {
 		}
 	default:
 		ev.Message = msgPAMFailed
+		ev.ErrorType = errorTypeOf(rec.Err)
 	}
 	r.request(req, &ev, nil)
 	r.req.Emit(ctx, ev)

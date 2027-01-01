@@ -284,7 +284,7 @@ func (r *route) handle(wri http.ResponseWriter, req *http.Request) {
 		fail(refusal(cause, msg), "break-glass exchange refused")
 	}
 	failed := func(msg string, private error) {
-		rec.Outcome = audit.OutcomeFailure
+		rec.Outcome, rec.Err = audit.OutcomeFailure, private
 		r.opts.Audit.PAMExchange(req, rec)
 		if timeout, ok := status.AsSignerTimeout(private); ok {
 			status.LogFailure(*log, timeout).Msg(msg)

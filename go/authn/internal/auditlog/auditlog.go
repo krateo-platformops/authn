@@ -151,6 +151,7 @@ func (r *Recorder) Issuance(req *http.Request, action string, user userinfo.Info
 		ev.PolicyCode = policyCodeOf(action, err)
 	default:
 		ev.Outcome, ev.Message = audit.OutcomeFailure, msgFailed
+		ev.ErrorType = errorTypeOf(err)
 	}
 	if passwordLogin(action) {
 		// The caller is known here: the account's password was checked.
@@ -169,6 +170,16 @@ func (r *Recorder) Issuance(req *http.Request, action string, user userinfo.Info
 	r.secretTarget(ctx, &ev, issued.Secret, ev.Outcome != audit.OutcomeDenied)
 	r.request(req, &ev, queryParams[action])
 	r.req.Emit(ctx, ev)
+}
+
+// errorTypeOf is the error.type of the record of an issuance that err failed:
+// signer_timeout when no certificate came in time (authn#328), "" otherwise.
+// It is a fixed word, never err's text.
+func errorTypeOf(err error) string {
+	if _, ok := status.AsSignerTimeout(err); ok {
+		return audit.ErrorTypeSignerTimeout
+	}
+	return ""
 }
 
 // secretTarget names the credential Secret as the record's object.

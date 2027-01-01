@@ -22,6 +22,22 @@ import (
 )
 
 func TestAnswerHasTheKubeconfigOnlyWhenSwitchedOn(t *testing.T) {
+	base, rc := signInServer(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	gentest.CheckAnswer(t, key, &fakeGenerator{}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
+		req := httptest.NewRequest(http.MethodGet, Path+"?name=gh", nil)
+		req.Header.Set("X-Auth-Code", "code")
+		return Login(base, rc, LoginOptions{KubeconfigGenerator: gen, Audit: rec, JwtDuration: time.Hour,
+			JwtPrivateKey: key, JwtKeyID: "k", ReturnKubeconfig: on}).Handler(), req
+	})
+}
+
+// signInServer serves the OAuthConfig "gh", its provider and snowplow, so that
+// a login of alice's gets as far as the generator. It returns the route's base
+// context and the apiserver's config.
+func signInServer(t *testing.T) (context.Context, *rest.Config) {
+	t.Helper()
 	t.Setenv("POD_NAMESPACE", "krateo-system")
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,12 +60,5 @@ func TestAnswerHasTheKubeconfigOnlyWhenSwitchedOn(t *testing.T) {
 	t.Cleanup(srv.Close)
 	base := xcontext.BuildContext(context.Background(), xcontext.WithAccessToken("authn-token"))
 	base = context.WithValue(base, restaction.RestActionContextKey("snowplowURL"), srv.URL)
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	require.NoError(t, err)
-	gentest.CheckAnswer(t, key, &fakeGenerator{}, func(gen kubeconfig.Generator, rec *auditlog.Recorder, on bool) (http.Handler, *http.Request) {
-		req := httptest.NewRequest(http.MethodGet, Path+"?name=gh", nil)
-		req.Header.Set("X-Auth-Code", "code")
-		return Login(base, &rest.Config{Host: srv.URL}, LoginOptions{KubeconfigGenerator: gen, Audit: rec, JwtDuration: time.Hour,
-			JwtPrivateKey: key, JwtKeyID: "k", ReturnKubeconfig: on}).Handler(), req
-	})
+	return base, &rest.Config{Host: srv.URL}
 }
