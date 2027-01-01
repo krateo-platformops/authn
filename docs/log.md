@@ -14,6 +14,22 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.126.0 — the token can say which account signed in, as a hash
+- **Added:** `signIn.accountHash`, `false` by default: the token of an OIDC sign-in and of a step-up carries `account_hash`, a hash of the
+  verified ID token's issuer and account id ([jwt-jwks](./jwt-jwks.md#what-a-token-looks-like)). Rendered as `AUTHN_SIGNIN_ACCOUNT_HASH`, only when `true`.
+- Anyone who knows an issuer and an id can compute it. No other token carries it, delegated and exchanged ones included, and authn decides nothing by it.
+- With the default values the tokens and the rendered chart are unchanged.
+
+## 0.126.0 — sign-ins by the state of the previous session credential
+- **Added:** the counter `authn.signin.previous_credential`: each successful sign-in of a person, by what had become of the session credential
+  they had before. Attribute `state`: `none`, `ended`, `changed`, `valid` or `unknown`; with `valid` also `remaining`, how long it had left:
+  `under_15m`, `15m_to_1h`, `1h_to_12h` or `12h_or_more` ([behavior](./behavior.md#request-metrics-and-traces)).
+- No attribute names a person, a group or an account. Nothing about a sign-in changes, and it sends no other request to the API server.
+
+## 0.126.0 — plumbing v1.162.0, Kubernetes libraries 0.37
+- **Changed:** plumbing v1.148.0 → v1.162.0, `k8s.io` 0.35.3 → 0.37.1, controller-runtime 0.22.3 → 0.25.2 and golang-jwt 5.2.2 → 5.3.1.
+  No setting, CRD or chart changes.
+
 ## 0.125.0 — accounts that may read single credential Secrets by name
 - **Added:** `credentialReaders`, `[]` by default: accounts that may read single credential Secrets by name. Each ServiceAccount listed gets `get`, no
   `list` and no `watch`, on exactly the credential Secrets of persons (sign-in, step-up and delegated). authn keeps the names up to date in 16
