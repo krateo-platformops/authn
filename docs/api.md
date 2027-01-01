@@ -352,6 +352,9 @@ no `strategy`, since its token is not a session.
 `previousLogin` is when the person signed in the time before (RFC 3339, UTC), for a page that shows what happened
 since. It's absent at a first sign-in, for a service and on a step-up. It isn't in the token.
 
+The claims of `accessToken`, the optional `account_hash` among them, are in
+[jwt-jwks](./jwt-jwks.md#what-a-token-looks-like).
+
 `groups` of a basic, ldap, oauth or oidc login (and of the JWT and the certificate's `O=`)
 end with the reserved group `krateo:principal:human`, which authn adds to every person's
 sign-in so an admission policy can match a person positively. A serviceaccount login

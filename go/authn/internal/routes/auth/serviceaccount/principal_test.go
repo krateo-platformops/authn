@@ -62,6 +62,7 @@ func TestHandlerSignsTheMappingsPrincipal(t *testing.T) {
 			nfo, err := jwtutil.Validate(&key.PublicKey, out.AccessToken)
 			require.NoError(t, err)
 			assert.Equal(t, want, nfo.Principal)
+			assert.Empty(t, nfo.AccountHash, "a service's token doesn't say which account signed in")
 			// The same kind labels the stored Secret (authn#144, with exact
 			// names on): the route hands it to the generator.
 			assert.Equal(t, []string{string(want)}, gen.principals)

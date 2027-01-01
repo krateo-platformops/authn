@@ -51,6 +51,13 @@ data:
   {{- fail "env.AUTHN_RETURN_KUBECONFIG is set: set signIn.returnKubeconfig instead, which renders AUTHN_RETURN_KUBECONFIG (a ConfigMap can't hold the key twice)" }}
   {{- end }}
   AUTHN_RETURN_KUBECONFIG: {{ (.Values.signIn).returnKubeconfig | default false | quote }}
+  {{- /* Whether an OIDC token says which account signed in, as a hash: see values.yaml, signIn. Off, nothing is rendered. */}}
+  {{- if hasKey (.Values.env | default dict) "AUTHN_SIGNIN_ACCOUNT_HASH" }}
+  {{- fail "env.AUTHN_SIGNIN_ACCOUNT_HASH is set: set signIn.accountHash instead, which renders AUTHN_SIGNIN_ACCOUNT_HASH (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if (.Values.signIn).accountHash }}
+  AUTHN_SIGNIN_ACCOUNT_HASH: "true"
+  {{- end }}
   # Where each person's previous and last sign-in times are recorded: see values.yaml, loginTimes.
   {{- if hasKey (.Values.env | default dict) "AUTHN_LOGIN_TIMES_NAMESPACE" }}
   {{- fail "env.AUTHN_LOGIN_TIMES_NAMESPACE is set: set loginTimes.namespace instead, which renders AUTHN_LOGIN_TIMES_NAMESPACE (a ConfigMap can't hold the key twice)" }}

@@ -296,6 +296,7 @@ func TestTokenIssuance(t *testing.T) {
 			assert.Equal(t, "ci-pipeline", claims["username"])
 			assert.Equal(t, []any{"ci", "deployers"}, claims["groups"])
 			assert.Equal(t, "agent", claims["principal"])
+			assert.NotContains(t, claims, "account_hash", "nobody signed in")
 			exp, _ := claims["exp"].(float64)
 			iat, _ := claims["iat"].(float64)
 			assert.InDelta(t, 1800, exp-iat, 2)

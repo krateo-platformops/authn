@@ -275,6 +275,8 @@ type StepUpOptions struct {
 	Audit         *auditlog.Recorder
 	JwtPrivateKey *rsa.PrivateKey
 	JwtKeyID      string
+	// AccountHash puts "account_hash" into the token (accountHash).
+	AccountHash bool
 }
 
 func StepUp(ctx context.Context, rc *rest.Config, opts StepUpOptions) routes.Route {
@@ -284,6 +286,7 @@ func StepUp(ctx context.Context, rc *rest.Config, opts StepUpOptions) routes.Rou
 		audit:         opts.Audit,
 		jwtPrivateKey: opts.JwtPrivateKey,
 		jwtKeyID:      opts.JwtKeyID,
+		accountHash:   opts.AccountHash,
 	}
 }
 
@@ -296,6 +299,7 @@ type stepUpRoute struct {
 	audit         *auditlog.Recorder
 	jwtPrivateKey *rsa.PrivateKey
 	jwtKeyID      string
+	accountHash   bool
 }
 
 func (r *stepUpRoute) Name() string    { return "oidc.stepup" }
@@ -364,6 +368,7 @@ func (r *stepUpRoute) Handler() http.HandlerFunc {
 			AuthTime: tok.authTime,
 
 			AuthenticationMethods: tok.proof.Methods(),
+			AccountHash:           accountHash(r.accountHash, up),
 		})
 		if err != nil {
 			// Success has already answered with IssuanceFailed.
