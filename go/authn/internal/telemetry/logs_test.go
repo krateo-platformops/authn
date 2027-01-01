@@ -316,6 +316,8 @@ func TestARefusedGapRecordKeepsItsNumber(t *testing.T) {
 	rc := newReceiver(t, status(http.StatusInternalServerError))
 	lp, _, notSent := auditLogTo(t, rc, audit.WithQueueGapInterval(20*time.Millisecond))
 	emit(lp, 0, 7)
+	// All seven refused first: the queue sends the first ones while the others are still being written.
+	require.Eventually(t, func() bool { return notSent()["refused"] == 7 }, 10*time.Second, time.Millisecond)
 	require.Eventually(t, func() bool { rc.mu.Lock(); defer rc.mu.Unlock(); return rc.refused > 0 }, 10*time.Second, time.Millisecond)
 	rc.set(took)
 	require.Eventually(t, func() bool { _, _, gaps := rc.seen(); return len(gaps) > 0 }, 10*time.Second, 5*time.Millisecond)
