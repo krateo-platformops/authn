@@ -115,7 +115,7 @@ func TestUsernameMoveRecordOfAnUnverifiedToken(t *testing.T) {
 func TestUsernameMoveEvent(t *testing.T) {
 	at := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
 	base := MoveRecord{Caller: "root-admin", Roles: []string{"admins"}, Principal: jwtutil.PrincipalHuman, AuthTime: at, Methods: []string{"password", "otp"},
-		Username: "alice", HeldClaim: `["oidc","kc","old"]`, NewClaim: `["oidc","kc","new"]`, Reason: "account_recreated"}
+		Username: "alice", HeldClaim: `["oidc","kc","old"]`, NewClaim: `["oidc","kc","new"]`, Reason: "account_recreated", Reference: "OPS-1"}
 	r, _ := newRecorder(t)
 	event := func(change func(*MoveRecord)) audit.Event {
 		rec := base
@@ -131,6 +131,8 @@ func TestUsernameMoveEvent(t *testing.T) {
 	assert.Equal(t, base.HeldClaim, moved.AffectedUserClaim)
 	assert.Equal(t, base.NewClaim, moved.MovedToClaim)
 	assert.Equal(t, base.Reason, moved.MoveReason)
+	assert.Equal(t, "OPS-1", moved.AssertedReference)
+	assert.Equal(t, base.Roles, moved.UserRoles)
 	assert.Equal(t, at, moved.AuthenticationTime)
 	assert.Equal(t, base.Methods, moved.AuthenticationMethods)
 	assert.Equal(t, 200, moved.StatusCode)
