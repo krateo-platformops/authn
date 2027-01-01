@@ -20,20 +20,25 @@ import (
 type clusterLookup struct {
 	rc  *rest.Config
 	cli kubernetes.Interface
+	// owners reads the Person objects; nil when people.keepOwner is off.
+	owners storage.OwnerReader
 }
 
 // NewNameLookup is the lookup the name guard reads in a cluster, for a caller
 // that asks the guard's questions without issuing (CheckUsername): the same
-// reads, so a check and a sign-in agree on what holds a name.
-func NewNameLookup(rc *rest.Config) (NameLookup, error) { return newClusterLookup(rc) }
+// reads, so a check and a sign-in agree on what holds a name. owners reads whose a
+// name is from the Person objects; nil when people.keepOwner is off.
+func NewNameLookup(rc *rest.Config, owners storage.OwnerReader) (NameLookup, error) {
+	return newClusterLookup(rc, owners)
+}
 
 // newClusterLookup builds the lookup authn uses in a cluster.
-func newClusterLookup(rc *rest.Config) (*clusterLookup, error) {
+func newClusterLookup(rc *rest.Config, owners storage.OwnerReader) (*clusterLookup, error) {
 	cli, err := kubernetes.NewForConfig(rc)
 	if err != nil {
 		return nil, err
 	}
-	return &clusterLookup{rc: rc, cli: cli}, nil
+	return &clusterLookup{rc: rc, cli: cli, owners: owners}, nil
 }
 
 func (l *clusterLookup) SessionSecret(ctx context.Context, username string) (*corev1.Secret, error) {
@@ -51,6 +56,13 @@ func (l *clusterLookup) Secret(ctx context.Context, name string) (*corev1.Secret
 	}
 	// The Secret is named after its user: the error's text names neither.
 	return sec, kerr.Wrap("reading the credential Secret", err)
+}
+
+func (l *clusterLookup) Owner(ctx context.Context, username string) (storage.Owner, error) {
+	if l.owners == nil {
+		return storage.Owner{}, nil
+	}
+	return l.owners.Owner(ctx, username)
 }
 
 func (l *clusterLookup) Provisioned(_ context.Context, username string) (bool, error) {

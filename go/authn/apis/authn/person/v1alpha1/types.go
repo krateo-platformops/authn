@@ -91,6 +91,16 @@ type PersonStatus struct {
 	//+optional
 	Account *Account `json:"account,omitempty"`
 
+	// OwnerHash says whose the username is: the SHA-256, in lowercase hex, of the
+	// username and the identity it belongs to (sign-in method, issuer, id). authn
+	// uses it when the username has no session Secret. It hides the identity from
+	// a casual reader only: who knows a likely identity can compute it and
+	// compare. Written only when the chart's people.keepOwner is true; with it off
+	// an existing one stays, and follows a move.
+	//+optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-f]{64}$`
+	OwnerHash string `json:"ownerHash,omitempty"`
+
 	// RetiredAt is when the username was retired: only the name is kept, and it
 	// isn't given to anybody again. The state of a retired one is Blocked, and it
 	// has no other status field. The labels authn.krateo.io/username-label and

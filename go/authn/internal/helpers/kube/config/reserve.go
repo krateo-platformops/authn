@@ -10,6 +10,7 @@ import (
 	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
 	"github.com/krateo-platformops/authn/internal/helpers/kube/util"
 	"github.com/krateo-platformops/authn/internal/helpers/userinfo"
+	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/krateo-platformops/plumbing/usernames"
 	"github.com/rs/zerolog"
 	corev1 "k8s.io/api/core/v1"
@@ -89,6 +90,9 @@ type Reservation struct {
 	UID, ResourceVersion string
 	// StatusCode is the apiserver's answer to the write, 0 when none was sent.
 	StatusCode int
+	// Freed is whether a release found the name held by its Person object alone,
+	// which the caller deletes (people.keepOwner): no Secret was deleted.
+	Freed bool
 	// Held is whether, after a reserve, the Secret under the name is a
 	// reservation of this identity: one just created, or one found. A person who
 	// has signed in is not (Held false, Changed false).
@@ -123,7 +127,9 @@ func NameTaken() error { return refused(RefusalClaimed, errUsernameUnavailable) 
 // storage.ReservedAtAnnotation. The first sign-in's write replaces the
 // Secret's annotations and drops the marker. The same identity again changes
 // nothing (Changed false), the race with another reservation or a sign-in
-// included: a Secret that appears under the name is read again and decided.
+// included: a Secret that appears under the name is read again and decided. A
+// name whose Secret is gone and that is who's, as its Person object says, gets the
+// Secret again.
 func ReserveUsername(ctx context.Context, lookup NameLookup, store ReservationStore, naming storage.Naming, names RefusedNames, log zerolog.Logger, username string, who Claimant, now time.Time) (Reservation, error) {
 	out := Reservation{Name: naming.SessionName(username)}
 	if ns, err := util.GetOperatorNamespace(); err == nil {
@@ -180,6 +186,10 @@ func ReserveUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 			},
 		},
 		Type: corev1.SecretTypeOpaque,
+	}
+	if g.validAfter != "" {
+		// The person has signed in before: what was ended then stays ended.
+		shell.Annotations[endpoints.ValidAfterAnnotation] = g.validAfter
 	}
 	stored, err := store.Create(ctx, shell)
 	switch {
@@ -262,6 +272,10 @@ func legacyRefusal(log zerolog.Logger, strategy storage.Strategy) error {
 // reservation is ErrInUse (beside RefusalClaimed); another claim, none, or
 // nothing there is Changed false and nothing is revealed; a lost race is the
 // failure ErrChanged.
+//
+// A name without a Secret of its own that is who's, as its Person object says
+// (people.keepOwner), is Freed when it is reserved, and ErrInUse otherwise: the
+// object holds it, and the caller deletes it after this.
 func ReleaseUsername(ctx context.Context, lookup NameLookup, store ReservationStore, naming storage.Naming, username string, who Claimant) (Reservation, error) {
 	out := Reservation{Name: naming.SessionName(username)}
 	if ns, err := util.GetOperatorNamespace(); err == nil {
@@ -273,6 +287,13 @@ func ReleaseUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 	sec, err := lookup.Secret(ctx, out.Name)
 	if err != nil {
 		return out, kerr.Wrap("reading the credential Secret", err)
+	}
+	owner, err := storage.OwnerWithout(ctx, lookup, username, sec)
+	if err != nil {
+		return out, err
+	}
+	if owner.Known() {
+		return releaseNoted(ctx, lookup, naming, username, who.Claim(), owner, out)
 	}
 	if sec == nil {
 		return out, nil
@@ -294,6 +315,14 @@ func ReleaseUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 		out.UID, out.ResourceVersion = "", ""
 		return out, nil
 	}
+	// A reservation made anew for a person who has signed in: the object keeps
+	// the name, so it isn't released.
+	if owner, err = lookup.Owner(ctx, username); err != nil {
+		return out, err
+	}
+	if owner.Is(who.Claim()) && !owner.Reserved {
+		return out, refused(RefusalClaimed, ErrInUse)
+	}
 	if err := store.Delete(ctx, out.Name, string(sec.UID), sec.ResourceVersion); err != nil {
 		out.StatusCode = statusOf(err)
 		switch {
@@ -307,6 +336,29 @@ func ReleaseUsername(ctx context.Context, lookup NameLookup, store ReservationSt
 		return out, kerr.Wrap("deleting the reservation", err)
 	}
 	out.Changed, out.StatusCode = true, 200
+	return out, nil
+}
+
+// releaseNoted is ReleaseUsername for a name its Person object holds: no Secret
+// under the name authn writes is the username's own. With exact naming it can have
+// one under its legacy name, which decides, and isn't released.
+func releaseNoted(ctx context.Context, lookup NameLookup, naming storage.Naming, username, claim string, owner storage.Owner, out Reservation) (Reservation, error) {
+	for _, name := range naming.SessionNames(username) {
+		sec, err := lookup.Secret(ctx, name)
+		if err != nil {
+			return out, kerr.Wrap("reading the credential Secret", err)
+		}
+		if sec != nil && naming.Owns(sec, username) {
+			return out, nil
+		}
+	}
+	switch {
+	case !owner.Is(claim):
+		return out, nil
+	case !owner.Reserved:
+		return out, refused(RefusalClaimed, ErrInUse)
+	}
+	out.Freed = true
 	return out, nil
 }
 

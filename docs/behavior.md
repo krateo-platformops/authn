@@ -1276,7 +1276,7 @@ strategies is two identities.
 **The rules**, in order. A refusal is `403` `UsernameUnavailable`, logged as the warn line
 `username refused` with the strategy, the `refusal` and the reason, none naming the user or
 the claim; the response says only that the name isn't available. A failed read is `500`
-`IssuanceFailed`.
+`IssuanceFailed`; a `Person` object that can't be read (rule 4) is `503`.
 With exact names on, the guard also refuses an identity source's name that can't be exact
 (`name_not_issued`, right after rule 1), and reads the name's Secrets under both names with
 the ownership rules of [Exact session-Secret names](#exact-session-secret-names-exactusernames).
@@ -1301,9 +1301,13 @@ the ownership rules of [Exact session-Secret names](#exact-session-secret-names-
    the Secret ([Moving a name to a new identity](#moving-a-name-to-a-new-identity)),
    never deletes it, since a policy may generate a tenant from it. The write re-checks
    all of this (`storage.ErrHeldByAnother`).
-4. With no Secret, a person's name that the installation refuses is refused as reserved, on every sign-in method
+4. With no Secret of its own, and with `people.keepOwner` on, a name whose [`Person` object](#the-person-object) says whose it is
+   (`status.ownerHash`) goes only to that identity; another is refused `name_claimed`. A Secret that is there decides, and the
+   object isn't asked. For the owner the next rules aren't asked, and the new Secret takes over the object's `validAfter`. If the
+   object can't be read, the answer is `503` and nobody gets the name.
+5. With neither, a person's name that the installation refuses is refused as reserved, on every sign-in method
    ([Usernames given to nobody new](#usernames-given-to-nobody-new)). A mapping isn't asked.
-5. Otherwise, with no Secret, a basic User or a mapping gets its name: an administrator chose it.
+6. Otherwise a basic User or a mapping gets its name: an administrator chose it.
    An identity source doesn't if an administrator **provisioned** the name as a basic
    User or a ServiceAccount mapping, or if any RoleBinding or ClusterRoleBinding in the
    cluster names it as a **User subject**. That covers users the platform binds for its
@@ -1317,7 +1321,8 @@ certain form for itself: beginnings such as `team-`, and parts such as `-ops-`. 
 - **The lists apply to names nobody holds. Finish or withdraw open invitations with such names before you set them.**
   A name is held by a session Secret: a person's who signed in, also after their credential expired or was stripped, or a
   reservation's (`POST /usernames/reserve`). Whoever holds a name keeps it: sign-in, step-up and `/delegate` go on. So does an
-  open reservation: its first sign-in is admitted. A name whose Secret is deleted, or whose reservation is released, is held by nobody again.
+  open reservation: its first sign-in is admitted. A name whose Secret is deleted, or whose reservation is released, is held by nobody again. With `people.keepOwner` on, a
+  `Person` object that says whose the name is holds it too, without a Secret.
 - **For people only:** basic, ldap, oauth and oidc. A `ServiceAccount` mapping or an OAuth client may have such a name.
 - **What is compared** is the name's shortened form, the value of the label `authn.krateo.io/username-label`
   (`usernames.Bounded`, 56 characters), because other components derive their names from it. A name of at most 56 characters
@@ -1694,7 +1699,8 @@ guard's order, and writes nothing:
    without a claim. With no identity to compare, **any** existing Secret makes the name
    unavailable, even where a sign-in would admit the identity whose claim it carries or let the
    strategy that wrote it adopt it. Neither is a new person, and an access request must never
-   hand an existing user's name to someone else;
+   hand an existing user's name to someone else. With `people.keepOwner` on, a name without a Secret of its own whose
+   `Person` object says whose it is is `name_claimed` too, and `claimedBy` compares with that;
 4. `reserved` again, for a name nobody holds that the installation refuses
    ([Usernames given to nobody new](#usernames-given-to-nobody-new));
 5. `name_provisioned`: a basic `User` or a `ServiceAccount` mapping has the name;
@@ -1800,6 +1806,7 @@ tells more than the check, which only answers about a name the caller already kn
 - **The source** is the claim on the session Secrets, which outlives the credential: a stripped or ended session and a
   reservation count. The username is the Secret's annotation, else its certificate's CommonName, never the Secret's name,
   which is a lossy rewrite. Step-up and delegated credentials are copies of a session and are skipped.
+  With `people.keepOwner` on, a username without a Secret counts when its `Person` object says that it is the identity's.
 - **`signedIn`** is `false` for a name that is only reserved for the identity.
 - **`complete`** is `false` when some Secret could be this identity's and doesn't say so: it has no readable claim and the
   strategy that wrote it is the one asked about, or isn't recorded; or it is the identity's and says no username. The
@@ -1850,6 +1857,10 @@ the strategies are `oidc`, `ldap` and `oauth`, the identity sources whose names 
   {"released": false}` (nothing is touched or revealed); the identity's own session is `409
   NameInUse`; a race lost is `503`. A person's session Secret is never
   deleted by it.
+- **With `people.keepOwner` on** the `Person` object holds the name as well. A release deletes the Secret first, then the
+  object; if the second fails the answer is `503`, the name is still held, and a repeat finishes it. A reserve for the
+  owner of a name whose Secret is gone writes the Secret again. A name its owner has signed in under is `409 NameInUse` for a release,
+  also without its Secret.
 - **What else touches the shell.** It has no strategy and no credential, so: the identity backfill counts
   it (`reserved`) and stamps nothing; the credential strip never scans it (no strategy, so no stripped
   marker); the step-up sweep reads step-up and delegated names only; certificate renewal reads authn's own
@@ -2081,6 +2092,9 @@ curl -X POST https://<authn>/usernames/move -H "Authorization: Bearer <step-up t
   credential out, with the resourceVersion that was read; then the step-up Secret the same way; then the delegated Secrets are deleted. Tokens of
   the old identity count for nothing from the first update on. The new account signs in from one to two seconds later.
   **A client certificate the old account already has works until it expires**, as after a sign-out: the Kubernetes API server can't take one back.
+- **The `Person` object comes last.** With `people.keepOwner` on, `status.ownerHash` becomes the new identity's after the Secrets. A name
+  without a session Secret is moved on the object alone, when it says that the name is `from`'s and the person has signed in; its
+  `validAfter` is set first. With the setting off, only an `ownerHash` that is there already is changed.
 - **`200 {"moved": true}`** is a finished move. **`503` means that it may have stopped part of the way: repeat the same call.** Between two session Secrets the name
   guard lets neither identity in. The repeat finishes what is left and never ends a sign-in the new identity has made since; `{"moved": false}` says that the name
   was the new identity's already.
@@ -2181,6 +2195,10 @@ name, in one place that a reader can list: `kubectl get people -n <namespace> -l
   person can compare it to notice a different account with the same username. A sign-in with another strategy removes it,
   a step-up never changes it, and an id that is too long (issuer 1024, id 255 characters) or has control characters is
   left out, never cut. With the option off a value that is there is removed at the next write.
+- `status.ownerHash`, **written with `people.keepOwner: true`** (default false): whose the username is. The SHA-256 in lowercase hex of the
+  username and the identity's strategy, issuer and id, each with its length in bytes in front (8 bytes, big-endian). authn uses it when the
+  sign-in Secret is missing ([below](#whose-the-username-is-peoplekeepowner)). Unlike `account` it is there for every sign-in method, and for
+  a reserved and a blocked name.
 - `status.retiredAt`: since when the username is [retired](#retiring-a-username). Such an object is `Blocked`, has nothing
   else in its status, and authn never changes it again. The labels stay: `authn.krateo.io/username-label`, by which a rule
   finds what belongs to the name, and the one with the state.
@@ -2218,14 +2236,14 @@ one), at most once a minute.
   whenever it wrote). It compares the session Secrets with the objects, reading only their annotations (username,
   strategy, groups, `certificate-not-after`, `issued-at`, `valid-after`, claim) and, for a reservation, its shape. It creates or corrects what is
   missing or wrong, **writes only a real difference, never touches a `Blocked` state or `validAfter`, never moves
-  `credentialUntil` back, and deletes nothing except a `Reserved` object whose reservation is gone.** The Secrets are
+  `credentialUntil` back, and deletes nothing except a `Reserved` object without `ownerHash` whose reservation is gone.** The Secrets are
   listed page by page and the objects once per pass, page by page, and compared in memory: only what differs goes
   through a write, so a pass over unchanged people reads and writes nothing. The reconcile has a client of its own, so
   it does not use up the rate limit of the sign-ins. A session's username is its annotation, or else its certificate's
   CommonName; **never the Secret's name** (john.doe's Secret is `johndoe-clientconfig`). A session that names nobody
   (no annotation, no readable certificate: a stripped one without the annotation) is skipped and counted as `unnamed`
   in the log line. A reservation is read from its annotation only. An object without a Secret is left as it is, except a
-  `Reserved` one whose reservation is gone. That also gives an object to every person who signed in **before** `people.namespace` was set
+  `Reserved` one without `ownerHash` whose reservation is gone. That also gives an object to every person who signed in **before** `people.namespace` was set
   or before the upgrade, within one pass of the leader starting, and it heals a write that was lost with the process.
 
 **Every sign-in changes the object**, because `credentialUntil` is the new credential's end: a consumer that watches
@@ -2234,6 +2252,37 @@ the objects sees each sign-in.
 **A rule may act on the object, but it is no answer to whether somebody may do something now** (the token and the certificate are; only authn writes the object, so it can be trusted for what it says). **A missing object means "unknown", not "has not signed in".** It is
 written after the credential was issued, and until the leader's next pass a person may have none (the first pass runs
 when the leader starts).
+
+#### Whose the username is (`people.keepOwner`)
+
+With `people.keepOwner: true` (`AUTHN_PEOPLE_KEEP_OWNER`; off by default, needs `people.namespace`), authn keeps on the
+`Person` object whose username it is, and uses it when the sign-in Secret is missing.
+
+1. Where the username has a session Secret or a reservation, it decides, and the object isn't asked.
+2. Without one, a name whose object has `ownerHash` goes only to that identity, at a sign-in, a step-up, an exchange, a check, a reserve,
+   a release, a move and a retirement. Anybody else gets `name_claimed`.
+3. Without either, the name is judged as a new one.
+4. If the object can't be read, or the `Person` kind isn't installed, nobody gets a name that has no Secret: `503`.
+5. The Secret that is made for the owner again takes over `validAfter`, and until then authn refuses a token from before it:
+   what was ended stays ended.
+6. When a Secret and the object differ, authn corrects neither. The leader counts them on every pass and logs one
+   warning with the number (`names`), naming nobody, when the number changes.
+
+`ownerHash` is written by a first sign-in or a reserve where there is none, and by the leader from a Secret that says whose the name is;
+only a move changes it. A release and a retirement take it away. The order of the writes:
+
+| Event | First | Then |
+|---|---|---|
+| Sign-in, reserve | the Secret | the object |
+| Release | the Secret is deleted | the object is deleted |
+| Move | the Secrets | `ownerHash` |
+| Retire | the object, without `ownerHash` | the Secrets are deleted |
+
+- After an unblock the object of a person without a Secret stays, when it has an `ownerHash`.
+- **With the setting off** nothing writes a first `ownerHash` and nothing decides by it. One that is there stays, and a move, a release and a
+  retirement keep it right.
+- Install the `authn-crds` chart of the same version first: with an older one the API server drops the field, and authn logs a
+  warning at every pass of the leader.
 
 The chart (see [configuration](./configuration.md)) renders a ValidatingAdmissionPolicy that lets only authn's
 ServiceAccount create or update a Person, and delete one only when it is `Reserved`. A delete by anybody else is left
@@ -2420,7 +2469,9 @@ given to anybody again.** A service may call it only if its `ServiceAccount` map
   `claimant`'s claim, and everything issued to the person has ended: the latest valid-after plus the longest lifetime authn gives
   a token or a credential now, and the end of every stored credential. Before that it is `409 NotEndedYet`, usually with
   `notBefore`. Anything that can't be read is `503`, and nothing is written. A username nobody signed in with can be retired
-  too; then there is no Secret that says whose it is, and the `claimant` isn't compared with anything.
+  too; then there is no Secret that says whose it is, and the `claimant` isn't compared with anything. With `people.keepOwner` on and
+  no session Secret it is compared with the object's `ownerHash`, here and at `/sessions/end` and `/sessions/unblock`: another
+  identity's is `409 NameClaimed`.
 - **What it does.** It writes the `Person` object first (`state: Blocked`, `retiredAt`, nothing else), takes the name off the list of
   blocked people, and deletes the session Secret under each of its names, the step-up Secret, a reservation and the delegated
   Secrets, each with its uid and resourceVersion as preconditions. What is not the person's is left alone. After a `503` a
@@ -2433,8 +2484,8 @@ given to anybody again.** A service may call it only if its `ServiceAccount` map
   another identity holds. Where a Secret says whose it is, the block changes nothing in their answers.
 
 **What is recorded.** Each call of a verified service is one record, `authn.username.retire`: the service is `user.name`, the
-`Person` is the object, and the username is `krateo.audit.affected_user.name`. The identity is the one authn read on a Secret, never
-the `claimant`; a username without one has `krateo.audit.affected_user.no_claim`. It says how many credentials were removed, and
+`Person` is the object, and the username is `krateo.audit.affected_user.name`. The identity is the one authn read on a Secret, or the
+`claimant` when the object's `ownerHash` is the claimant's, never an unconfirmed one; a username without one has `krateo.audit.affected_user.no_claim`. It says how many credentials were removed, and
 `krateo.audit.no_change` when the username was retired already. An older audit reader reports the action as unknown.
 
 **Taking back a retired name** is an administrator's work by hand: delete the ValidatingAdmissionPolicyBinding
@@ -2450,7 +2501,7 @@ A person's session Secret, `<username>-clientconfig`, holds the credential (the 
 certificate and key, which die with the certificate) and the person's **name claim**. The
 claim has to outlive the credential: deleting the Secret releases it, the person's next
 sign-in is then a *first* claim, and the name guard refuses it as `name_bound`, because
-their tenant RoleBindings already name them (rules 2-4 of [the name guard](#the-name-guard);
+their tenant RoleBindings already name them (rules 2-6 of [the name guard](#the-name-guard);
 "Don't delete the Secret to free the name" above). So authn **never deletes** an expired
 session Secret. With `expiredCredentials.strip` on (`AUTHN_STRIP_EXPIRED_CREDENTIALS`, off
 by default), the leader replica (the one holding the renewal Lease) runs a pass every 5

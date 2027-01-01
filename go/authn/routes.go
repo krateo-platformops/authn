@@ -75,6 +75,9 @@ type routeOptions struct {
 	// Persons reads whether a username is blocked, and retired, for the check, the
 	// reserve and the release; nil: no username is.
 	Persons usernames.PersonReader
+	// Owners reads whose a username is from the Person objects, for every route
+	// that decides about a name; nil when people.keepOwner is off.
+	Owners storage.OwnersReader
 	// PersonsNamespace is where the Person objects are, for the retire's record.
 	PersonsNamespace string
 	// SessionLookup reads a person's session Secrets for the exchanges that
@@ -374,7 +377,7 @@ func usernameMoveRoute(o routeOptions) (routes.Route, error) {
 	opts := usernames.MoveOptions{
 		StepUpMaxAge: c.StepUpMaxAge,
 		PublicKey:    &o.PrivateKey.PublicKey, KeyID: o.KeyID, PreviousKeys: o.PreviousKeys,
-		Client: c.Client, Naming: o.Naming, Blocks: o.Blocks, PeopleNamespace: c.PeopleNamespace,
+		Client: c.Client, Naming: o.Naming, Blocks: o.Blocks, PeopleNamespace: c.PeopleNamespace, Owners: o.Owners,
 		Configured: c.Configured, Record: c.Record, Now: c.Now,
 	}
 	if o.People != nil {
@@ -401,7 +404,7 @@ func usernameMoveRoute(o routeOptions) (routes.Route, error) {
 // sessionsOptions are the end, unblock and logout routes': the Person store is the
 // recorder's, nil when people.namespace is empty.
 func sessionsOptions(o routeOptions) sessionsroute.Options {
-	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex, Naming: o.Naming, Audit: o.Audit.WithNaming(o.Naming)}
+	opts := sessionsroute.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex, Naming: o.Naming, Audit: o.Audit.WithNaming(o.Naming), Owners: o.Owners}
 	if o.People != nil {
 		opts.People, opts.BlockedList = o.People.Store, o.BlockedList
 	}
@@ -437,7 +440,7 @@ func (o routeOptions) sessionLookup() (kubeconfig.NameLookup, error) {
 	if o.SessionLookup != nil {
 		return o.SessionLookup, nil
 	}
-	l, err := kubeconfig.NewNameLookup(o.RestConfig)
+	l, err := kubeconfig.NewNameLookup(o.RestConfig, o.Owners)
 	if err != nil {
 		return nil, fmt.Errorf("building the session lookup: %w", err)
 	}
@@ -479,17 +482,17 @@ func buildInternalRoutes(o routeOptions) []routes.Route {
 		// Whether a username could be given to a new identity, for an
 		// access-request controller that opted in (spec.usernameCheck).
 		usernames.Route(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, Persons: o.Persons}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, Persons: o.Persons, Owners: o.Owners}),
 		// Which usernames belong to an identity, for a service that opted in
 		// (spec.usernameLookup), authn#279.
-		usernames.LookupRoute(o.RestConfig, usernames.LookupOptions{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex, Audit: o.Audit}),
+		usernames.LookupRoute(o.RestConfig, usernames.LookupOptions{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex, Audit: o.Audit, Owners: o.Owners}),
 		// A username reserved for an identity before its first sign-in, and
 		// the reservation released while nobody has signed in under it, for
 		// a service that opted in (spec.usernameReserve).
 		usernames.ReserveRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, People: o.People, Persons: o.Persons}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, RefusedNames: o.RefusedNames, People: o.People, Persons: o.Persons, Owners: o.Owners}),
 		usernames.ReleaseRoute(o.RestConfig, usernames.Options{Audience: o.ServiceAccountAudience, MappingIndex: o.MappingIndex,
-			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People, Persons: o.Persons}),
+			Audit: o.Audit.WithNaming(o.Naming), Naming: o.Naming, People: o.People, Persons: o.Persons, Owners: o.Owners}),
 		// A person's sign-in ended, the person blocked, the block lifted, for a
 		// service that opted in (spec.sessionEnd), authn#260.
 		sessionsroute.EndRoute(o.RestConfig, sessionsOptions(o)),
@@ -523,6 +526,7 @@ func delegateOptions(o routeOptions) delegate.Options {
 		// An identity provider's subject (authn#155) is checked against the
 		// Secrets a sign-in reads.
 		Naming:     o.Naming,
+		Owners:     o.Owners,
 		GroupNames: o.GroupNames,
 		// A blocked person's identity provider token is refused (authn#260).
 		Blocks: o.Blocks,

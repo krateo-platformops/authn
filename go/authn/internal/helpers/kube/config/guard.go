@@ -33,6 +33,9 @@ type NameLookup interface {
 	// BoundAsUser reports whether any RoleBinding or ClusterRoleBinding in
 	// the cluster names username as a User subject.
 	BoundAsUser(ctx context.Context, username string) (bool, error)
+	// Owner is whose username is, as its Person object says; the zero Owner when
+	// people.keepOwner is off.
+	Owner(ctx context.Context, username string) (storage.Owner, error)
 }
 
 // nameGuard decides whether a username may be issued to an identity. A
@@ -53,6 +56,9 @@ type NameLookup interface {
 //   - A name nobody holds that the installation refuses (RefusedNames) goes to
 //     no person, whether an identity source or an administrator chose it. A
 //     ServiceAccount mapping isn't a person, and may have it.
+//   - A name with no Secret of its own whose Person object says whose it is
+//     (people.keepOwner) is issued only to that identity. Where there is a Secret,
+//     it decides and the object isn't asked.
 //
 // With exact naming (storage.Naming.Exact, authn#140) the guard reads every
 // name the username's session Secret may have, exact first, and decides only
@@ -64,7 +70,20 @@ type nameGuard struct {
 	naming storage.Naming
 	// refused is the operator's rule about names nobody holds.
 	refused RefusedNames
+	// validAfter is set by admit: the owner's valid-after, from their Person
+	// object, when that is what admitted them. What is written for them carries it.
+	validAfter string
 }
+
+// holder is who holds a username: its session Secrets, and what its Person object
+// says when none of them is its own (storage.OwnerWithout).
+type holder struct {
+	secrets []*corev1.Secret
+	owner   storage.Owner
+}
+
+// anybody is whether somebody holds the name.
+func (h holder) anybody() bool { return len(h.secrets) > 0 || h.owner.Known() }
 
 // fromIdentitySource reports whether the strategy's usernames come from an
 // identity source rather than from an administrator.
@@ -160,7 +179,7 @@ func NameRefusal(ctx context.Context, lookup NameLookup, naming storage.Naming, 
 	held, err := g.held(ctx, username, external, refuse, func(err error) error { return err })
 	switch {
 	case err != nil:
-	case len(held) > 0:
+	case held.anybody():
 		_, err = g.decideHeld(held, who.Strategy, who.Claim(), external, refuse)
 	default:
 		err = g.checkRefused(who.Strategy, username, refuse)
@@ -208,11 +227,15 @@ func (g *nameGuard) admit(ctx context.Context, strategy storage.Strategy, user u
 		return "", err
 	}
 	// authn#260: the block on a Secret refuses before anything is decided from it.
-	if isPersonStrategy(strategy) && secretsBlocked(held) {
+	if isPersonStrategy(strategy) && secretsBlocked(held.secrets) {
 		return "", refused(RefusalAccountBlocked, status.Refused(status.CauseAccountBlocked, errAccountBlocked))
 	}
-	if len(held) > 0 {
-		return g.decideHeld(held, strategy, claim, external, refuse)
+	if held.anybody() {
+		got, err := g.decideHeld(held, strategy, claim, external, refuse)
+		if err == nil && held.owner.Known() {
+			g.validAfter = held.owner.ValidAfter
+		}
+		return got, err
 	}
 
 	if err := g.checkRefused(strategy, username, refuse); err != nil {
@@ -247,34 +270,46 @@ func (g *nameGuard) checkRefused(strategy storage.Strategy, username string, ref
 	return nil
 }
 
-// held returns the username's session Secrets the guard decides from: it
+// held is the one answer to whose a username is: the session Secrets the guard
+// decides from and, when none of them is the username's own, what its Person
+// object says. It
 // reads every name the username's session Secret may have, in the order they
 // are tried (storage.Naming.SessionNames: one with legacy naming, exact then
 // legacy with exact naming), and keeps what heldBy counts. With exact naming,
 // an identity source's name its Secret can't be named after exactly is
 // refused before any read (authn#140); an administrator chose a provisioned
 // name, which keeps its legacy name.
-func (g *nameGuard) held(ctx context.Context, username string, external bool, refuse func(Refusal, string, ...any) error, failed func(error) error) ([]*corev1.Secret, error) {
+func (g *nameGuard) held(ctx context.Context, username string, external bool, refuse func(Refusal, string, ...any) error, failed func(error) error) (holder, error) {
 	var found []*corev1.Secret
 	if g.naming.Exact {
 		if external && !g.naming.Issuable(username) {
-			return nil, refuse(RefusalNotIssued, "can't name its Secret exactly")
+			return holder{}, refuse(RefusalNotIssued, "can't name its Secret exactly")
 		}
 		for _, name := range g.naming.SessionNames(username) {
 			sec, err := g.lookup.Secret(ctx, name)
 			if err != nil {
-				return nil, failed(err)
+				return holder{}, failed(err)
 			}
 			found = append(found, sec)
 		}
 	} else {
 		sec, err := g.lookup.SessionSecret(ctx, username)
 		if err != nil {
-			return nil, failed(err)
+			return holder{}, failed(err)
 		}
 		found = []*corev1.Secret{sec}
 	}
-	return g.heldBy(found, username, refuse)
+	own, err := g.heldBy(found, username, refuse)
+	if err != nil {
+		return holder{}, err
+	}
+	// After the Secrets: a release deletes the Secret before the object.
+	owner, err := storage.OwnerWithout(ctx, g.lookup, username, own...)
+	if err != nil {
+		g.log.Warn().Err(err).Msg("refused: whose the username is couldn't be read from its Person object")
+		return holder{}, unreadableSession(err)
+	}
+	return holder{secrets: own, owner: owner}, nil
 }
 
 // heldBy returns, of the Secrets found under the username's names (nil
@@ -318,17 +353,21 @@ func (g *nameGuard) heldBy(found []*corev1.Secret, username string, refuse func(
 	return own, nil
 }
 
-// decideHeld decides from the username's existing session Secrets (one with
-// legacy naming; up to two, exact and legacy, with exact naming). A claim on
-// any decides: another identity's refuses, and this identity's admits. With
+// decideHeld decides from who holds the username: its existing session Secrets
+// (one with legacy naming; up to two, exact and legacy, with exact naming), and
+// the owner its Person object names, asked when no Secret is its own. A claim on
+// any, or that owner, decides: another identity's refuses, and this identity's admits. With
 // no claim, each was written before claims existed, and is adopted by the
 // first login of the strategy that wrote it, or, for an administrator-
 // provisioned identity, one whose strategy is unknown. The claim returned is
 // the one the write records, so this identity's claim on its legacy Secret is
 // carried over to its exact one.
-func (g *nameGuard) decideHeld(held []*corev1.Secret, strategy storage.Strategy, claim string, external bool, refuse func(Refusal, string, ...any) error) (string, error) {
-	claimed := false
-	for _, sec := range held {
+func (g *nameGuard) decideHeld(held holder, strategy storage.Strategy, claim string, external bool, refuse func(Refusal, string, ...any) error) (string, error) {
+	claimed := held.owner.Known()
+	if claimed && !held.owner.Is(claim) {
+		return "", refuse(RefusalClaimed, "belongs to another identity, as its Person object says")
+	}
+	for _, sec := range held.secrets {
 		if have := sec.GetAnnotations()[storage.ClaimAnnotation]; have != "" {
 			if !storage.SameClaim(have, claim) {
 				return "", refuse(RefusalClaimed, "is claimed by another identity")
@@ -339,7 +378,7 @@ func (g *nameGuard) decideHeld(held []*corev1.Secret, strategy storage.Strategy,
 	if claimed {
 		return claim, nil
 	}
-	for _, sec := range held {
+	for _, sec := range held.secrets {
 		// Written before claims existed: the strategy that wrote it adopts it.
 		wrote := storage.Strategy(sec.GetAnnotations()[storage.StrategyAnnotation])
 		switch {

@@ -784,6 +784,11 @@
           "title": "Include account",
           "description": "Also write status.account: the issuer and the account id of the last sign-in, for oidc sign-ins only. Personal data. Off: not written, and an existing one is removed at the next write. Rendered as AUTHN_PEOPLE_INCLUDE_ACCOUNT."
         },
+        "keepOwner": {
+          "type": "boolean",
+          "title": "Keep the owner",
+          "description": "Keep on the Person object whose username it is (status.ownerHash), and use it when the sign-in Secret is missing: only that identity gets the name then. Needs people.namespace. Off: neither written nor used; an existing field stays and is kept right when the name is moved, released or retired. Rendered as AUTHN_PEOPLE_KEEP_OWNER."
+        },
         "blockedPolicy": {
           "type": "object",
           "title": "Refuse the changes of blocked people",

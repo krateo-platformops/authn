@@ -150,7 +150,7 @@ func (r *reservation) Handler() http.HandlerFunc {
 
 		lookup, store := r.opts.Lookup, r.opts.Store
 		if lookup == nil {
-			if lookup, err = kubeconfig.NewNameLookup(r.rc); err != nil {
+			if lookup, err = kubeconfig.NewNameLookup(r.rc, r.opts.Owners); err != nil {
 				record(username, who, audit.OutcomeFailure, kubeconfig.Reservation{}, "")
 				failRequest(wri, req, reserveFailed(kerr.Wrap("building the name lookup", err)), what+" failed")
 				return
@@ -171,6 +171,12 @@ func (r *reservation) Handler() http.HandlerFunc {
 		var res kubeconfig.Reservation
 		if r.release() {
 			res, err = r.releaseName(req.Context(), lookup, store, username, who)
+			if err == nil && (res.Changed || res.Freed) && r.opts.People != nil {
+				// The Secret is gone. What is left of the name is its object.
+				if err = r.opts.People.Released(req.Context(), username, who.Claim()); err != nil {
+					res.StatusCode = 0 // the Secret's
+				}
+			}
 		} else {
 			res, err = r.reserveName(req.Context(), lookup, store, *log, username, who, now())
 		}
@@ -189,21 +195,16 @@ func (r *reservation) Handler() http.HandlerFunc {
 			return
 		}
 		record(username, who, audit.OutcomeSuccess, res, "")
-		if r.opts.People != nil {
-			// After the answer is decided: the object is a copy, and a failure
-			// of its write is logged by the recorder and fails nothing.
-			switch {
-			case r.release() && res.Changed:
-				r.opts.People.Released(req.Context(), username)
-			case !r.release() && res.Held:
-				r.opts.People.Reserved(req.Context(), username)
-			}
+		if r.opts.People != nil && !r.release() && res.Held {
+			// After the answer is decided: the Secret holds the name, and a failure
+			// of this write is logged by the recorder and fails nothing.
+			r.opts.People.Reserved(req.Context(), username, who.Claim())
 		}
-		log.Info().Bool("changed", res.Changed).Msg(what + " done")
+		log.Info().Bool("changed", res.Changed || res.Freed).Msg(what + " done")
 		wri.Header().Set("Content-Type", "application/json")
 		wri.Header().Set("Cache-Control", "no-store")
 		if r.release() {
-			_ = json.NewEncoder(wri).Encode(ReleaseResponse{Released: res.Changed})
+			_ = json.NewEncoder(wri).Encode(ReleaseResponse{Released: res.Changed || res.Freed})
 		} else {
 			_ = json.NewEncoder(wri).Encode(ReserveResponse{Reserved: true, Changed: res.Changed})
 		}

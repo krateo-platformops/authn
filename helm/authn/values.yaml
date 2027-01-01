@@ -319,6 +319,13 @@ people:
   # a different account with the same username. Personal data: give the reader Role only to who needs it. Off (the default): not written,
   # and an existing one is removed at the next write. Needs people.namespace, and the authn-crds chart of this version first.
   includeAccount: false
+  # Keep on the Person object whose username it is (status.ownerHash, a SHA-256 of the username and the identity), and use it when the
+  # sign-in Secret is missing: then only that identity gets the name, everybody else is refused (name_claimed), and nobody is signed in
+  # whose Person object can't be read. Where the Secret is there, it decides as before. To give such a name to somebody else, release,
+  # move or retire it. Off (the default): neither written nor used; an existing field stays and is
+  # kept right when the name is moved, released or retired. Needs people.namespace (the chart fails to render without it), and the
+  # authn-crds chart of this version first: an older one drops the field, and authn warns about it in its log.
+  keepOwner: false
   # Kubernetes refuses the changes of a person blocked with POST /sessions/end: create, update, delete, and connections such as exec.
   # authn writes the names into one object (kind BlockedPeople, named "blocked", in people.namespace), and a
   # ValidatingAdmissionPolicy for the whole cluster compares them with who asks. It looks only at certificates authn issued for a

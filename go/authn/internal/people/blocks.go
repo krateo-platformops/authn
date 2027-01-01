@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/krateo-platformops/authn/internal/helpers/kube/config/storage"
+	"github.com/krateo-platformops/authn/internal/helpers/kube/kerr"
 	"github.com/krateo-platformops/plumbing/endpoints"
 	"github.com/rs/zerolog"
 )
@@ -48,24 +50,71 @@ func (b *Blocker) State(ctx context.Context, username string) (blocked, retired 
 	if b == nil || b.Store == nil {
 		return false, false, nil
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		cctx, cancel := context.WithTimeout(ctx, ReadDeadline)
-		var p *Person
-		p, err = b.Store.Get(cctx, username)
-		cancel()
-		switch {
-		case err == nil:
-			return p.Retired() || p != nil && p.State == Blocked, p.Retired(), nil
-		case errors.Is(err, ErrKindMissing):
-			b.warnKindMissing()
-			return false, false, nil
-		case errors.Is(err, ErrNameHeld):
-			return false, false, nil
-		case ctx.Err() != nil:
-			return false, false, err
-		}
+	p, err := b.read(ctx, username)
+	switch {
+	case err == nil:
+		return p.Retired() || p != nil && p.State == Blocked, p.Retired(), nil
+	case errors.Is(err, ErrKindMissing):
+		b.warnKindMissing()
+		return false, false, nil
+	case errors.Is(err, ErrNameHeld):
+		return false, false, nil
 	}
 	return false, false, err
+}
+
+// read reads username's object, and once more after a failure that may pass.
+func (b *Blocker) read(ctx context.Context, username string) (p *Person, err error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		cctx, cancel := context.WithTimeout(ctx, ReadDeadline)
+		p, err = b.Store.Get(cctx, username)
+		cancel()
+		if err == nil || errors.Is(err, ErrKindMissing) || errors.Is(err, ErrNameHeld) || ctx.Err() != nil {
+			return p, err
+		}
+	}
+	return p, err
+}
+
+// errNoStore: there is no client to read the objects with.
+var errNoStore = errors.New("the Person objects can't be read")
+
+// Owner is whose username is, as its object says. Unlike for the block, a Person
+// kind that isn't installed is an error: then nobody can tell.
+func (b *Blocker) Owner(ctx context.Context, username string) (storage.Owner, error) {
+	if b == nil || b.Store == nil {
+		return storage.Owner{}, kerr.Described("reading the person", errNoStore)
+	}
+	p, err := b.read(ctx, username)
+	if err != nil {
+		return storage.Owner{}, err
+	}
+	if p == nil {
+		return storage.Owner{Username: username}, nil
+	}
+	return ownerOf(username, p), nil
+}
+
+// Owned are the usernames that are claim's, as their objects say.
+func (b *Blocker) Owned(ctx context.Context, claim string) ([]storage.Owner, error) {
+	if b == nil || b.Store == nil {
+		return nil, kerr.Described("listing the people", errNoStore)
+	}
+	all, err := b.Store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []storage.Owner
+	for i := range all {
+		if o := ownerOf(all[i].Username, &all[i]); o.Is(claim) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func ownerOf(username string, p *Person) storage.Owner {
+	return storage.Owner{Username: username, Hash: p.OwnerHash, Reserved: p.State == Reserved, SignedIn: p.Strategy != "", ValidAfter: p.ValidAfter}
 }
 
 func (b *Blocker) warnKindMissing() {
@@ -120,7 +169,8 @@ func Block(ctx context.Context, s Store, username, validAfter string) (changed, 
 // when only a reservation does (hasReservation), and when neither does the
 // object is made Reserved and then deleted, the one deletion authn's policy
 // allows; if that second step fails the reconcile removes the Reserved object
-// whose reservation is gone. It reports whether the person was blocked.
+// whose reservation is gone. One that says whose the name is stays instead, Active
+// if the person has signed in. It reports whether the person was blocked.
 func Unblock(ctx context.Context, s Store, username string, hasSession, hasReservation bool) (bool, error) {
 	changed := false
 	err := s.Upsert(ctx, username, func(cur *Person) *Person {
@@ -130,7 +180,7 @@ func Unblock(ctx context.Context, s Store, username string, hasSession, hasReser
 		next := *cur
 		next.bare() // an object from an older version can still have them
 		switch {
-		case hasSession:
+		case hasSession, next.OwnerHash != "" && next.Strategy != "":
 			next.State = Active
 		default:
 			next.State = Reserved
@@ -141,7 +191,7 @@ func Unblock(ctx context.Context, s Store, username string, hasSession, hasReser
 	if err != nil || !changed || hasSession || hasReservation {
 		return changed, err
 	}
-	if _, err := s.DeleteReserved(ctx, username); err != nil {
+	if _, err := s.DeleteReserved(ctx, username, ""); err != nil {
 		return true, err
 	}
 	return true, nil
@@ -171,6 +221,40 @@ func NoteValidAfter(ctx context.Context, s Store, username, validAfter string, e
 		return nil
 	}
 	return err
+}
+
+// NoteOwner records on username's object that the name is claim's identity's now,
+// and reports whether it wrote. With keep it does so always, and creates a missing
+// object as Active; without, only an object that says whose the name is is
+// changed. validAfter goes with it (never moving the object's back). ready is asked before each write, with the object as read: its error is
+// returned and nothing is written.
+func NoteOwner(ctx context.Context, s Store, username, claim, validAfter string, keep bool, ready func(cur *Person) error) (changed bool, err error) {
+	hash := storage.OwnerHash(username, claim)
+	var notReady error
+	err = s.Upsert(ctx, username, func(cur *Person) *Person {
+		changed, notReady = false, nil
+		next := Person{State: Active}
+		if cur != nil {
+			next = *cur
+		}
+		if next.OwnerHash == hash || next.OwnerHash == "" && !keep {
+			return nil
+		}
+		if notReady = ready(cur); notReady != nil {
+			return nil
+		}
+		next.OwnerHash = hash
+		next.ValidAfter = laterOf(next.ValidAfter, validAfter)
+		if next.Account != (Account{}) {
+			next.Account = AccountOf(claim)
+		}
+		changed = true
+		return &next
+	})
+	if err == nil {
+		err = notReady
+	}
+	return changed && err == nil, err
 }
 
 // laterOf is the later of two valid-after values, "" for none; one that can't

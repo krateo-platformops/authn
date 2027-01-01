@@ -135,7 +135,7 @@ func TestRefusedNamesReachEveryComponent(t *testing.T) {
 			}
 		}))
 		t.Cleanup(srv.Close)
-		runUserStatus(t.Context(), &rest.Config{Host: srv.URL}, "krateo-system", storage.Naming{}, names, zerolog.Nop())
+		runUserStatus(t.Context(), &rest.Config{Host: srv.URL}, "krateo-system", storage.Naming{}, names, nil, zerolog.Nop())
 		select {
 		case body := <-written:
 			assert.Contains(t, body, `"reason":"Reserved"`)

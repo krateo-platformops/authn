@@ -123,6 +123,16 @@ spec:
                   issuedGroups means that the list is complete, except on an object that an
                   older authn wrote last.
                 type: boolean
+              ownerHash:
+                description: |-
+                  OwnerHash says whose the username is: the SHA-256, in lowercase hex, of the
+                  username and the identity it belongs to (sign-in method, issuer, id). authn
+                  uses it when the username has no session Secret. It hides the identity from
+                  a casual reader only: who knows a likely identity can compute it and
+                  compare. Written only when the chart's people.keepOwner is true; with it off
+                  an existing one stays, and follows a move.
+                pattern: ^[0-9a-f]{64}$
+                type: string
               principal:
                 description: Principal is the kind of identity of the last sign-in
                   (human).

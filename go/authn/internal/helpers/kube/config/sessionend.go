@@ -263,8 +263,9 @@ func checkHeld(held []*corev1.Secret, iat time.Time) error {
 // CheckTokenEnded says whether a token issued at iat to username still counts,
 // by what the username's session Secrets say (authn#260): nil, 401 SessionEnded,
 // or 503 when they can't be read. Which Secrets is the guard's rule (heldBy): the
-// ones the username owns, and with legacy naming a claimed one too. No Secret is
-// no limit.
+// ones the username owns, and with legacy naming a claimed one too. With none, the
+// valid-after of the Person object counts (people.keepOwner); with that off, no
+// Secret is no limit.
 func CheckTokenEnded(ctx context.Context, lookup NameLookup, naming storage.Naming, username string, iat time.Time) error {
 	_, err := CheckTokenAndCredentialEnded(ctx, lookup, naming, username, iat, time.Time{})
 	return err
@@ -285,7 +286,20 @@ func CheckTokenAndCredentialEnded(ctx context.Context, lookup NameLookup, naming
 	if err != nil {
 		return false, unreadableSession(err)
 	}
-	return issuedAt.IsZero() || checkHeld(own, issuedAt) != nil, checkHeld(own, iat)
+	// Without a Secret of their own, what was ended is on their Person object.
+	person, err := storage.OwnerWithout(ctx, lookup, username, own...)
+	if err != nil {
+		return false, unreadableSession(err)
+	}
+	ended := func(at time.Time) error {
+		if person.ValidAfter != "" {
+			if limit, err := time.Parse(time.RFC3339, person.ValidAfter); err != nil || at.Before(limit) {
+				return sessionEnded()
+			}
+		}
+		return checkHeld(own, at)
+	}
+	return issuedAt.IsZero() || ended(issuedAt) != nil, ended(iat)
 }
 
 // ownSessionSecrets are the username's session Secrets under every name it

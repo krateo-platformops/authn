@@ -63,6 +63,36 @@ func TestCheckTokenEnded(t *testing.T) {
 	assert.Error(t, CheckTokenEnded(ctx, nil, exact, "alice", limit), "no lookup refuses, never passes")
 }
 
+// Without a Secret of the person's, what their Person object says was ended counts
+// (people.keepOwner), and one that can't be read is a 503. A Secret decides alone.
+func TestCheckTokenEndedByThePersonObject(t *testing.T) {
+	limit := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	ctx := t.Context()
+	for _, naming := range []storage.Naming{exact, {}} {
+		gone := &fakeLookup{owner: storage.Owner{Username: "alice", ValidAfter: limit.Format(time.RFC3339)}}
+		err := CheckTokenEnded(ctx, gone, naming, "alice", limit.Add(-time.Second))
+		assert.Equal(t, RefusalSessionEnded, RefusalOf(err))
+		assert.NoError(t, CheckTokenEnded(ctx, gone, naming, "alice", limit))
+		old, err := CheckTokenAndCredentialEnded(ctx, gone, naming, "alice", limit, limit.Add(-time.Second))
+		require.NoError(t, err)
+		assert.True(t, old, "the credential from before it")
+		old, err = CheckTokenAndCredentialEnded(ctx, gone, naming, "alice", limit, limit)
+		require.NoError(t, err)
+		assert.False(t, old)
+
+		gone.owner.ValidAfter = "garbage"
+		assert.Equal(t, RefusalSessionEnded, RefusalOf(CheckTokenEnded(ctx, gone, naming, "alice", time.Now())))
+
+		var ce status.CauseError
+		require.ErrorAs(t, CheckTokenEnded(ctx, &fakeLookup{ownerErr: errors.New("down")}, naming, "alice", limit), &ce)
+		assert.Equal(t, http.StatusServiceUnavailable, ce.Code)
+
+		there := endedAt(t, limit)
+		there.ownerErr = errors.New("down")
+		assert.NoError(t, CheckTokenEnded(ctx, there, naming, "alice", limit), "not asked")
+	}
+}
+
 // SessionIdentity and VouchForExchange refuse a token older than the limit
 // only when told the token's age.
 func TestExchangesHonourValidAfterOnlyWithAnIat(t *testing.T) {

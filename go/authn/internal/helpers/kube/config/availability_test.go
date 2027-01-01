@@ -28,6 +28,10 @@ func (s *stepLookup) fail(step string) error {
 	}
 	return nil
 }
+func (*stepLookup) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
+
 func (s *stepLookup) SessionSecret(context.Context, string) (*corev1.Secret, error) {
 	return s.secret, s.fail("secret")
 }
@@ -115,6 +119,10 @@ func TestCheckUsernameOwnNameFailsClosed(t *testing.T) {
 
 // unreadable answers no lookup.
 type unreadable struct{ *stepLookup }
+
+func (unreadable) Owner(context.Context, string) (storage.Owner, error) {
+	return storage.Owner{}, nil
+}
 
 func (unreadable) SessionSecret(context.Context, string) (*corev1.Secret, error) {
 	return nil, errors.New("apiserver down")

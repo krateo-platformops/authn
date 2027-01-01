@@ -221,7 +221,7 @@ func TestFailedReleaseIsRetried(t *testing.T) {
 	st := &delFlaky{Store: real, fails: 1}
 	clock := &fakeClock{}
 	r := &Recorder{Store: st, After: clock.After, Log: zerolog.Nop()}
-	r.Released(context.Background(), "r")
+	require.NoError(t, r.Released(context.Background(), "r", ""))
 	r.Wait()
 	got, _ := real.Get(context.Background(), "r")
 	assert.Nil(t, got)
@@ -232,12 +232,12 @@ type delFlaky struct {
 	fails int
 }
 
-func (d *delFlaky) DeleteReserved(ctx context.Context, u string) (bool, error) {
+func (d *delFlaky) DeleteReserved(ctx context.Context, u, owner string) (bool, error) {
 	if d.fails > 0 {
 		d.fails--
 		return false, errors.New("deleting the person: ServiceUnavailable (503)")
 	}
-	return d.Store.DeleteReserved(ctx, u)
+	return d.Store.DeleteReserved(ctx, u, owner)
 }
 
 // --- the reconcile ---

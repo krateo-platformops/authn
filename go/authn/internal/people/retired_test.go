@@ -64,11 +64,11 @@ func TestNothingChangesARetiredObject(t *testing.T) {
 			return nil
 		},
 		"reserve": func(ctx context.Context, st Store) error {
-			(&Recorder{Store: st, Log: zerolog.Nop()}).Reserved(ctx, "alice")
+			(&Recorder{Store: st, Log: zerolog.Nop()}).Reserved(ctx, "alice", "")
 			return nil
 		},
 		"release": func(ctx context.Context, st Store) error {
-			(&Recorder{Store: st, Log: zerolog.Nop()}).Released(ctx, "alice")
+			require.NoError(t, (&Recorder{Store: st, Log: zerolog.Nop()}).Released(ctx, "alice", ""))
 			return nil
 		},
 		"block": func(ctx context.Context, st Store) error {
@@ -103,7 +103,7 @@ func TestNothingChangesARetiredObject(t *testing.T) {
 	// Not even one that says Reserved as well is deleted.
 	st, _ := realStore()
 	require.NoError(t, st.Upsert(t.Context(), "bob", func(*Person) *Person { return &Person{State: Reserved, RetiredAt: retiredAt} }))
-	deleted, err := st.DeleteReserved(t.Context(), "bob")
+	deleted, err := st.DeleteReserved(t.Context(), "bob", "")
 	require.NoError(t, err)
 	assert.False(t, deleted)
 }

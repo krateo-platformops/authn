@@ -63,7 +63,7 @@ func TestUserNameCondition(t *testing.T) {
 			rc.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:" + authnNS + ":authn"}
 			dyn, err := dynamic.NewForConfig(rc)
 			require.NoError(t, err)
-			lookup, err := kubeconfig.NewNameLookup(rc)
+			lookup, err := kubeconfig.NewNameLookup(rc, nil)
 			require.NoError(t, err)
 			o := userstatus.Options{Client: dyn, Namespace: authnNS, Lookup: lookup}
 			res, err := userstatus.Pass(ctx, o)
