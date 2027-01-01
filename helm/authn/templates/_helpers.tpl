@@ -100,3 +100,19 @@ the installer builds values without this chart's values.yaml.
 {{- end -}}
 {{- join "," $out -}}
 {{- end -}}
+
+{{/*
+The names of the Roles that hold the names of persons' credential Secrets
+(credentialReaders), as a JSON list; empty without readers. How many there are is
+said here only: the Roles, authn's right to write them and authn itself
+(AUTHN_CREDENTIAL_READER_ROLES) all take this list.
+*/}}
+{{- define "authn.credentialReaderRoles" -}}
+{{- $names := list -}}
+{{- if .Values.credentialReaders -}}
+{{- range $i := until 16 -}}
+{{- $names = append $names (printf "%s-credential-readers-%d" (include "authn.fullname" $) $i) -}}
+{{- end -}}
+{{- end -}}
+{{- $names | toJson -}}
+{{- end -}}

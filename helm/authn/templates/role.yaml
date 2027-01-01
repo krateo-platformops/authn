@@ -91,3 +91,17 @@ rules:
   - oidcconfigs/status
   verbs:
   - update
+{{- with include "authn.credentialReaderRoles" . | fromJsonArray }}
+# the names of persons' credential Secrets, in exactly these Roles (credentialReaders)
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  resourceNames:
+  {{- range . }}
+  - {{ . | quote }}
+  {{- end }}
+  verbs:
+  - get
+  - update
+{{- end }}

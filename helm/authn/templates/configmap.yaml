@@ -172,6 +172,13 @@ data:
   {{- with (.Values.signInLimit).services }}
   AUTHN_SIGNIN_LIMIT_SERVICES: {{ . | int64 | quote }}
   {{- end }}
+  {{- /* The Roles of the credential readers: see values.yaml, credentialReaders. Without readers nothing is rendered. */}}
+  {{- if hasKey ($.Values.env | default dict) "AUTHN_CREDENTIAL_READER_ROLES" }}
+  {{- fail "env.AUTHN_CREDENTIAL_READER_ROLES is set: set credentialReaders instead, which renders it (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- if .Values.credentialReaders }}
+  AUTHN_CREDENTIAL_READER_ROLES: {{ include "authn.credentialReaderRoles" . | quote }}
+  {{- end }}
   {{- /* One authn per cluster: see values.yaml, oneInstallation. Off, nothing is rendered. */}}
   {{- if hasKey ($.Values.env | default dict) "AUTHN_ONE_INSTALLATION_MODE" }}
   {{- fail "env.AUTHN_ONE_INSTALLATION_MODE is set: set oneInstallation.mode instead, which renders it (a ConfigMap can't hold the key twice)" }}

@@ -315,6 +315,30 @@ func Blocks(r BlockReader) GeneratorOption {
 	}
 }
 
+// CredentialReaders is told of each credential Secret stored for a person
+// (internal/credentialreaders). It bounds its own time and logs its own failure:
+// nothing it does changes the issuance.
+type CredentialReaders interface {
+	Stored(username, secret string)
+}
+
+// Readers tells r of every credential of a person, a session's, a step-up's or
+// a delegated one, once its Secret is stored and before it is answered with.
+// Without it nobody is told.
+func Readers(r CredentialReaders) GeneratorOption {
+	return func(g *kubeconfigGenerator) {
+		g.readers = r
+	}
+}
+
+// tellReaders tells the credential readers of w, when it is a person's. It runs
+// before the checks that must come last before the token (checkAfterWrite).
+func (g *kubeconfigGenerator) tellReaders(strategy storage.Strategy, user userinfo.Info, w storage.Written) {
+	if g.readers != nil && isPersonStrategy(strategy) {
+		g.readers.Stored(user.GetUserName(), w.Name)
+	}
+}
+
 // RetiredReader says whether a username is retired (internal/people.Blocker). A
 // read that fails is an error, and nothing is issued: it can't tell.
 type RetiredReader interface {
@@ -499,6 +523,8 @@ type kubeconfigGenerator struct {
 	signIns SignInCounter
 	// blocks says whether a person is blocked; nil blocks nobody.
 	blocks BlockReader
+	// readers is told of each credential stored for a person; nil: nobody is.
+	readers CredentialReaders
 	// retired says whether a username is retired; nil: none is.
 	retired RetiredReader
 	// reservedPrefixes are the delegation policies' group prefixes
@@ -787,6 +813,7 @@ func (g *kubeconfigGenerator) GenerateDelegated(strategy storage.Strategy, userI
 	log := o.logger(g.log)
 	stored, unusable, ok := g.storedDelegated(strategy, userInfo, target, actor, claim, ttl, o, log)
 	if ok {
+		g.tellReaders(strategy, userInfo, stored.Secret)
 		return stored, nil
 	}
 	_, _, notAfter, written, err := g.issue(strategy, userInfo, max(ttl, MinCertDuration), false, actor, IssueOptions{Principal: o.Principal, Until: o.Until, Listener: o.Listener, unusable: unusable}, claim, log)
@@ -1053,6 +1080,9 @@ func (g *kubeconfigGenerator) issue(strategy storage.Strategy, userInfo userinfo
 		// A delegated credential's stored certificate may be an earlier,
 		// longer one (authn#181): it bounds the token, not the one just minted.
 		notAfter = written.NotAfter
+	}
+	if err == nil {
+		g.tellReaders(strategy, userInfo, written)
 	}
 	return certInfo, clusterInfo, notAfter, written, err
 }

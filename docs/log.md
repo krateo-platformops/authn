@@ -14,6 +14,39 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.125.0 — accounts that may read single credential Secrets by name
+- **Added:** `credentialReaders`, `[]` by default: accounts that may read single credential Secrets by name. Each ServiceAccount listed gets `get`, no
+  `list` and no `watch`, on exactly the credential Secrets of persons (sign-in, step-up and delegated). authn keeps the names up to date in 16
+  Roles of its namespace: a new one is in before the sign-in is answered, one whose Secret is gone goes within about 10 minutes
+  ([behavior](./behavior.md#accounts-that-may-read-credential-secrets-credentialreaders), [RBAC](./rbac.md#accounts-that-may-read-credential-secrets)).
+- **Added:** `credentialReaders[].serviceIdentities`: service identities whose credential Secret that account may read too. The chart grants it.
+- **Added:** the counter `authn.credential_readers.writes` (attribute `result`: `written`, `failed`, `full`).
+- **With it on,** authn may `get` and `update` exactly these 16 Roles, and a sign-in can take up to 2 seconds longer when the API server is slow.
+- A listed account can act as any person who is signed in: a credential Secret holds the certificate and its key.
+- Empty, nothing is rendered, read or written.
+
+## 0.125.0 — the Person object keeps whose the username is
+- **Added:** `people.keepOwner`, `false` by default, needs `people.namespace`: authn keeps on the Person object whose username it is
+  (`status.ownerHash`, a SHA-256 over the username and the identity), and uses it when the sign-in Secret is missing: at sign-ins, step-ups,
+  exchanges, `/usernames/check`, `lookup`, `reserve`, `release`, `move` and `retire`, `/sessions/end` and `unblock`
+  ([behavior](./behavior.md#whose-the-username-is-peoplekeepowner)). A Secret that is there decides, as before.
+- **Added:** the optional field `status.ownerHash` in the `Person` CRD (pattern `^[0-9a-f]{64}$`). Install `authn-crds` of this version first.
+- **With it on,** a name without a Secret needs a readable Person object (`503` otherwise), and a release whose object can't be deleted is `503`: repeat it.
+- Off, nothing is written or used.
+- With `people.keepOwner` on and an older `authn-crds` chart, authn logs a warning at every pass of the leader: the field isn't kept.
+
+## 0.125.0 — an existing namespace for the Person objects
+- **Added:** `people.createNamespace`, `true` by default. With `false` the chart doesn't create `people.namespace`, for a namespace that is there
+  already, with its own labels or quotas. It must exist before the installation. authn's Role in it, the Role for readers and the admission policy are
+  rendered as before (#374).
+- Changed to `false` on an installed release, the namespace and its objects stay.
+
+## 0.125.0 — an audit record says when no certificate came in time
+- **Added:** the `failure` record of an issuance that got no certificate in time (the answer `SignerTimeout`) has `error.type` `signer_timeout`:
+  `authn.login.*`, `authn.stepup.oidc`, `authn.delegate.credential` and `grant.exchange`
+  ([behavior](./behavior.md#audit-records)). Nothing else of the record changes.
+- An audit library older than v0.38.0 doesn't know the value for authn: its schema check reports the key on such a record.
+
 ## 0.124.0 — the Person object tells "no group" from "not known"
 - **Changed:** with `people.includeGroups`, `status.issuedGroups: []` is written when the last sign-in had no group. Missing means unknown
   ([behavior](./behavior.md#the-person-object)).

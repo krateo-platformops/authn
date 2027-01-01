@@ -2336,6 +2336,47 @@ The chart gives authn, in that namespace only, `get`, `create` and `update` on C
 If a person is removed some other way than by deleting their RoleBinding, their objects stay: they are tiny, and authn
 has no event for a removal.
 
+### Accounts that may read credential Secrets (`credentialReaders`)
+
+With `credentialReaders` set, the chart creates 16 Roles without rules and binds the listed accounts to all of them, and authn
+writes into them the names of persons' credential Secrets (`internal/credentialreaders`): one rule, `get` on exactly these names.
+All names of one person are in one Role, chosen by the username. What the accounts may do is in [RBAC](./rbac.md#accounts-that-may-read-credential-secrets).
+
+- **When a name goes in.** After a sign-in, a step-up or a delegated credential has stored its Secret, and before it is answered. A
+  sign-in puts the name of the step-up Secret in as well. This takes 2 seconds at most, and a failure never fails or changes the
+  answer. The leader compares the Roles with the Secrets at its start and every 5 minutes, and adds what is missing.
+- **Which Secrets.** Only a person's credential that authn wrote: the name is the one authn gives to the username on the Secret, and the
+  Secret carries authn's marks (strategy, groups with the [human](#the-human-marker) or the [delegated](#the-delegated-marker) marker, and for a
+  delegated one the actor). Never authn's own, a service identity's, a reserved name's or any other Secret. A Secret that doesn't say
+  whose it is, such as one stored before the human marker existed, is left out and counted (`unclear`) until the person's next sign-in.
+- **When a name goes.** At the leader's second pass in a row that finds no such Secret, so 5 to 10 minutes after it is gone, and only if it
+  still isn't there when it is read right before the write. The same goes for a Secret that is no person's credential any more. The step-up
+  name stays as long as the session Secret is there. An ended or expired sign-in keeps its Secret, and so its name. While names leave, the
+  Role has the annotation `authn.krateo.io/credential-names-leaving` for a moment.
+- **Anything else in these Roles** is replaced by that one rule at the next write or pass. Don't edit them.
+- **Size.** A Role takes names up to about 1 MB, more than 10,000. A full one takes no more, and keeps what it has.
+- **Switched off again,** Helm removes the Roles and the bindings, and with them the access, at once.
+
+**A program that uses this** must expect that a new name works a moment later: the API server takes a changed Role over a little after
+the write. Repeat a `403` for a few seconds before you treat it as an answer. It can't list or watch; it must know the name
+([names](#exact-session-secret-names-exactusernames)). A `404` means that there is no such Secret (any more).
+
+**What an operator sees.** The counter `authn.credential_readers.writes` (unit `{write}`, attribute `result`): `written`, a Role was written;
+`failed`, a Role couldn't be read or brought up to date; `full`, a name didn't fit. `failed` or `full` going up means that some readers get a
+`403` until the next pass, or until somebody acts. The log says it once a minute at most, with how many it stands for, and names nobody:
+
+```json
+{"level":"warn","service":"authn","error":"writing a Role of the credential readers: Forbidden (403)","count":3,"time":1798300800,"message":"credential readers: a Role was not brought up to date"}
+```
+
+A pass of the leader that changed something, or found another number of unclear Secrets, logs its numbers:
+
+```json
+{"level":"info","service":"authn","credentials":120,"unclear":2,"added":3,"removed":1,"failed":0,"time":1798300800,"message":"credential readers compared"}
+```
+
+These writes have no audit record of their own, like those of the sign-in times; the API server's audit log has them.
+
 ### Ending a sign-in and blocking a person (authn#260)
 
 A service that opted in (`spec.sessionEnd.allowed` on its ServiceAccount mapping, default no) calls two routes on
