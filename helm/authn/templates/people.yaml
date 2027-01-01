@@ -10,6 +10,8 @@ besides the policy and its binding.
 {{- fail "people.namespace needs Kubernetes 1.30 or later: the Person objects are protected by a ValidatingAdmissionPolicy, which is generally available from 1.30" }}
 {{- end }}
 {{- $authn := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "authn.serviceAccountName" .) }}
+{{- /* Only an explicit false: values kept from an older chart don't have the key. */}}
+{{- if ne (toJson (.Values.people).createNamespace) "false" }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -20,6 +22,7 @@ metadata:
     # The objects outlive an upgrade or an uninstall of the release.
     helm.sh/resource-policy: keep
 ---
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

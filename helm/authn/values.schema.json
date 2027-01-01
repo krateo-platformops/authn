@@ -769,6 +769,11 @@
           "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
           "maxLength": 63
         },
+        "createNamespace": {
+          "type": "boolean",
+          "title": "Create the namespace",
+          "description": "Whether the chart creates people.namespace. false: it must exist before the installation; authn's Role in it, the Role for readers and the admission policy are rendered as before. Changed to false on an installed release, the namespace and its objects stay."
+        },
         "includeGroups": {
           "type": "boolean",
           "title": "Include groups",
