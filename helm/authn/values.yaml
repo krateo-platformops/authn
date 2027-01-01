@@ -304,6 +304,10 @@ loginTimes:
 # the chart refuses both.
 people:
   namespace: ""
+  # false: the chart doesn't create the namespace, for one that is there already, with its own labels or quotas. It must exist before
+  # the installation; authn's Role, the Role for readers and the admission policy are rendered as before. Changed to false on an
+  # installed release, the namespace and its objects stay.
+  createNamespace: true
   # Also write status.issuedGroups: the groups issued with the last session credential, as authn issued them (after
   # onlyAllowedGroups and every check, without authn's own krateo:principal and krateo:loa marks), at most 256 groups of
   # at most 256 characters. Renewed only by a sign-in and valid at most until status.credentialUntil: not what the identity provider says

@@ -248,3 +248,26 @@ func TestChartPeoplePolicyRefusesToDeleteABlockedObject(t *testing.T) {
 	assert.NotContains(t, expr, "authn", "the rule names no exception for authn or for anyone else")
 	assert.Contains(t, rule["message"], "unblock")
 }
+
+// A namespace that is there already: without the Namespace object everything
+// else is rendered as with it. It is kept when the value is changed later.
+func TestChartPeopleCreateNamespace(t *testing.T) {
+	render := func(sets ...string) map[string]map[string]any {
+		out, err := renderChart(t, append([]string{"people.namespace=people", "people.blockedPolicy.mode=report"}, sets...)...)
+		require.NoError(t, err, out)
+		return chartObjects(t, out)
+	}
+	with := render()
+	assert.Equal(t, with, render("people.createNamespace=true"))
+	assert.Equal(t, with, render("people.createNamespace=null"), "values of an older chart")
+	ns := with["Namespace//people"]
+	require.NotNil(t, ns)
+	assert.Equal(t, "keep", ns["metadata"].(map[string]any)["annotations"].(map[string]any)["helm.sh/resource-policy"])
+
+	delete(with, "Namespace//people")
+	assert.Equal(t, with, render("people.createNamespace=false"))
+
+	out, err := renderChart(t, "people.createNamespace=false")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "-people")
+}
