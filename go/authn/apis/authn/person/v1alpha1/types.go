@@ -66,14 +66,24 @@ type PersonStatus struct {
 	// IssuedGroups are the groups issued with the last session credential, as
 	// authn issued them (after onlyAllowedGroups and every check, without
 	// authn's own marks). They are valid at most until credentialUntil and are
-	// NOT what the identity provider says today. Written only when the chart's
-	// people.includeGroups is true; with it off an existing value is removed at
-	// the next write. At most 256 groups of at most 256 characters each: a
-	// longer group is left out, and the 257th and later are cut.
+	// NOT what the identity provider says today: only a sign-in renews them.
+	// An empty list means that there was no group (or none that fits, when
+	// issuedGroupsIncomplete is true). Missing means unknown.
+	// Written only when the chart's people.includeGroups is true; with it off an
+	// existing value is removed at the next write. At most 256 groups of at most
+	// 256 characters each: a longer group is left out, and the 257th and later
+	// are cut, and issuedGroupsIncomplete says so.
 	//+optional
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:items:MaxLength=256
-	IssuedGroups []string `json:"issuedGroups,omitempty"`
+	IssuedGroups []string `json:"issuedGroups,omitzero"` // not omitempty: an empty list is written
+
+	// IssuedGroupsIncomplete is true when a group is not in issuedGroups, because
+	// it is too long or the list is full. It is never false: missing beside
+	// issuedGroups means that the list is complete, except on an object that an
+	// older authn wrote last.
+	//+optional
+	IssuedGroupsIncomplete bool `json:"issuedGroupsIncomplete,omitempty"`
 
 	// Account is the account at the identity provider that last signed in with
 	// this name. Written only when the chart's people.includeAccount is true and

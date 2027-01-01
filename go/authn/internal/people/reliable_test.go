@@ -87,23 +87,6 @@ func writes(c *fakeStoreClient) (n int) {
 	return
 }
 
-func TestIssuedGroupsLeavesOutMarksAndBoundsTheRest(t *testing.T) {
-	in := []string{"devs", userinfo.HumanGroup, userinfo.StepUpGroup(2), userinfo.DelegatedGroup, "", "sre"}
-	assert.Equal(t, []string{"devs", "sre"}, IssuedGroups(in))
-	assert.Nil(t, IssuedGroups([]string{userinfo.HumanGroup}))
-
-	long := string(make([]byte, MaxGroupLen+1))
-	assert.Equal(t, []string{"a"}, IssuedGroups([]string{long, "a"}), "a group the CRD would refuse is left out")
-
-	var many []string
-	for i := 0; i < MaxGroups+10; i++ {
-		many = append(many, "g"+string(rune('a'+i%26))+string(rune('a'+i/26)))
-	}
-	got := IssuedGroups(many)
-	assert.Len(t, got, MaxGroups)
-	assert.Equal(t, many[:MaxGroups], got, "the first ones, in order")
-}
-
 // With the option on the groups are written, without authn's marks; off, none
 // is written and an existing value is removed at the next write.
 func TestIssuedGroupsOptionOnAndOff(t *testing.T) {

@@ -60,7 +60,7 @@ type ReconcileResult struct {
 // certificate is needed, and a stripped Secret says the same.
 type session struct {
 	username, strategy, principal string
-	until, issuedAt               time.Time
+	until, issuedAt               time.Time // zero: the Secret doesn't say
 	groups                        []string
 	account                       Account
 	// validAfter is the Secret's authn.krateo.io/valid-after, as stored ("" for none).
@@ -113,7 +113,7 @@ func sameContent(a, b *Person) bool {
 	return a.State == b.State && a.Strategy == b.Strategy && a.Principal == b.Principal &&
 		a.CredentialUntil == b.CredentialUntil && a.StepUpUntil == b.StepUpUntil && a.ValidAfter == b.ValidAfter &&
 		a.SignInEnded == b.SignInEnded &&
-		a.Account == b.Account && slices.Equal(a.IssuedGroups, b.IssuedGroups)
+		a.Account == b.Account && sameGroups(a, b)
 }
 
 // applySession is what a session Secret makes of an object. It never touches
@@ -141,13 +141,17 @@ func applySession(s session, includeGroups, includeAccount bool) func(cur *Perso
 		}
 		if !stale {
 			next.Strategy, next.Principal = s.strategy, s.principal
+			next.Account = s.account
+			// A Secret that doesn't say when its credential ends, and whose
+			// certificate can't be read, doesn't say which sign-in its groups are
+			// of: the object keeps what it says, and says nothing if it has none.
 			if !s.until.IsZero() {
 				next.CredentialUntil = Stamp(s.until)
+				next.IssuedGroups, next.GroupsIncomplete = IssuedGroups(s.groups)
 			}
-			next.IssuedGroups, next.Account = IssuedGroups(s.groups), s.account
 		}
 		if !includeGroups {
-			next.IssuedGroups = nil
+			next.forgetGroups()
 		}
 		if !includeAccount {
 			next.Account = Account{}
