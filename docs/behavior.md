@@ -2639,6 +2639,8 @@ only browsers check them. `Access-Control-Allow-Credentials` is never sent, beca
 include the custom `X-Auth-Code` and `X-Code-Verifier` plus the W3C trace-context headers `traceparent`/`tracestate`/`baggage`
 (`listeners.go`).
 
+Every answer, errors included, carries `X-Content-Type-Options: nosniff`: a browser takes it for the type it says it is.
+
 ### Logout
 `POST /logout` ends the person's access to Krateo, and never the session at the identity
 provider. authn holds no OIDC session: it exchanges the authorization code server-side, so the
