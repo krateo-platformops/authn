@@ -26,13 +26,13 @@ import (
 // (wrapListeners), each on its own port (newServers). main calls only this, so
 // TestNewListeners pins the whole composition. edgeHeader is the header the
 // edge listener reads the client's address from; empty (the default) reads none.
-func newListeners(o routeOptions, log zerolog.Logger, corsOn bool, publicPort, internalPort, edgePort int, edgeHeader string, internalTLS *tls.Config) (public, internal, edge *http.Server, err error) {
+func newListeners(o routeOptions, log zerolog.Logger, corsOn bool, origins []string, publicPort, internalPort, edgePort int, edgeHeader string, internalTLS *tls.Config) (public, internal, edge *http.Server, err error) {
 	o.InternalTLS = internalTLS != nil
 	pub, in, ed, err := listenerHandlers(o, log, edgeHeader)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("building routes: %w", err)
 	}
-	pub, in, ed = wrapListeners(pub, in, ed, corsOn)
+	pub, in, ed = wrapListeners(pub, in, ed, corsOn, origins...)
 	return newServers(pub, in, ed, publicPort, internalPort, edgePort, internalTLS)
 }
 
@@ -181,24 +181,28 @@ const auditFlushTimeout = 15 * time.Second
 // and counts in http.server.*, when those pipelines are opted in) and gives the
 // public and the edge one CORS when corsOn: the edge listener is the public
 // surface behind a proxy, so it behaves as the public one. The internal handler
-// never gets CORS: only in-cluster services call it, never a browser.
+// never gets CORS: only in-cluster services call it, never a browser. origins
+// are the addresses whose pages may read the answers (parseOrigins); none: any.
 // TestWrapListeners pins it.
 //
 // otelhttp is outermost, so the Server span is active when an audit record
 // marks it (auditlog.Middleware is inside, from listenerHandlers).
-func wrapListeners(public, internal, edge http.Handler, corsOn bool) (http.Handler, http.Handler, http.Handler) {
+func wrapListeners(public, internal, edge http.Handler, corsOn bool, origins ...string) (http.Handler, http.Handler, http.Handler) {
 	public, internal, edge = instrument(public), instrument(internal), instrument(edge)
 	if corsOn {
+		if len(origins) == 0 {
+			origins = []string{"*"}
+		}
 		withCORS := func(h http.Handler) http.Handler {
 			return cors.New(cors.Options{
-				AllowedOrigins: []string{"*"},
+				AllowedOrigins: origins,
 				AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 				// traceparent/tracestate/baggage are REQUIRED so the cross-origin
 				// browser->authn hop can carry W3C trace context to authn.
-				AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Auth-Code", "X-Code-Verifier", "traceparent", "tracestate", "baggage"},
-				ExposedHeaders:   []string{"Link", "Retry-After", strategies.HeaderIncomplete},
-				AllowCredentials: true,
-				MaxAge:           300, // Maximum value not ignored by any of major browsers
+				AllowedHeaders: []string{"Accept", "Authorization", "Content-Type", "X-Auth-Code", "X-Code-Verifier", "traceparent", "tracestate", "baggage"},
+				ExposedHeaders: []string{"Link", "Retry-After", strategies.HeaderIncomplete},
+				// No AllowCredentials: authn reads no cookie.
+				MaxAge: 300, // Maximum value not ignored by any of major browsers
 			}).Handler(h)
 		}
 		public, edge = withCORS(public), withCORS(edge)

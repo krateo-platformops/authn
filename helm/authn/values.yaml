@@ -358,6 +358,14 @@ signIn:
   returnKubeconfig: false
   accountHash: false
 
+# The addresses whose pages may read authn's answers in a browser (CORS), on the public and the edge port.
+#   allowedOrigins: every address people open the portal at, as a browser sends it: scheme and host in lower case, the port
+#     only if it isn't 443 for https or 80 for http, and nothing after that, no / either. From a page at any other address nobody can
+#     sign in. Programs are not affected: only browsers check it. ["*"] (default), or an empty list: any address. Rendered as
+#     AUTHN_CORS_ALLOWED_ORIGINS; set this value, never env.AUTHN_CORS_ALLOWED_ORIGINS: the chart refuses both.
+cors:
+  allowedOrigins: ["*"]
+
 # The https URL authn is served at from outside the cluster, without a trailing slash, such as https://authn.example.com.
 # The issuer and endpoints of GET /.well-known/oauth-authorization-server (RFC 8414) are absolute under it, and a
 # client assertion (private_key_jwt) must be addressed to <publicURL>/token: no other audience is accepted, so an

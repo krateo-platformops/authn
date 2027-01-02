@@ -229,3 +229,10 @@ features:
     doc: behavior.md#is-the-connection-encrypted
     levels: [unit]
     notCovered: The tests cover only part of this feature.
+  - id: allowed-origins
+    name: Choose which addresses may use authn in a browser
+    description: cors.allowedOrigins lists the addresses whose pages may read authn's answers, such as the portal's. By default any address may.
+    group: Records and operations
+    since: "0.128.0"
+    doc: behavior.md#frontend
+    levels: [unit]

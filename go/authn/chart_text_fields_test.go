@@ -98,7 +98,8 @@ var textFields = map[string]textField{
 	"credentialReaders[].name":                {values: `{"credentialReaders":[{"name":$T,"namespace":"n"}]}`, name: true},
 	"credentialReaders[].namespace":           {values: `{"credentialReaders":[{"name":"r","namespace":$T}]}`, name: true},
 	"credentialReaders[].serviceIdentities[]": {values: `{"credentialReaders":[{"name":"r","namespace":"n","serviceIdentities":[$T]}]}`, name: true},
-	"publicURL": {values: `{"publicURL":$T}`},
+	"publicURL":             {values: `{"publicURL":$T}`},
+	"cors.allowedOrigins[]": {values: `{"cors":{"allowedOrigins":[$T]}}`, name: true, refusal: "cors.allowedOrigins"},
 
 	"oauthClients.clients[].clientId":    {values: `{"publicURL":"https://a.example.com","oauthClients":{"clients":[{"clientId":$T,"username":"u","secretRef":{"name":"s"}}]}}`, name: true},
 	"oauthClients.clients[].username":    {values: `{"publicURL":"https://a.example.com","oauthClients":{"clients":[{"clientId":"c","username":$T,"secretRef":{"name":"s"}}]}}`, name: true},

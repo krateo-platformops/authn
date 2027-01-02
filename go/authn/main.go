@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,6 +69,8 @@ func main() {
 	kconfig := flag.String(clientcmd.RecommendedConfigPathFlag, "", "absolute path to the kubeconfig file")
 	debugOn := flag.Bool("debug", env.Bool("AUTHN_DEBUG", false), "dump verbose output")
 	corsOn := flag.Bool("cors", env.Bool("AUTHN_CORS", true), "enable or disable CORS")
+	corsOrigins := flag.String("cors-allowed-origins", env.String("AUTHN_CORS_ALLOWED_ORIGINS", ""),
+		"comma-separated origins whose pages may read authn's answers, such as https://portal.example.com (default: any)")
 	otelTracingOn := flag.Bool("otel-tracing", telemetry.TracingEnabled(),
 		"enable OpenTelemetry tracing (OTLP/HTTP); defaults to OTEL_TRACING_ENABLED, which defaults to OTEL_ENABLED; default off")
 	servicePort := flag.Int("port", env.Int("AUTHN_PORT", 8082), "port to listen on")
@@ -219,11 +222,17 @@ func main() {
 		Timestamp().
 		Logger()
 
+	origins, err := parseOrigins(*corsOrigins)
+	if err != nil {
+		log.Fatal().Err(err).Msg("AUTHN_CORS_ALLOWED_ORIGINS")
+	}
+
 	log.Debug().
 		Str("version", Version).
 		Str("build", Build).
 		Str("debug", fmt.Sprintf("%t", *debugOn)).
 		Str("cors", fmt.Sprintf("%t", *corsOn)).
+		Str("corsAllowedOrigins", cmp.Or(*corsOrigins, "any")).
 		Str("port", fmt.Sprintf("%d", *servicePort)).
 		Str("clusterName", *clusterName).
 		Str("kubernetesURL", *kubernetesURL).
@@ -538,7 +547,7 @@ func main() {
 	if *clientAddressHeader != "" && !auditlog.ValidClientAddressHeader(*clientAddressHeader) {
 		log.Fatal().Msg("client-address-header (AUTHN_CLIENT_ADDRESS_HEADER) must be a header name of letters, digits and hyphens, and not X-Forwarded-For")
 	}
-	server, internalServer, edgeServer, err := newListeners(ro, log, *corsOn, *servicePort, *internalPort, *edgePort, *clientAddressHeader, internalTLS)
+	server, internalServer, edgeServer, err := newListeners(ro, log, *corsOn, origins, *servicePort, *internalPort, *edgePort, *clientAddressHeader, internalTLS)
 	if err != nil {
 		log.Fatal().Err(err).Msg("building the listeners")
 	}

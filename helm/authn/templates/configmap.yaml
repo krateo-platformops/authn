@@ -58,6 +58,17 @@ data:
   {{- if (.Values.signIn).accountHash }}
   AUTHN_SIGNIN_ACCOUNT_HASH: "true"
   {{- end }}
+  {{- /* The addresses whose pages may read authn's answers: see values.yaml, cors. With any address, nothing is rendered. */}}
+  {{- if hasKey (.Values.env | default dict) "AUTHN_CORS_ALLOWED_ORIGINS" }}
+  {{- fail "env.AUTHN_CORS_ALLOWED_ORIGINS is set: set cors.allowedOrigins instead, which renders AUTHN_CORS_ALLOWED_ORIGINS (a ConfigMap can't hold the key twice)" }}
+  {{- end }}
+  {{- $origins := include "authn.corsAllowedOrigins" . }}
+  {{- if ne $origins "*" }}
+  {{- if ne (toString ((.Values.env | default dict).AUTHN_CORS | default "true")) "true" }}
+  {{- fail "cors.allowedOrigins is set and env.AUTHN_CORS is not \"true\": with CORS off no other address may read authn's answers" }}
+  {{- end }}
+  AUTHN_CORS_ALLOWED_ORIGINS: {{ $origins | quote }}
+  {{- end }}
   # Where each person's previous and last sign-in times are recorded: see values.yaml, loginTimes.
   {{- if hasKey (.Values.env | default dict) "AUTHN_LOGIN_TIMES_NAMESPACE" }}
   {{- fail "env.AUTHN_LOGIN_TIMES_NAMESPACE is set: set loginTimes.namespace instead, which renders AUTHN_LOGIN_TIMES_NAMESPACE (a ConfigMap can't hold the key twice)" }}

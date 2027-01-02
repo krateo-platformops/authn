@@ -14,6 +14,12 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.128.0 — allowed origins as a chart value
+- **Added:** `cors.allowedOrigins`, `["*"]` by default: the addresses whose pages may read authn's answers in a browser
+  ([Frontend](./behavior.md#frontend)). Rendered as `AUTHN_CORS_ALLOWED_ORIGINS`, only for a list of addresses. authn doesn't start with an entry
+  that isn't an origin, and the chart doesn't render one.
+- **Changed:** `Access-Control-Allow-Credentials` is no longer sent: authn reads no cookie, and browsers ignore it beside `*`.
+
 ## 0.127.0 — several copies can be spread over machines
 - **Added:** `topologySpreadConstraints`, an empty list by default: rendered into the pod as written; an item without a `labelSelector`
   counts the release's own pods. `podDisruptionBudget`, off by default: `maxUnavailable`, at least 1, and `unhealthyPodEvictionPolicy: AlwaysAllow`,
