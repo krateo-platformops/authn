@@ -2632,9 +2632,12 @@ What a stripped Secret does elsewhere in authn:
 
 ### Frontend
 The frontend consumes `/strategies` to render the login page and the login response
-(`data` + `accessToken`) to authenticate the user. CORS is enabled by default with
-`*` origin; the allowed headers include the custom `X-Auth-Code` and `X-Code-Verifier` plus the W3C
-trace-context headers `traceparent`/`tracestate`/`baggage` (`main.go:257-270`).
+(`data` + `accessToken`) to authenticate the user. CORS is enabled by default and
+lets a page at any address read the answers; `cors.allowedOrigins` limits that to the addresses listed. From a page at any other
+address a browser then can't sign in. authn still answers such a request, without the CORS headers, and programs aren't affected:
+only browsers check them. `Access-Control-Allow-Credentials` is never sent, because authn reads no cookie. The allowed headers
+include the custom `X-Auth-Code` and `X-Code-Verifier` plus the W3C trace-context headers `traceparent`/`tracestate`/`baggage`
+(`listeners.go`).
 
 ### Logout
 `POST /logout` ends the person's access to Krateo, and never the session at the identity

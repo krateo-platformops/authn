@@ -887,6 +887,25 @@
         }
       }
     },
+    "cors": {
+      "type": "object",
+      "title": "Allowed origins",
+      "additionalProperties": false,
+      "properties": {
+        "allowedOrigins": {
+          "type": "array",
+          "title": "Allowed origins",
+          "default": [
+            "*"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[*]$|^https?://[^/?#\\s]+$"
+          },
+          "description": "The addresses whose pages may read authn's answers in a browser: every address people open the portal at, as the browser shows it, such as https://portal.example.com, without a path. From a page at any other address nobody can sign in. \"*\" alone, or an empty list: any address. Rendered as AUTHN_CORS_ALLOWED_ORIGINS."
+        }
+      }
+    },
     "publicURL": {
       "type": "string",
       "title": "Public URL",

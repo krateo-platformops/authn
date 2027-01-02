@@ -42,7 +42,7 @@ func newEdgeRigServers(t *testing.T, edgeHeader string, internalAPI bool) (rig e
 	}
 	ar, rec := auditlogtest.New(t)
 	ro.Audit = ar
-	pub, in, ed, err := newListeners(ro, testLogger(), true, 8082, 8090, 8092, edgeHeader, nil)
+	pub, in, ed, err := newListeners(ro, testLogger(), true, nil, 8082, 8090, 8092, edgeHeader, nil)
 	require.NoError(t, err)
 	serve := func(s *http.Server) string {
 		l, err := net.Listen("tcp", "127.0.0.1:0")

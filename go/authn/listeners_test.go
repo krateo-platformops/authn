@@ -275,12 +275,12 @@ func TestNewListeners(t *testing.T) {
 	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)))
 	t.Cleanup(func() { otel.SetTracerProvider(prev) })
 
-	_, _, _, err := newListeners(testRouteOptions(t), testLogger(), true, 8082, 8082, 8092, "", nil)
+	_, _, _, err := newListeners(testRouteOptions(t), testLogger(), true, nil, 8082, 8082, 8092, "", nil)
 	assert.Error(t, err, "both listeners on one port")
-	_, _, _, err = newListeners(testRouteOptions(t), testLogger(), true, 8082, 8090, 8090, "", nil)
+	_, _, _, err = newListeners(testRouteOptions(t), testLogger(), true, nil, 8082, 8090, 8090, "", nil)
 	assert.Error(t, err, "the edge on the internal port")
 
-	pub, in, ed, err := newListeners(testRouteOptions(t), testLogger(), true, 8082, 8090, 8092, "", nil)
+	pub, in, ed, err := newListeners(testRouteOptions(t), testLogger(), true, nil, 8082, 8090, 8092, "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, ":8082", pub.Addr)
 	assert.Equal(t, ":8092", ed.Addr)
@@ -308,7 +308,7 @@ func TestNewListeners(t *testing.T) {
 
 	// The client assertion's exchange is served with TLS only, and never publicly.
 	assert.Equal(t, http.StatusNotFound, serve(in.Handler, http.MethodPost, "/delegate/token"), "without TLS")
-	pub, in, _, err = newListeners(testRouteOptions(t), testLogger(), true, 8082, 8090, 8092, "", &tls.Config{MinVersion: tls.VersionTLS12})
+	pub, in, _, err = newListeners(testRouteOptions(t), testLogger(), true, nil, 8082, 8090, 8092, "", &tls.Config{MinVersion: tls.VersionTLS12})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, serve(in.Handler, http.MethodPost, "/delegate/token"), "with TLS: an empty form")
 	assert.Equal(t, http.StatusNotFound, serve(pub.Handler, http.MethodPost, "/delegate/token"), "publicly")
