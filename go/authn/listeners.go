@@ -183,9 +183,9 @@ const auditFlushTimeout = 15 * time.Second
 // surface behind a proxy, so it behaves as the public one. The internal handler
 // never gets CORS: only in-cluster services call it, never a browser. origins
 // are the addresses whose pages may read the answers (parseOrigins); none: any.
-// TestWrapListeners pins it.
+// TestWrapListeners pins it. Every answer carries noSniff's header.
 //
-// otelhttp is outermost, so the Server span is active when an audit record
+// otelhttp is outside of everything that serves the request, so the Server span is active when an audit record
 // marks it (auditlog.Middleware is inside, from listenerHandlers).
 func wrapListeners(public, internal, edge http.Handler, corsOn bool, origins ...string) (http.Handler, http.Handler, http.Handler) {
 	public, internal, edge = instrument(public), instrument(internal), instrument(edge)
@@ -207,7 +207,17 @@ func wrapListeners(public, internal, edge http.Handler, corsOn bool, origins ...
 		}
 		public, edge = withCORS(public), withCORS(edge)
 	}
-	return public, internal, edge
+	return noSniff(public), noSniff(internal), noSniff(edge)
+}
+
+// noSniff tells browsers to take every answer for the type it says it is, an
+// error and a preflight's answer too. It is outermost, so no answer a handler
+// gives passes it by.
+func noSniff(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		h.ServeHTTP(w, r)
+	})
 }
 
 // instrument is OpenTelemetry's HTTP server instrumentation (gated, default

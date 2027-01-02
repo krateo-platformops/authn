@@ -14,6 +14,10 @@ Curated history, newest first. Durable decisions live in
 [architecture](./architecture.md) / [behavior](./behavior.md) /
 [gotchas](./gotchas.md).
 
+## 0.129.0 — every answer carries `X-Content-Type-Options: nosniff`
+- **Added:** the header `X-Content-Type-Options: nosniff` on every answer of every listener, errors and preflights included: a browser takes an
+  answer for the type it says it is ([Frontend](./behavior.md#frontend)).
+
 ## 0.128.0 — allowed origins as a chart value
 - **Added:** `cors.allowedOrigins`, `["*"]` by default: the addresses whose pages may read authn's answers in a browser
   ([Frontend](./behavior.md#frontend)). Rendered as `AUTHN_CORS_ALLOWED_ORIGINS`, only for a list of addresses. authn doesn't start with an entry
